@@ -78,6 +78,8 @@ jobs:
           GCLOUD_PROJECT: tocouchegou
           BOOTSTRAP_ADMIN_EMAIL: ${{ vars.BOOTSTRAP_ADMIN_EMAIL || 'rafael@tocouchegou.com' }}
         run: node functions/bootstrap-admin.cjs
+      - name: Configurar retenção dos artefatos de compilação
+        run: npx firebase functions:artifacts:setpolicy --project tocouchegou --location us-central1 --days 30 --force --non-interactive
       - name: Publicar backend primeiro
         run: npx firebase deploy --non-interactive --only functions --project tocouchegou
       - name: Publicar regras, índices e painel
