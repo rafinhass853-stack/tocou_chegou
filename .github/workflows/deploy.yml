@@ -14,9 +14,11 @@ jobs:
       - run: npm run build
         env:
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+      - name: Credencial Firebase
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: printf '%s' "$SA" > /tmp/sa.json
       - run: npm install -g firebase-tools
       - run: firebase deploy --only hosting,firestore:rules,storage --project tocouchegou
         env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
-      - name: Credencial Firebase
-        run: echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT }}' > ${{ runner.temp }}/sa.json
+          GOOGLE_APPLICATION_CREDENTIALS: /tmp/sa.json
