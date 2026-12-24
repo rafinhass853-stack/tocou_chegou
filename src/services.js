@@ -3,8 +3,13 @@ import {onAuthStateChanged,signInWithEmailAndPassword,signOut,sendPasswordResetE
 import {collection,doc,limit,onSnapshot,orderBy,query,where} from 'firebase/firestore';
 import {httpsCallable} from 'firebase/functions';
 import {auth,db,functions} from './firebase';
+import {loginIdentifier} from './credentials';
 export const call=async(name,data={})=>(await httpsCallable(functions,name)(data)).data;
-export const login=(email,password)=>signInWithEmailAndPassword(auth,email.trim().toLowerCase(),password);
+export const login=async(identifier,password)=>{
+  const email=await loginIdentifier(identifier);
+  try{return await signInWithEmailAndPassword(auth,email,password)}
+  catch(e){if(e.code==='auth/network-request-failed')throw Error('Sem conexão. Tente novamente.');if(e.code==='auth/too-many-requests')throw Error('Muitas tentativas. Aguarde e tente novamente.');throw Error('Login ou senha inválidos. Confira os dados ou procure a administração.')}
+};
 export const logout=()=>signOut(auth);
 export const reset=email=>sendPasswordResetEmail(auth,email.trim().toLowerCase());
 export const brl=v=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format((Number(v)||0)/100);
@@ -20,6 +25,11 @@ export function useSession(){
       if(g!==generation)return;
       const access=snap.data()||null;
       try{
+        if(access?.senhaRedefinidaEmSeg!=null||access?.loginEmail){
+          const token=await user.getIdTokenResult();
+          if(g!==generation)return;
+          if((access.loginEmail&&token.claims.email!==access.loginEmail)||Date.parse(token.authTime)/1000<access.senhaRedefinidaEmSeg){set({loading:false,user,access:null,error:'Sua senha foi redefinida. Entre novamente.'});return}
+        }
         if(access?.papel==='adm'){
           const token=await user.getIdTokenResult(true);
           if(g!==generation)return;

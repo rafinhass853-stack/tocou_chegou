@@ -7,7 +7,9 @@ function validDocument(value, type) {
   if(n.length===11) return calc(n.slice(0,9),[10,9,8,7,6,5,4,3,2])===Number(n[9]) && calc(n.slice(0,10),[11,10,9,8,7,6,5,4,3,2])===Number(n[10]);
   return calc(n.slice(0,12),[5,4,3,2,9,8,7,6,5,4,3,2])===Number(n[12])&&calc(n.slice(0,13),[6,5,4,3,2,9,8,7,6,5,4,3,2])===Number(n[13]);
 }
-const emailValid = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e.length<=254 && !e.endsWith('@tocouchegou.app');
+const emailValid = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e.length<=254 && !e.endsWith('@tocouchegou.app') && !e.endsWith('.invalid');
+const loginEmail = document => 'loja.'+require('node:crypto').createHash('sha256').update(digits(document)).digest('hex').slice(0,48)+'@documento.tocouchegou.invalid';
+const validPassword = v => typeof v==='string' && v.length>=10 && v.length<=128 && v.trim().length>=10 && !/[\x00-\x1f\x7f]/.test(v);
 const slug = s => clean(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
 const defaultRates={minimoCentavos:800,baseCentavos:500,porKmCentavos:200,paradaExtraCentavos:300,taxaBps:1000};
 function ratesValid(r){return Object.keys(defaultRates).every(k=>Number.isSafeInteger(r[k])&&r[k]>=0&&r[k]<=(k==='taxaBps'?10000:1000000))&&r.minimoCentavos>0}
@@ -23,4 +25,4 @@ function validId(s){return typeof s==='string'&&/^[A-Za-z0-9_-]{8,128}$/.test(s)
 function safeMoney(v){return Number.isSafeInteger(v)&&v>=0&&v<=1000000000}
 function available(balance,charge){return safeMoney(balance)&&safeMoney(charge)&&balance>=charge}
 function presenceFresh(row,now=Date.now()){return row?.online===true&&row.atualizadoEm?.toMillis?.()>now-120000}
-module.exports={digits,clean,validDocument,emailValid,slug,defaultRates,ratesValid,quote,canTransition,validId,safeMoney,available,presenceFresh};
+module.exports={digits,clean,validDocument,emailValid,loginEmail,validPassword,slug,defaultRates,ratesValid,quote,canTransition,validId,safeMoney,available,presenceFresh};

@@ -3,7 +3,9 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function signed() { return request.auth != null; }
     function accessPath() { return /databases/$(database)/documents/acessos/$(request.auth.uid); }
-    function active() { return signed() && exists(accessPath()) && get(accessPath()).data.ativo == true; }
+    function active() { return signed() && exists(accessPath()) && get(accessPath()).data.ativo == true
+      && (!('loginEmail' in get(accessPath()).data) || request.auth.token.email == get(accessPath()).data.loginEmail)
+      && (!('senhaRedefinidaEmSeg' in get(accessPath()).data) || request.auth.token.auth_time >= get(accessPath()).data.senhaRedefinidaEmSeg); }
     function role(r) { return active() && get(accessPath()).data.papel == r; }
     function admin() { return role('adm') && request.auth.token.admin == true; }
     function ownStore(id) { return role('estabelecimento') && get(accessPath()).data.entidadeId == id; }

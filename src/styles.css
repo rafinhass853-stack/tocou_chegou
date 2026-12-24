@@ -7,3 +7,5 @@
 /* Keep panel content top-aligned and the collapsed menu out of keyboard navigation. */
 .panel{align-content:start}input,select,textarea{font-weight:400}.sidebar nav{overflow-y:auto}
 @media(max-width:760px){.sidebar{visibility:hidden;transition:transform .2s,visibility .2s}.sidebar.open{visibility:visible}.sidebar nav{min-height:0}}
+
+.credential-field{display:grid;gap:8px;max-width:680px}.credential-field>label{font-size:.9rem;font-weight:600}.credential-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.credential-controls input{flex:1 1 210px;min-width:0;width:auto}.credential-controls .btn{flex:0 0 auto;white-space:nowrap}.credential-field>small{color:var(--muted,#607089)}

@@ -18,6 +18,8 @@ async function role(request,allowed){
   need(request.auth,'Faça login.','unauthenticated');
   const uid=request.auth.uid,s=await ref('acessos',uid).get(),a=s.data();
   need(a?.ativo===true&&allowed.includes(a.papel),'Acesso não autorizado.','permission-denied');
+  if(a.loginEmail)need(request.auth.token.email===a.loginEmail,'Credencial de acesso divergente. Procure a administração.','permission-denied');
+  if(a.senhaRedefinidaEmSeg!=null)need(Number(request.auth.token.auth_time)>=a.senhaRedefinidaEmSeg,'Entre novamente com sua nova senha.','unauthenticated');
   if(a.papel==='adm')need(request.auth.token.admin===true,'Atualize sua sessão administrativa.','permission-denied');
   return {...a,uid};
 }
@@ -33,7 +35,7 @@ function normalizedFence(raw){
 }
 function form(t,d){
   const nome=D.clean(d.nome,180),numero=D.digits(t==='motoboy'?d.cpf:d.documento),email=D.clean(d.email,254).toLowerCase();
-  need(nome.length>=2,'Informe o nome.');need(D.validDocument(numero,t),'CPF/CNPJ inválido.');need(D.emailValid(email),'Informe um e-mail real para o acesso.');
+  need(nome.length>=2,'Informe o nome.');need(D.validDocument(numero,t),'CPF/CNPJ inválido.');need(t==='estabelecimento'?(!email||D.emailValid(email)):D.emailValid(email),t==='estabelecimento'?'E-mail de contato inválido.':'Informe um e-mail real para o acesso.');
   const celular=D.digits(d.celular);need(celular.length>=10&&celular.length<=13,'Telefone inválido.');
   if(t==='estabelecimento'){
     const endereco=D.clean(d.endereco,350),responsavel=D.clean(d.responsavel),cidade=D.clean(d.cidade,100);
@@ -48,8 +50,10 @@ function form(t,d){
   return {nome,cpf:numero,documentoNorm:numero,email,celular,cnh,cnhCategoria,cnhValidade,placa,modelo:D.clean(d.modelo,80),pix:D.clean(d.pix,160),elegibilidadeVerificada:true};
 }
 async function provision(actor,t,entityId){
+  need(t==='motoboy','Para estabelecimentos, utilize Definir senha.','failed-precondition');
   const eRef=ref(coll(t),entityId),s=await eRef.get(),e=s.data();
   need(e&&e.ativo!==false,'Cadastro inexistente ou suspenso.','failed-precondition');
+  need(!operacaoAtiva(e),'Outra alteração de acesso está em andamento.','aborted');
   const data=form(t,e);
   // Deterministic server UID makes retry after a partial Auth operation safe.
   const uid=e.authUid||'tc_'+entityId;
@@ -62,7 +66,7 @@ async function provision(actor,t,entityId){
   }
   await db.runTransaction(async tx=>{
     const current=(await tx.get(eRef)).data();
-    need(current&&current.ativo!==false&&current.email===data.email&&(!current.authUid||current.authUid===uid),'Cadastro mudou; revise e tente novamente.','failed-precondition');
+    need(current&&current.ativo!==false&&!operacaoAtiva(current)&&current.email===data.email&&(!current.authUid||current.authUid===uid),'Cadastro mudou; revise e tente novamente.','failed-precondition');
     const aRef=ref('acessos',uid),previous=(await tx.get(aRef)).data();
     need(!previous||(previous.entidadeId===entityId&&previous.papel===t),'Vínculo de acesso conflitante.','failed-precondition');
     tx.set(aRef,{papel:t,entidadeId:entityId,nome:data.nome,email:data.email,ativo:true,atualizadoEm:now()},{merge:true});
@@ -73,8 +77,85 @@ async function provision(actor,t,entityId){
   const invite=await auth.generatePasswordResetLink(data.email);
   return {id:entityId,invite};
 }
+const operacaoAtiva=e=>Number(e?.acessoOperacao?.ateMs)>Date.now();
+function checkPassword(password,document){
+  need(D.validPassword(password),'Defina uma senha de 10 a 128 caracteres, sem caracteres de controle.');
+  need(password!==document,'Não utilize o CPF/CNPJ como senha.');
+}
+// Firebase Auth stores password hashes. Only the admin-supplied new value is used,
+// never stored in Firestore, returned by a callable, or intentionally logged.
+async function setPassword(actor,t,entityId,password){
+  const eRef=ref(coll(t),entityId),initial=(await eRef.get()).data();
+  need(initial&&initial.ativo!==false,'Cadastro inexistente ou suspenso.','failed-precondition');
+  const data=form(t,{...initial,documento:initial.documento||initial.documentoNorm||initial.cpf,cpf:initial.cpf||initial.documentoNorm});
+  checkPassword(password,data.documentoNorm);
+  const login=t==='estabelecimento'?D.loginEmail(data.documentoNorm):data.email;
+  // Move a legacy store from email to a separate document account. Updating
+  // the old Auth email would generate a recovery link to the former address.
+  const migrating=t==='estabelecimento'&&!!initial.authUid&&initial.acessoLogin!=='documento';
+  const uid=t==='estabelecimento'&&(!initial.authUid||migrating)?'tc_doc_'+createHash('sha256').update(entityId).digest('hex'):initial.authUid||'tc_'+entityId;
+  const oldRef=migrating?ref('acessos',initial.authUid):null,aRef=ref('acessos',uid),lock=randomBytes(16).toString('hex');
+  const legacy=await db.collection(coll(t)).get();
+  need(!legacy.docs.some(x=>x.id!==entityId&&D.digits(x.data().documentoNorm||x.data().documento||x.data().cpf)===data.documentoNorm),'Documento duplicado. Revise os cadastros antes de habilitar o acesso.','already-exists');
+  await db.runTransaction(async tx=>{
+    const current=(await tx.get(eRef)).data(),a=(await tx.get(aRef)).data(),oldAccess=oldRef?(await tx.get(oldRef)).data():a;
+    const key=ref('identificadores',publicKey(t,data.documentoNorm)),keySnap=await tx.get(key);
+    need(current&&current.ativo!==false&&!operacaoAtiva(current)&&current.authUid===initial.authUid&&D.digits(current.documentoNorm||current.documento||current.cpf)===data.documentoNorm&&current.email===initial.email,'Cadastro mudou ou acesso em alteração. Tente novamente.','aborted');
+    need(!a||(a.entidadeId===entityId&&a.papel===t),'Vínculo de acesso conflitante.','failed-precondition');
+    if(initial.authUid)need(oldAccess&&oldAccess.entidadeId===entityId&&oldAccess.papel===t,'Vínculo existente precisa de revisão.','failed-precondition');
+    need(!keySnap.exists||keySnap.data().entidadeId===entityId,'Documento já cadastrado.','already-exists');
+    tx.set(key,{entidadeId:entityId,tipo:t});
+    tx.update(eRef,{acessoOperacao:{id:lock,ateMs:Date.now()+120000}});
+  });
+  try {
+    if(migrating){
+      try{const oldUser=await auth.getUser(initial.authUid);need(oldUser.customClaims?.admin!==true,'A conta anterior é administrativa. Revise o vínculo.','failed-precondition')}
+      catch(ex){if(ex.code!=='auth/user-not-found')throw ex}
+    }
+    let account;
+    try {account=await auth.getUser(uid)}catch(ex){if(ex.code!=='auth/user-not-found')throw ex}
+    if(account){
+      need(account.customClaims?.admin!==true&&!account.disabled,'Conta protegida ou desativada no Firebase; revise o vínculo.','failed-precondition');
+      need((initial.authUid&&!migrating)||account.email===login,'Conta conflitante. Revise o vínculo no Firebase.','failed-precondition');
+      if(t==='motoboy')need(account.email===login,'E-mail da conta diverge. Revise o vínculo.','failed-precondition');
+      await auth.updateUser(uid,{email:login,emailVerified:false,password,displayName:data.nome});
+    } else {
+      need(!initial.authUid||migrating,'Conta vinculada não encontrada. Revise o vínculo no Firebase.','failed-precondition');
+      await auth.createUser({uid,email:login,password,displayName:data.nome});
+    }
+    await auth.revokeRefreshTokens(uid);
+    const minSession=Math.floor(Date.now()/1000);
+    await db.runTransaction(async tx=>{
+      const current=(await tx.get(eRef)).data(),a=(await tx.get(aRef)).data(),prior=oldRef?(await tx.get(oldRef)).data():null;
+      need(current?.acessoOperacao?.id===lock&&current.ativo!==false&&(!a||(a.entidadeId===entityId&&a.papel===t))&&(!oldRef||(prior?.entidadeId===entityId&&prior?.papel===t)),'Cadastro mudou; revise e tente novamente.','aborted');
+      tx.set(aRef,{papel:t,entidadeId:entityId,nome:data.nome,email:t==='estabelecimento'?data.email:login,...(t==='estabelecimento'?{loginEmail:login}:{}),ativo:true,senhaRedefinidaEmSeg:minSession,atualizadoEm:now()},{merge:true});
+      if(oldRef)tx.update(oldRef,{ativo:false,migradoParaUid:uid,atualizadoEm:now()});
+      tx.update(eRef,{authUid:uid,acessoStatus:'ativo',acessoLogin:t==='estabelecimento'?'documento':'email',documentoNorm:data.documentoNorm,senhaDefinidaEm:now(),senhaPainel:FieldValue.delete(),acessoOperacao:FieldValue.delete(),atualizadoEm:now()});
+      audit(tx,actor.uid,migrating?'migrar_login_documento':initial.authUid?'redefinir_senha':'criar_acesso',entityId);
+    });
+    if(migrating){
+      try{await auth.updateUser(initial.authUid,{disabled:true});await auth.revokeRefreshTokens(initial.authUid)}
+      catch(ex){if(ex.code!=='auth/user-not-found')return {id:entityId,ok:true,mensagem:'Novo login configurado e acesso antigo bloqueado no portal. Confira a desativação da conta antiga no Firebase Authentication.'}}
+    }
+    return {id:entityId,ok:true,mensagem:'Senha definida. Compartilhe a nova credencial somente com o titular.'};
+  } catch(ex){
+    if(ex instanceof HttpsError)throw ex;
+    if(ex.code==='auth/email-already-exists'||ex.code==='auth/uid-already-exists')err('Conta de acesso já existente ou conflitante. Revise no Firebase antes de tentar novamente.','already-exists');
+    if(ex.code==='auth/invalid-password'||ex.code==='auth/password-does-not-meet-requirements')err('A senha não atende aos requisitos de autenticação. Escolha outra senha.');
+    err('Não foi possível concluir a alteração de acesso. Revise e tente novamente.','internal');
+  } finally {
+    // If any external Auth call fails, retain the saved registration and release
+    // only this operation's reservation. A retry uses the same deterministic UID.
+    await db.runTransaction(async tx=>{
+      const current=(await tx.get(eRef)).data();
+      if(current?.acessoOperacao?.id===lock)tx.update(eRef,{acessoOperacao:FieldValue.delete()});
+    });
+  }
+}
+exports.definirSenha=admin((a,d)=>setPassword(a,type(d.tipo),id(d.id),d.senha));
 exports.salvarCadastro=admin(async (a,d)=>{
   const t=type(d.tipo),data=form(t,d.dados||{}),eRef=d.id?ref(coll(t),id(d.id)):db.collection(coll(t)).doc();
+  if(d.senha!==undefined&&d.senha!=='')checkPassword(d.senha,data.documentoNorm);
   // Legacy records lack documentoNorm; compare canonical values during transition.
   const legacy=await db.collection(coll(t)).get();
   need(!legacy.docs.some(x=>x.id!==eRef.id&&D.digits(x.data().documentoNorm||x.data().documento||x.data().cpf)===data.documentoNorm),'Documento já cadastrado.','already-exists');
@@ -82,7 +163,8 @@ exports.salvarCadastro=admin(async (a,d)=>{
   await db.runTransaction(async tx=>{
     const old=(await tx.get(eRef)).data();
     if(d.id)need(old,'Cadastro não encontrado.','not-found');
-    if(old?.authUid)need(old.email===data.email&&D.digits(old.documentoNorm||old.documento||old.cpf)===data.documentoNorm,'Documento e e-mail de conta vinculada exigem revisão administrativa específica.','failed-precondition');
+    need(!operacaoAtiva(old),'Outra alteração de acesso está em andamento.','aborted');
+    if(old?.authUid)need(D.digits(old.documentoNorm||old.documento||old.cpf)===data.documentoNorm&&(t==='estabelecimento'||old.email===data.email),'Documento ou e-mail de login vinculados exigem revisão administrativa específica.','failed-precondition');
     const key=ref('identificadores',publicKey(t,data.documentoNorm)),keySnap=await tx.get(key);
     need(!keySnap.exists||keySnap.data().entidadeId===eRef.id,'Documento já cadastrado.','already-exists');
     const slugKey=t==='estabelecimento'?ref('identificadores',publicKey('slug',data.slug)):null;
@@ -97,9 +179,13 @@ exports.salvarCadastro=admin(async (a,d)=>{
       delete fixed.senhaPainel;
       tx.create(eRef,{...fixed,ativo:true,acessoStatus:'pendente',criadoEm:now(),...(t==='estabelecimento'?{saldoCentavos:0,financeiroRevisado:true}:{} )});
     }
-    if(old?.authUid)tx.update(ref('acessos',old.authUid),{nome:data.nome,atualizadoEm:now()});
+    if(old?.authUid)tx.update(ref('acessos',old.authUid),{nome:data.nome,...(t==='estabelecimento'?{email:data.email}:{}),atualizadoEm:now()});
     audit(tx,a.uid,old?'editar_cadastro':'criar_cadastro',eRef.id);
   });
+  if(d.senha!==undefined&&d.senha!==''){
+    try{return await setPassword(a,t,eRef.id,d.senha)}
+    catch(ex){return {id:eRef.id,pendente:true,mensagem:ex instanceof HttpsError?ex.message:'Cadastro salvo; não foi possível definir a senha. Tente novamente.'}}
+  }
   if(d.convidar){
     try {return await provision(a,t,eRef.id)}
     catch(ex){return {id:eRef.id,pendente:true,mensagem:ex instanceof HttpsError?ex.message:'Cadastro salvo; a emissão do convite falhou. Tente novamente na lista.'}}
@@ -112,6 +198,7 @@ exports.alterarAtivo=admin(async(a,d)=>{
   need(typeof d.ativo==='boolean','Status inválido.');
   await db.runTransaction(async tx=>{
     const e=(await tx.get(eRef)).data();need(e,'Cadastro não encontrado.','not-found');
+    need(!operacaoAtiva(e),'Outra alteração de acesso está em andamento.','aborted');
     if(d.ativo&&t==='motoboy')form(t,e);
     const ar=e.authUid?ref('acessos',e.authUid):null,as=ar?await tx.get(ar):null;
     tx.update(eRef,{ativo:d.ativo,atualizadoEm:now()});

@@ -1,21 +1,41 @@
-import React,{useState} from 'react';
+import React,{useState,useId} from 'react';
 import {Link,useNavigate,useParams} from 'react-router-dom';
 import {call,brl,useAction,useDoc,useRecords} from '../services';
 import {Page,Field,Button,Notice,State,Search,Empty,More} from '../components/UI';
 import {FenceEditor} from '../components/Maps';
+import {documentDigits,maskDocument} from '../credentials';
 const docName=t=>t==='estabelecimento'?'estabelecimentos':'motoboys';
 const base=t=>'/admin/'+docName(t);
 const normalDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'')?v:/^\d{2}\/\d{2}\/\d{4}$/.test(v||'')?v.split('/').reverse().join('-'):'';
+function PasswordControl({value,onChange,required=false,readOnly=false}){
+  const [visible,setVisible]=useState(false),[copied,setCopied]=useState(false),inputId=useId();
+  const generate=()=>{const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';const random=crypto.getRandomValues(new Uint8Array(18));onChange(Array.from(random,n=>alphabet[n%64]).join(''));setVisible(true);setCopied(false)};
+  return <div className="credential-field">
+    <label htmlFor={inputId}>{readOnly?'Nova senha definida':'Nova senha'}{required?' *':''}</label>
+    <div className="credential-controls"><input id={inputId} type={visible?'text':'password'} autoComplete="new-password" spellCheck={false} autoCapitalize="none" value={value} required={required} minLength={10} maxLength={128} readOnly={readOnly} onChange={e=>{onChange(e.target.value);setCopied(false)}} placeholder="Mínimo de 10 caracteres"/>
+    <Button type="button" secondary onClick={()=>setVisible(v=>!v)} aria-pressed={visible}>{visible?'Ocultar':'Mostrar'}</Button>{!readOnly&&<Button type="button" secondary onClick={generate}>Gerar</Button>}{readOnly&&<Button type="button" secondary onClick={async()=>{try{await navigator.clipboard.writeText(value);setCopied(true)}catch{setCopied(false);setVisible(true)}}}>{copied?'Copiada':'Copiar'}</Button>}</div>
+    <small>{readOnly?'Disponível apenas nesta tela. Entregue ao titular por um canal seguro.':'Escolha uma senha exclusiva ou gere uma senha aleatória. A senha anterior não pode ser consultada.'}</small>
+  </div>;
+}
 function Invite({link,onClose}){
   return link?<section className="notice success"><strong>Convite individual criado</strong><p>Compartilhe este link apenas com o titular por um canal seguro. Ele permite definir a própria senha.</p><input readOnly aria-label="Link de convite" value={link} onFocus={e=>e.target.select()}/><div className="toolbar"><Button type="button" onClick={()=>navigator.clipboard?.writeText(link)}>Copiar link</Button><Button secondary type="button" onClick={onClose}>Fechar</Button></div></section>:null;
 }
 export function Registry({type}){
-  const [size,setSize]=useState(100),[search,setSearch]=useState(''),[invite,setInvite]=useState(''),[credit,setCredit]=useState(null);
+  const [size,setSize]=useState(100),[search,setSearch]=useState(''),[invite,setInvite]=useState(''),[credit,setCredit]=useState(null),[passwordTarget,setPasswordTarget]=useState(null),[password,setPassword]=useState(''),[passwordDone,setPasswordDone]=useState(false);
   const state=useRecords(docName(type),'','','',size),action=useAction();
-  const rows=state.items.filter(r=>[r.nome,r.cpf,r.documento,r.email,r.celular,r.placa].some(x=>String(x||'').toLowerCase().includes(search.toLowerCase())));
+  const rows=state.items.filter(r=>[r.nome,r.cpf,r.documento,r.documentoNorm,r.email,r.celular,r.placa].some(x=>String(x||'').toLowerCase().includes(search.toLowerCase()))||(documentDigits(search).length>0&&documentDigits(r.documentoNorm||r.documento||r.cpf).includes(documentDigits(search))));
   const loja=type==='estabelecimento';
+  const closePassword=()=>{setPasswordTarget(null);setPassword('');setPasswordDone(false)};
+  const openPassword=r=>{setCredit(null);setInvite('');setPassword('');setPasswordDone(false);setPasswordTarget(r)};
   return <Page title={loja?'Estabelecimentos':'Motoboys'} subtitle="Gerencie cadastros, acessos e situação operacional." action={<Link className="btn" to={base(type)+'/novo'}>+ Novo {loja?'estabelecimento':'motoboy'}</Link>}>
     <Notice message={action.message}/><Invite link={invite} onClose={()=>setInvite('')}/>
+    {passwordTarget&&<form className="panel form" onSubmit={async e=>{e.preventDefault();if(passwordDone)return;if(passwordTarget.authUid&&!window.confirm('Definir nova senha e encerrar as sessões anteriores?'))return;const r=await action.run(()=>call('definirSenha',{tipo:type,id:passwordTarget.id,senha:password}));if(r?.ok)setPasswordDone(true)}}>
+      <h2>{passwordDone?'Acesso configurado':passwordTarget.authUid?'Redefinir senha':'Criar acesso'} · {passwordTarget.nome}</h2>
+      <p>Login: <strong>{loja?maskDocument(passwordTarget.documentoNorm||passwordTarget.documento||passwordTarget.cpf):passwordTarget.email||'Informe o e-mail no cadastro'}</strong></p>
+      {loja&&passwordTarget.authUid&&passwordTarget.acessoLogin!=='documento'&&!passwordDone&&<p>O acesso anterior por e-mail será substituído pelo CPF/CNPJ. O cadastro, o saldo e o histórico serão preservados.</p>}
+      <PasswordControl key={passwordTarget.id+String(passwordDone)} required value={password} onChange={setPassword} readOnly={passwordDone}/>
+      <div className="toolbar">{!passwordDone&&<Button disabled={action.busy}>Confirmar nova senha</Button>}<Button secondary type="button" disabled={action.busy} onClick={closePassword}>{passwordDone?'Fechar e ocultar senha':'Cancelar'}</Button></div>
+    </form>}
     {credit&&<form className="panel" onSubmit={async e=>{e.preventDefault();const amount=Math.round(Number(credit.valor)*100);if(!window.confirm('Confirmar lançamento financeiro?'))return;const r=await action.run(()=>call(amount===0?'conciliarZero':'creditar',{id:credit.id,centavos:amount,motivo:credit.motivo,conciliar:credit.conciliar,requestId:credit.requestId}));if(r)setCredit(null)}}>
       <h2>{credit.conciliar?'Conciliar saldo legado':'Registrar crédito'} · {credit.nome}</h2><p>Registre apenas valores já conferidos. Nenhum pagamento é realizado por esta ação.</p>
       <div className="form-grid"><Field label="Valor (R$)" required><input type="number" min={credit.conciliar?0:.01} step=".01" required value={credit.valor} onChange={e=>setCredit({...credit,valor:e.target.value})}/></Field><Field label="Justificativa" required><input required minLength={5} value={credit.motivo} onChange={e=>setCredit({...credit,motivo:e.target.value})}/></Field></div>
@@ -23,9 +43,9 @@ export function Registry({type}){
     </form>}
     <section className="panel"><div className="toolbar"><Search value={search} onChange={setSearch} placeholder={loja?'Buscar nome, CNPJ, CPF ou e-mail':'Buscar nome, CPF, placa ou e-mail'}/><span className="muted">{rows.length} / {state.items.length} registros carregados</span></div>
       <State state={state}>{rows.length===0?<Empty/>:<div className="table-wrap"><table><thead><tr><th>Nome</th><th>Documento</th><th>Contato</th><th>Situação</th><th>Acesso</th>{loja&&<th>Saldo</th>}<th>Ações</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}>
-        <td><strong>{r.nome||'Sem nome'}</strong><small>{loja?r.cidade||r.endereco:r.placa||'—'}</small></td><td>{r.documentoNorm||r.cpf||r.documento||'—'}</td><td>{r.email||'—'}<small>{r.celular}</small></td><td><span className={'status '+(r.ativo!==false?'green':'red')}>{r.ativo!==false?'Ativo':'Suspenso'}</span></td><td><span className={'status '+(r.authUid?'green':'amber')}>{r.authUid?'Vinculado':'Pendente'}</span></td>
+        <td><strong>{r.nome||'Sem nome'}</strong><small>{loja?r.cidade||r.endereco:r.placa||'—'}</small></td><td>{maskDocument(r.documentoNorm||r.cpf||r.documento)||'—'}</td><td>{r.email||'—'}<small>{r.celular}</small></td><td><span className={'status '+(r.ativo!==false?'green':'red')}>{r.ativo!==false?'Ativo':'Suspenso'}</span></td><td><span className={'status '+(r.authUid?'green':'amber')}>{r.authUid?(loja?(r.acessoLogin==='documento'?'CPF/CNPJ':'E-mail legado'):'Vinculado'):'Pendente'}</span></td>
         {loja&&<td>{r.financeiroRevisado===true?brl(r.saldoCentavos):<span className="status amber">Conciliar {brl(Math.round(Number(r.saldo||0)*100))}</span>}</td>}
-        <td><div className="row-actions"><Link className="small-link" to={base(type)+'/'+r.id}>Editar</Link><Button secondary disabled={action.busy||r.ativo===false} onClick={async()=>{if(r.authUid&&!window.confirm('Emitir novo link de redefinição?'))return;const result=await action.run(()=>call('emitirConvite',{tipo:type,id:r.id}));if(result?.invite)setInvite(result.invite)}}>{r.authUid?'Redefinir':'Convidar'}</Button><Button secondary disabled={action.busy} onClick={()=>{if(window.confirm(r.ativo!==false?'Suspender acesso?':'Reativar acesso?'))action.run(()=>call('alterarAtivo',{tipo:type,id:r.id,ativo:r.ativo===false}))}}>{r.ativo!==false?'Suspender':'Reativar'}</Button>{loja&&<Button secondary onClick={()=>setCredit({id:r.id,nome:r.nome,conciliar:r.financeiroRevisado!==true,valor:r.financeiroRevisado===true?'':String(Number(r.saldo||0)),motivo:'',requestId:crypto.randomUUID()})}>{r.financeiroRevisado===true?'Crédito':'Conciliar'}</Button>}</div></td>
+        <td><div className="row-actions"><Link className="small-link" to={base(type)+'/'+r.id}>Editar</Link><Button secondary disabled={action.busy||r.ativo===false||!!passwordTarget} onClick={()=>openPassword(r)}>{r.authUid?(loja&&r.acessoLogin!=='documento'?'Migrar login':'Redefinir senha'):'Definir senha'}</Button>{!loja&&!r.authUid&&<Button secondary disabled={action.busy||r.ativo===false||!!passwordTarget} onClick={async()=>{const result=await action.run(()=>call('emitirConvite',{tipo:type,id:r.id}));if(result?.invite)setInvite(result.invite)}}>Convidar</Button>}<Button secondary disabled={action.busy} onClick={()=>{if(window.confirm(r.ativo!==false?'Suspender acesso?':'Reativar acesso?'))action.run(()=>call('alterarAtivo',{tipo:type,id:r.id,ativo:r.ativo===false}))}}>{r.ativo!==false?'Suspender':'Reativar'}</Button>{loja&&<Button secondary onClick={()=>{closePassword();setCredit({id:r.id,nome:r.nome,conciliar:r.financeiroRevisado!==true,valor:r.financeiroRevisado===true?'':String(Number(r.saldo||0)),motivo:'',requestId:crypto.randomUUID()})}}>{r.financeiroRevisado===true?'Crédito':'Conciliar'}</Button>}</div></td>
       </tr>)}</tbody></table></div>}</State><More count={state.items.length} size={size} setSize={setSize}/></section>
   </Page>;
 }
@@ -34,22 +54,33 @@ export function RegistryForm({type,create=false}){
   return create?<Form type={type}/>:<State state={state}>{state.item?<Form key={state.item.id} initial={state.item} type={type}/>:<Empty>Cadastro inexistente.</Empty>}</State>
 }
 function Form({type,initial={}}){
-  const loja=type==='estabelecimento',navigate=useNavigate(),action=useAction(),[data,setData]=useState({...initial,cnhValidade:normalDate(initial.cnhValidade)}),[invite,setInvite]=useState(''),[lookup,setLookup]=useState(false),[savedId,setSavedId]=useState(initial.id||null);
-  const field=(k,label,opts={})=><Field key={k} label={label} required={opts.required}><input {...opts} value={data[k]??''} onChange={e=>setData(x=>({...x,[k]:e.target.value}))}/></Field>;
+  const loja=type==='estabelecimento',navigate=useNavigate(),action=useAction(),[data,setData]=useState({...initial,documento:maskDocument(initial.documento||initial.documentoNorm||initial.cpf),cpf:maskDocument(initial.cpf||initial.documentoNorm,11),cnhValidade:normalDate(initial.cnhValidade)}),[password,setPassword]=useState(''),[passwordDone,setPasswordDone]=useState(false),[invite,setInvite]=useState(''),[lookup,setLookup]=useState(false),[savedId,setSavedId]=useState(initial.id||null);
+  const field=(k,label,opts={})=><Field key={k} label={label} required={opts.required}><input {...opts} value={data[k]??''} onChange={e=>setData(x=>({...x,[k]:['documento','cpf'].includes(k)?maskDocument(e.target.value,k==='cpf'?11:14):e.target.value}))}/></Field>;
   const consult=async()=>{
     const n=String(data.documento||'').replace(/\D/g,'');if(n.length!==14){action.setMessage({error:true,text:'Informe um CNPJ com 14 dígitos.'});return}
-    setLookup(true);try{const r=await fetch('https://brasilapi.com.br/api/cnpj/v1/'+n);if(!r.ok)throw Error('CNPJ não encontrado.');const j=await r.json();setData(x=>({...x,nome:j.nome_fantasia||j.razao_social,endereco:[j.logradouro,j.numero,j.bairro,j.municipio,j.uf].filter(Boolean).join(', '),cidade:[j.municipio,j.uf].filter(Boolean).join('/'),celular:j.ddd_telefone_1||x.celular}));action.setMessage({text:'Dados encontrados. Confira antes de salvar.'})}catch(e){action.setMessage({error:true,text:e.message+' Preencha manualmente.'})}finally{setLookup(false)}
+    setLookup(true);try{const r=await fetch('https://brasilapi.com.br/api/cnpj/v1/'+n);if(!r.ok)throw Error('CNPJ não encontrado.');const j=await r.json();setData(x=>({...x,nome:j.nome_fantasia||j.razao_social,endereco:[j.logradouro,j.numero,j.bairro,j.municipio,j.uf].filter(Boolean).join(', '),cidade:[j.municipio,j.uf].filter(Boolean).join('/'),celular:x.celular||j.ddd_telefone_1,email:x.email||j.email||''}));action.setMessage({text:'Dados encontrados. Confira antes de salvar.'})}catch(e){action.setMessage({error:true,text:e.message+' Preencha manualmente.'})}finally{setLookup(false)}
   };
-  const submit=async e=>{e.preventDefault();const r=await action.run(()=>call('salvarCadastro',{tipo:type,id:savedId,dados:data,convidar:!initial.authUid&&e.nativeEvent.submitter?.value==='invite'}),'Cadastro salvo.');if(r?.id)setSavedId(r.id);if(r?.invite)setInvite(r.invite);if(r?.id&&!r.invite&&!r.pendente)navigate(base(type))};
+  const submit=async e=>{
+    e.preventDefault();if(initial.authUid&&password&&!window.confirm('Definir nova senha e encerrar as sessões anteriores?'))return;
+    const keys=loja?['nome','documento','email','celular','endereco','responsavel','cidade','slug','cerca']:['nome','cpf','email','celular','cnh','cnhCategoria','cnhValidade','placa','modelo','pix','elegibilidadeVerificada'];
+    const dados=Object.fromEntries(keys.filter(k=>data[k]!==undefined).map(k=>[k,data[k]]));
+    const r=await action.run(()=>call('salvarCadastro',{tipo:type,id:savedId,dados,...(password?{senha:password}:{}),convidar:!loja&&!initial.authUid&&!password&&e.nativeEvent.submitter?.value==='invite'}),'Cadastro salvo.');
+    if(r?.id)setSavedId(r.id);if(r?.invite)setInvite(r.invite);if(r?.ok&&password){setPasswordDone(true);return}if(r?.id&&!r.invite&&!r.pendente)navigate(base(type));
+  };
   return <Page title={initial.id?'Editar cadastro':loja?'Novo estabelecimento':'Novo motoboy'} subtitle="Dados cadastrais e acesso individual." action={<Link className="btn secondary" to={base(type)}>Voltar</Link>}>
     <Notice message={action.message}/><Invite link={invite} onClose={()=>navigate(base(type))}/>
+    {passwordDone?<section className="panel form"><h2>Cadastro e acesso configurados</h2><p>Login: <strong>{loja?maskDocument(data.documento):data.email}</strong></p><PasswordControl readOnly value={password} onChange={setPassword}/><div className="toolbar"><Button type="button" onClick={()=>{setPassword('');navigate(base(type))}}>Fechar e ir para cadastros</Button></div></section>:<>
     <form className="panel form" onSubmit={submit}>
-      <h2>Identificação</h2><div className="form-grid">{field(loja?'documento':'cpf',loja?'CPF / CNPJ':'CPF',{required:true,disabled:!!initial.authUid,inputMode:'numeric'})}{loja&&<div className="align-end"><Button secondary type="button" disabled={lookup} onClick={consult}>{lookup?'Consultando…':'Consultar CNPJ'}</Button></div>}{field('nome',loja?'Nome fantasia':'Nome completo',{required:true})}{field('email','E-mail real para acesso',{type:'email',required:true,disabled:!!initial.authUid})}{field('celular','Telefone / WhatsApp',{required:true,inputMode:'tel'})}
+      <h2>Identificação</h2><div className="form-grid">{field(loja?'documento':'cpf',loja?'CPF / CNPJ':'CPF',{required:true,disabled:!!initial.authUid,inputMode:'numeric'})}{loja&&<div className="align-end"><Button secondary type="button" disabled={lookup} onClick={consult}>{lookup?'Consultando…':'Consultar CNPJ'}</Button></div>}{field('nome',loja?'Nome fantasia':'Nome completo',{required:true})}{field('email',loja?'E-mail de contato (opcional)':'E-mail para acesso',{type:'email',required:!loja,disabled:!loja&&!!initial.authUid})}{field('celular','Telefone / WhatsApp',{required:true,inputMode:'tel'})}
       {loja?<>{field('responsavel','Responsável',{required:true})}{field('cidade','Cidade / UF',{required:true})}{field('endereco','Endereço completo de coleta',{required:true})}{field('slug','Identificador (opcional)')}</>:<>{field('cnh','Número CNH',{required:true})}{field('cnhCategoria','Categoria CNH',{required:true})}{field('cnhValidade','Validade CNH',{required:true,type:'date'})}{field('placa','Placa',{required:true})}{field('modelo','Modelo / ano')}{field('pix','Chave Pix (restrita à administração)')}</>}
       </div>
       {loja?<><h2>Área de atendimento</h2><FenceEditor value={data.cerca||null} onChange={v=>setData(x=>({...x,cerca:v}))}/></>:<label className="check"><input type="checkbox" required checked={data.elegibilidadeVerificada===true} onChange={e=>setData(x=>({...x,elegibilidadeVerificada:e.target.checked}))}/> Confirmei a elegibilidade legal do entregador adulto e conferi sua habilitação e documentação.</label>}
-      <div className="toolbar"><Button disabled={action.busy} value="save">Salvar cadastro</Button>{!initial.authUid&&<Button disabled={action.busy} value="invite" secondary>Salvar e criar convite</Button>}</div>
-      <small>Nenhuma senha é armazenada no cadastro. Convites são individuais e exigem definição da senha pelo titular.</small>
-    </form>
+      <h2>Acesso ao sistema</h2>
+      {loja&&<p className="muted">Login: <strong>{data.documento||'CPF/CNPJ informado acima'}</strong>{initial.authUid&&initial.acessoLogin!=='documento'?' · Defina uma senha para migrar o acesso anterior por e-mail.':''}</p>}
+      <PasswordControl value={password} onChange={setPassword} required={loja&&!initial.id}/>
+      {initial.id&&<small>Para manter a senha atual, deixe o campo em branco. O e-mail de contato da loja não é a credencial de login após a migração.</small>}
+      <div className="toolbar"><Button disabled={action.busy} value="save">{password?'Salvar e definir senha':'Salvar cadastro'}</Button>{!loja&&!initial.authUid&&!password&&<Button disabled={action.busy} value="invite" secondary>Salvar e criar convite</Button>}</div>
+      <small>A senha é protegida pelo Firebase Authentication; apenas a nova credencial pode ser vista antes de fechar esta tela.</small>
+    </form></>}
   </Page>;
 }

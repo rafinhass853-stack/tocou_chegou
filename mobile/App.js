@@ -18,7 +18,7 @@ function Card({children}){return <View style={styles.card}>{children}</View>}
 function Message({value}){return value?<Text accessibilityRole="alert" style={styles.message}>{value}</Text>:null}
 function useSession(){
   const [state,set]=useState({loading:true});
-  useEffect(()=>{let unsubProfile=()=>{};let gen=0;const unsub=onAuthStateChanged(auth,user=>{unsubProfile();const g=++gen;if(!user){set({loading:false,user:null});return}set({loading:true,user});unsubProfile=onSnapshot(doc(db,'acessos',user.uid),s=>{if(g===gen)set({loading:false,user,access:s.data()})},e=>{if(g===gen)set({loading:false,user,error:e.message})})});return()=>{gen++;unsubProfile();unsub()}},[]);return state;
+  useEffect(()=>{let unsubProfile=()=>{};let gen=0;const unsub=onAuthStateChanged(auth,user=>{unsubProfile();const g=++gen;if(!user){set({loading:false,user:null});return}set({loading:true,user});unsubProfile=onSnapshot(doc(db,'acessos',user.uid),async s=>{if(g!==gen)return;const access=s.data();try{if(access?.senhaRedefinidaEmSeg!=null){const token=await user.getIdTokenResult();if(g!==gen)return;if(Date.parse(token.authTime)/1000<access.senhaRedefinidaEmSeg){set({loading:false,user,access:null});return}}if(g===gen)set({loading:false,user,access})}catch(e){if(g===gen)set({loading:false,user,error:e.message})}},e=>{if(g===gen)set({loading:false,user,error:e.message})})});return()=>{gen++;unsubProfile();unsub()}},[]);return state;
 }
 function useList(name,field,value,enabled=true){
   const [state,set]=useState({items:[],loading:true,error:''});

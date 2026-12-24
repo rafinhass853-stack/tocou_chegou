@@ -58,3 +58,10 @@ test('clients including admins cannot write financial records or privileged data
   await assertFails(setDoc(doc(store,'entregas/order-0003'),{estabelecimentoId:'store-0001'}));
   await assertSucceeds(getDoc(doc(admin,'corridas/legacy-001')));
 });
+
+test('a redefinição de senha bloqueia sessões antigas, inclusive leituras diretas',async()=>{
+  await env.withSecurityRulesDisabled(async c=>{await setDoc(doc(c.firestore(),'acessos/rotated-store'),{papel:'estabelecimento',ativo:true,entidadeId:'store-0001',senhaRedefinidaEmSeg:100})});
+  await assertFails(getDoc(doc(db('rotated-store',{auth_time:99}),'estabelecimentos/store-0001')));
+  await assertSucceeds(getDoc(doc(db('rotated-store',{auth_time:100}),'estabelecimentos/store-0001')));
+  await assertFails(getDoc(doc(db('rotated-store'),'estabelecimentos/store-0001')));
+});
