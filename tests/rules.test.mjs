@@ -1,0 +1,60 @@
+import {test,before,after} from 'node:test';
+import {readFileSync} from 'node:fs';
+import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
+import {doc,getDoc,setDoc,updateDoc,getDocs,collection,query,where} from 'firebase/firestore';
+let env;
+const projectId='demo-tocou-chegou';
+before(async()=>{
+  env=await initializeTestEnvironment({projectId,firestore:{rules:readFileSync('firestore.rules','utf8')}});
+  await env.withSecurityRulesDisabled(async c=>{
+    const db=c.firestore();
+    for(const [p,d] of Object.entries({
+      'acessos/admin-test':{papel:'adm',ativo:true},'acessos/loja-1':{papel:'estabelecimento',ativo:true,entidadeId:'store-0001'},
+      'acessos/loja-2':{papel:'estabelecimento',ativo:true,entidadeId:'store-0002'},'acessos/courier':{papel:'motoboy',ativo:true,entidadeId:'courier-01'},
+      'acessos/disabled':{papel:'motoboy',ativo:false,entidadeId:'courier-02'},'acessos/fake-admin':{papel:'adm',ativo:true},
+      'estabelecimentos/store-0001':{nome:'Loja A'},'estabelecimentos/store-0002':{nome:'Loja B'},
+      'motoboys/courier-01':{nome:'Entregador'},'entregas/order-0001':{estabelecimentoId:'store-0001',motoboyUid:'courier'},
+      'entregas/order-0002':{estabelecimentoId:'store-0002'},'ofertas/offer-0001':{repasseCentavos:1000},
+      'lancamentos/entry-0001':{estabelecimentoId:'store-0001',valorCentavos:100},'corridas/legacy-001':{valor:100}
+    }))await setDoc(doc(db,p),d);
+  });
+});
+after(async()=>{await env?.cleanup()});
+const db=(uid,claims={})=>env.authenticatedContext(uid,claims).firestore();
+test('isolamento de estabelecimentos, inclusive consultas',async()=>{
+  const d=db('loja-1');
+  await assertSucceeds(getDoc(doc(d,'estabelecimentos/store-0001')));
+  await assertFails(getDoc(doc(d,'estabelecimentos/store-0002')));
+  await assertFails(getDocs(collection(d,'estabelecimentos')));
+  await assertSucceeds(getDocs(query(collection(d,'entregas'),where('estabelecimentoId','==','store-0001'))));
+  await assertFails(getDoc(doc(d,'entregas/order-0002')));
+  await assertFails(getDocs(collection(d,'entregas')));
+  await assertFails(getDoc(doc(d,'motoboys/courier-01')));
+  await assertFails(getDoc(doc(d,'ofertas/offer-0001')));
+});
+test('roles require trusted provision, claim and active account',async()=>{
+  const unauth=env.unauthenticatedContext().firestore(),stranger=db('unprovisioned'),fake=db('fake-admin'),admin=db('admin-test',{admin:true});
+  await assertFails(getDoc(doc(unauth,'estabelecimentos/store-0001')));
+  await assertFails(setDoc(doc(stranger,'acessos/unprovisioned'),{papel:'adm',ativo:true}));
+  await assertFails(getDoc(doc(fake,'estabelecimentos/store-0001')));
+  await assertSucceeds(getDoc(doc(admin,'estabelecimentos/store-0001')));
+  await assertFails(getDoc(doc(db('disabled'),'ofertas/offer-0001')));
+  await assertFails(getDoc(doc(stranger,'ofertas/offer-0001')));
+});
+test('courier reads own assignment and sanitized offers, cannot mutate',async()=>{
+  const d=db('courier');
+  await assertSucceeds(getDoc(doc(d,'ofertas/offer-0001')));
+  await assertSucceeds(getDoc(doc(d,'entregas/order-0001')));
+  await assertFails(getDoc(doc(d,'entregas/order-0002')));
+  await assertFails(updateDoc(doc(d,'entregas/order-0001'),{status:'entregue'}));
+  await assertFails(setDoc(doc(d,'presencas/courier'),{online:true}));
+  await assertFails(getDoc(doc(d,'corridas/legacy-001')));
+});
+test('clients including admins cannot write financial records or privileged data',async()=>{
+  const admin=db('admin-test',{admin:true}),store=db('loja-1');
+  await assertSucceeds(getDoc(doc(store,'lancamentos/entry-0001')));
+  await assertFails(setDoc(doc(admin,'lancamentos/extra-001'),{valorCentavos:100}));
+  await assertFails(updateDoc(doc(admin,'estabelecimentos/store-0001'),{saldoCentavos:100}));
+  await assertFails(setDoc(doc(store,'entregas/order-0003'),{estabelecimentoId:'store-0001'}));
+  await assertSucceeds(getDoc(doc(admin,'corridas/legacy-001')));
+});

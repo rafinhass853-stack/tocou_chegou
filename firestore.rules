@@ -1,10 +1,36 @@
-rules_version='2';service cloud.firestore{match /databases/{db}/documents{
-function logado(){return request.auth!=null;}
-function papel(){return request.auth.token.email=="rafael@tocouchegou.com"?"adm":get(/databases/$(db)/documents/usuarios/$(request.auth.uid)).data.papel;}
-match /usuarios/{uid}{allow read: if logado()&&(request.auth.uid==uid||papel()=="adm");allow create: if logado()&&request.resource.data.papel!="adm"&&(request.auth.uid==uid||papel()=="adm");allow update: if logado()&&((request.auth.uid==uid&&request.resource.data.papel==resource.data.papel)||papel()=="adm");}
-match /estabelecimentos/{id}{allow read: if logado();allow write: if logado()&&papel()=="adm";}
-match /motoboys/{id}{allow read: if logado();allow write: if logado()&&(papel()=="adm"||request.auth.uid==id);}
-match /corridas/{id}{allow read,create,update: if logado();}
-match /config/{id}{allow read: if logado();allow write: if logado()&&papel()=="adm";}
-match /movimentos/{id}{allow read: if logado();allow create: if logado()&&papel()=="adm";}
-}}
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function accessPath() { return /databases/$(database)/documents/acessos/$(request.auth.uid); }
+    function active() { return signed() && exists(accessPath()) && get(accessPath()).data.ativo == true; }
+    function role(r) { return active() && get(accessPath()).data.papel == r; }
+    function admin() { return role('adm') && request.auth.token.admin == true; }
+    function ownStore(id) { return role('estabelecimento') && get(accessPath()).data.entidadeId == id; }
+    function ownCourier(id) { return role('motoboy') && get(accessPath()).data.entidadeId == id; }
+    match /acessos/{uid} {
+      allow read: if signed() && (request.auth.uid == uid || admin());
+      allow write: if false;
+    }
+    match /usuarios/{id} { allow read: if admin(); allow write: if false; }
+    match /estabelecimentos/{id} { allow read: if admin() || ownStore(id); allow write: if false; }
+    match /motoboys/{id} { allow read: if admin() || ownCourier(id); allow write: if false; }
+    match /entregas/{id} {
+      allow read: if admin() || ownStore(resource.data.estabelecimentoId)
+        || (role('motoboy') && resource.data.motoboyUid == request.auth.uid);
+      allow write: if false;
+    }
+    match /ofertas/{id} { allow read: if admin() || role('motoboy'); allow write: if false; }
+    match /lancamentos/{id} {
+      allow read: if admin() || ownStore(resource.data.estabelecimentoId)
+        || (role('motoboy') && resource.data.motoboyUid == request.auth.uid);
+      allow write: if false;
+    }
+    match /presencas/{uid} { allow read: if admin() || (role('motoboy') && request.auth.uid == uid); allow write: if false; }
+    match /config/{id} { allow read: if admin(); allow write: if false; }
+    match /auditoria/{id} { allow read: if admin(); allow write: if false; }
+    match /corridas/{id} { allow read: if admin(); allow write: if false; }
+    match /movimentos/{id} { allow read: if admin(); allow write: if false; }
+    match /{path=**} { allow read, write: if false; }
+  }
+}

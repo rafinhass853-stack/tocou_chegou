@@ -1,0 +1,52 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');
+if(!process.env.FIRESTORE_EMULATOR_HOST||!process.env.FIREBASE_AUTH_EMULATOR_HOST)throw Error('Execute somente nos emuladores Firestore e Auth.');
+process.env.GCLOUD_PROJECT='demo-tocou-chegou';process.env.ROUTES_API_KEY='';
+const {getFirestore,Timestamp}=require('firebase-admin/firestore');
+const f=require('./index.cjs'),db=getFirestore();
+const req=(uid,data={},admin=false)=>({auth:{uid,token:admin?{admin:true}:{}},data});
+test('server enforces quotation, reserve, concurrent acceptance, transition and exactly-once settlement',async()=>{
+  const prefix='int-'+Date.now(),store=prefix+'-store',shopUid=prefix+'-shop',adminUid=prefix+'-admin',couriers=[prefix+'-courierA',prefix+'-courierB'];
+  const set=(c,i,d)=>db.collection(c).doc(i).set(d);
+  await set('acessos',shopUid,{papel:'estabelecimento',ativo:true,entidadeId:store});
+  await set('acessos',adminUid,{papel:'adm',ativo:true});
+  await set('estabelecimentos',store,{nome:'Teste',endereco:'Rua Teste, 123',cidade:'Teste/SP',ativo:true,financeiroRevisado:true,saldoCentavos:5000});
+  for(const uid of couriers){await set('acessos',uid,{papel:'motoboy',ativo:true,entidadeId:uid});await set('motoboys',uid,{ativo:true,elegibilidadeVerificada:true,cnhValidade:'2099-01-01'});await set('presencas',uid,{online:true,atualizadoEm:Timestamp.now()})}
+  const created=await f.solicitarEntrega.run(req(shopUid,{requestId:'test-request-01',destinos:['Rua Teste, 321']}));
+  assert.equal(created.status,'cotacao_pendente');
+  await assert.rejects(f.cotarManual.run(req(shopUid,{id:created.id,distanciaMetros:1000})));
+  await f.cotarManual.run(req(adminUid,{id:created.id,distanciaMetros:3000},true));
+  await Promise.all([f.confirmarEntrega.run(req(shopUid,{id:created.id})),f.confirmarEntrega.run(req(shopUid,{id:created.id}))]);
+  const orderRef=db.doc('entregas/'+created.id);const order=(await orderRef.get()).data();
+  assert.equal((await db.doc('estabelecimentos/'+store).get()).data().saldoCentavos,5000-order.totalCentavos);
+  const attempts=await Promise.allSettled(couriers.map(uid=>f.aceitarEntrega.run(req(uid,{id:created.id}))));
+  assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+  const winner=(await orderRef.get()).data().motoboyUid,loser=couriers.find(u=>u!==winner);
+  await assert.rejects(f.avancarEntrega.run(req(loser,{id:created.id,status:'coletada'})));
+  await assert.rejects(f.avancarEntrega.run(req(winner,{id:created.id,status:'entregue',comprovacao:'OK!'})));
+  await f.avancarEntrega.run(req(winner,{id:created.id,status:'coletada'}));
+  await f.avancarEntrega.run(req(winner,{id:created.id,status:'em_transporte'}));
+  await Promise.all([f.avancarEntrega.run(req(winner,{id:created.id,status:'entregue',comprovacao:'Confirmado'})),f.avancarEntrega.run(req(winner,{id:created.id,status:'entregue',comprovacao:'Confirmado'}))]);
+  assert.equal((await db.doc('lancamentos/repasse_'+created.id).get()).data().valorCentavos,order.repasseCentavos);
+  assert.equal((await orderRef.get()).data().status,'entregue');
+  assert.equal((await db.doc('motoboys/'+winner).get()).data().entregaAtualId,undefined);
+  const second=await f.solicitarEntrega.run(req(shopUid,{requestId:'test-request-02',destinos:['Rua Teste, 999']}));
+  await f.cotarManual.run(req(adminUid,{id:second.id,distanciaMetros:2000},true));await f.confirmarEntrega.run(req(shopUid,{id:second.id}));
+  await Promise.all([f.cancelarEntrega.run(req(shopUid,{id:second.id,motivo:'cancelamento teste'})),f.cancelarEntrega.run(req(shopUid,{id:second.id,motivo:'cancelamento teste'}))]);
+  assert.equal((await db.doc('estabelecimentos/'+store).get()).data().saldoCentavos,5000-order.totalCentavos);
+});
+test('admin provisions unique account, verifies role and suspension',async()=>{
+  const {getAuth}=require('firebase-admin/auth'),auth=getAuth(),uid='test-admin-'+Date.now();
+  await db.doc('acessos/'+uid).set({papel:'adm',ativo:true});
+  const data={nome:'Estabelecimento de teste',documento:'04.252.011/0001-10',email:'teste-cadastro@example.com',celular:'11999999999',endereco:'Rua de teste, 123, São Carlos/SP',responsavel:'Responsável fictício',cidade:'São Carlos/SP',slug:'estabelecimento-teste'};
+  await assert.rejects(f.salvarCadastro.run(req(uid,{tipo:'estabelecimento',dados:data}))); // missing trusted admin claim
+  const out=await f.salvarCadastro.run(req(uid,{tipo:'estabelecimento',dados:data,convidar:true},true));
+  assert.ok(out.invite,out.mensagem);
+  const e=(await db.doc('estabelecimentos/'+out.id).get()).data();
+  assert.ok(e.authUid);assert.equal(e.senhaPainel,undefined);
+  const account=await auth.getUser(e.authUid);
+  assert.equal(account.email,data.email);
+  assert.equal((await db.doc('acessos/'+e.authUid).get()).data().entidadeId,out.id);
+  await assert.rejects(f.salvarCadastro.run(req(uid,{tipo:'estabelecimento',dados:{...data,email:'duplicado@example.com'}},true)));
+  await f.alterarAtivo.run(req(uid,{tipo:'estabelecimento',id:out.id,ativo:false},true));
+  assert.equal((await db.doc('acessos/'+e.authUid).get()).data().ativo,false);
+});

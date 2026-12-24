@@ -1,0 +1,271 @@
+const {initializeApp}=require('firebase-admin/app');
+const {getAuth}=require('firebase-admin/auth');
+const {getFirestore,FieldValue,Timestamp}=require('firebase-admin/firestore');
+const {onCall,HttpsError}=require('firebase-functions/v2/https');
+const {randomBytes,createHash}=require('node:crypto');
+const D=require('./domain.cjs');
+initializeApp();
+const db=getFirestore(), auth=getAuth(), now=()=>FieldValue.serverTimestamp();
+const ref=(c,id)=>db.collection(c).doc(id);
+const err=(message,code='invalid-argument')=>{throw new HttpsError(code,message)};
+const need=(condition,message,code)=>{if(!condition)err(message,code)};
+const id=v=>{need(D.validId(v),'Identificador inválido.');return v};
+const type=v=>{need(['estabelecimento','motoboy'].includes(v),'Tipo inválido.');return v};
+const coll=t=>t==='estabelecimento'?'estabelecimentos':'motoboys';
+const publicKey=(t,n)=>createHash('sha256').update(t+':'+n).digest('hex');
+const audit=(tx,uid,action,target)=>tx.set(db.collection('auditoria').doc(),{uid,acao:action,alvo:target,criadoEm:now()});
+async function role(request,allowed){
+  need(request.auth,'Faça login.','unauthenticated');
+  const uid=request.auth.uid,s=await ref('acessos',uid).get(),a=s.data();
+  need(a?.ativo===true&&allowed.includes(a.papel),'Acesso não autorizado.','permission-denied');
+  if(a.papel==='adm')need(request.auth.token.admin===true,'Atualize sua sessão administrativa.','permission-denied');
+  return {...a,uid};
+}
+const op=(roles,fn)=>onCall({region:'us-central1',timeoutSeconds:60,maxInstances:20},async r=>fn(await role(r,roles),r.data||{}));
+const admin=fn=>op(['adm'],fn);
+function normalizedFence(raw){
+  if(raw==null)return null;
+  const point=p=>{const lat=Number(p?.lat),lng=Number(p?.lng);need(p?.lat!==''&&p?.lng!==''&&p?.lat!=null&&p?.lng!=null&&Number.isFinite(lat)&&Math.abs(lat)<=90&&Number.isFinite(lng)&&Math.abs(lng)<=180,'Coordenadas inválidas.');return {lat,lng}};
+  if(Array.isArray(raw)){need(raw.length>=3&&raw.length<=100,'Polígono inválido.');return {tipo:'poligono',pontos:raw.map(point)}}
+  if(raw.tipo==='poligono'){need(Array.isArray(raw.pontos)&&raw.pontos.length>=3&&raw.pontos.length<=100,'Polígono inválido.');return {tipo:'poligono',pontos:raw.pontos.map(point)}}
+  const raio=Number(raw.raio);need(Number.isFinite(raio)&&raio>=20&&raio<=20000,'Raio deve estar entre 20 e 20.000 metros.');
+  return {tipo:'circulo',...point(raw),raio};
+}
+function form(t,d){
+  const nome=D.clean(d.nome,180),numero=D.digits(t==='motoboy'?d.cpf:d.documento),email=D.clean(d.email,254).toLowerCase();
+  need(nome.length>=2,'Informe o nome.');need(D.validDocument(numero,t),'CPF/CNPJ inválido.');need(D.emailValid(email),'Informe um e-mail real para o acesso.');
+  const celular=D.digits(d.celular);need(celular.length>=10&&celular.length<=13,'Telefone inválido.');
+  if(t==='estabelecimento'){
+    const endereco=D.clean(d.endereco,350),responsavel=D.clean(d.responsavel),cidade=D.clean(d.cidade,100);
+    need(endereco&&responsavel&&cidade,'Informe endereço, cidade e responsável.');
+    const slug=D.slug(d.slug||d.slugManual||nome).slice(0,80);need(slug.length>=2,'Slug inválido.');
+    return {nome,documento:numero,documentoNorm:numero,email,celular,endereco,responsavel,cidade,slug,cerca:normalizedFence(d.cerca)};
+  }
+  const cnh=D.clean(d.cnh,30),cnhCategoria=D.clean(d.cnhCategoria,10).toUpperCase(),cnhValidade=D.clean(d.cnhValidade,10),placa=D.clean(d.placa,10).toUpperCase().replace(/[^A-Z0-9]/g,'');
+  need(/^\d{4}-\d{2}-\d{2}$/.test(cnhValidade)&&!Number.isNaN(Date.parse(cnhValidade))&&new Date(cnhValidade+'T23:59:59-03:00')>new Date(),'Informe validade da CNH vigente (AAAA-MM-DD).');
+  need(cnh&&cnhCategoria.includes('A')&&/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placa),'Confira CNH, categoria e placa.');
+  need(d.elegibilidadeVerificada===true,'Confirme que a documentação e a elegibilidade do adulto foram verificadas.');
+  return {nome,cpf:numero,documentoNorm:numero,email,celular,cnh,cnhCategoria,cnhValidade,placa,modelo:D.clean(d.modelo,80),pix:D.clean(d.pix,160),elegibilidadeVerificada:true};
+}
+async function provision(actor,t,entityId){
+  const eRef=ref(coll(t),entityId),s=await eRef.get(),e=s.data();
+  need(e&&e.ativo!==false,'Cadastro inexistente ou suspenso.','failed-precondition');
+  const data=form(t,e);
+  // Deterministic server UID makes retry after a partial Auth operation safe.
+  const uid=e.authUid||'tc_'+entityId;
+  let account;
+  try {account=await auth.getUser(uid)} catch(ex){if(ex.code!=='auth/user-not-found')throw ex}
+  if(account){need(account.email===data.email,'E-mail do acesso existente diverge. Solicite revisão.','failed-precondition')}
+  else {
+    try {account=await auth.createUser({uid,email:data.email,password:randomBytes(32).toString('base64url'),displayName:data.nome});}
+    catch(ex){if(ex.code==='auth/email-already-exists')err('Este e-mail já pertence a outra conta. Use um e-mail exclusivo ou revise a conta no Firebase.','already-exists');throw ex}
+  }
+  await db.runTransaction(async tx=>{
+    const current=(await tx.get(eRef)).data();
+    need(current&&current.ativo!==false&&current.email===data.email&&(!current.authUid||current.authUid===uid),'Cadastro mudou; revise e tente novamente.','failed-precondition');
+    const aRef=ref('acessos',uid),previous=(await tx.get(aRef)).data();
+    need(!previous||(previous.entidadeId===entityId&&previous.papel===t),'Vínculo de acesso conflitante.','failed-precondition');
+    tx.set(aRef,{papel:t,entidadeId:entityId,nome:data.nome,email:data.email,ativo:true,atualizadoEm:now()},{merge:true});
+    tx.update(eRef,{authUid:uid,acessoStatus:'ativo',senhaPainel:FieldValue.delete(),atualizadoEm:now()});
+    audit(tx,actor.uid,'provisionar_acesso',entityId);
+  });
+  // Never store the invitation URL in Firestore or logs. The ADMIN shares it privately.
+  const invite=await auth.generatePasswordResetLink(data.email);
+  return {id:entityId,invite};
+}
+exports.salvarCadastro=admin(async (a,d)=>{
+  const t=type(d.tipo),data=form(t,d.dados||{}),eRef=d.id?ref(coll(t),id(d.id)):db.collection(coll(t)).doc();
+  // Legacy records lack documentoNorm; compare canonical values during transition.
+  const legacy=await db.collection(coll(t)).get();
+  need(!legacy.docs.some(x=>x.id!==eRef.id&&D.digits(x.data().documentoNorm||x.data().documento||x.data().cpf)===data.documentoNorm),'Documento já cadastrado.','already-exists');
+  if(t==='estabelecimento')need(!legacy.docs.some(x=>x.id!==eRef.id&&x.data().slug===data.slug),'Slug já utilizado.','already-exists');
+  await db.runTransaction(async tx=>{
+    const old=(await tx.get(eRef)).data();
+    if(d.id)need(old,'Cadastro não encontrado.','not-found');
+    if(old?.authUid)need(old.email===data.email&&D.digits(old.documentoNorm||old.documento||old.cpf)===data.documentoNorm,'Documento e e-mail de conta vinculada exigem revisão administrativa específica.','failed-precondition');
+    const key=ref('identificadores',publicKey(t,data.documentoNorm)),keySnap=await tx.get(key);
+    need(!keySnap.exists||keySnap.data().entidadeId===eRef.id,'Documento já cadastrado.','already-exists');
+    const slugKey=t==='estabelecimento'?ref('identificadores',publicKey('slug',data.slug)):null;
+    if(slugKey){const k=await tx.get(slugKey);need(!k.exists||k.data().entidadeId===eRef.id,'Slug já utilizado.','already-exists')}
+    tx.set(key,{entidadeId:eRef.id,tipo:t});
+    if(slugKey)tx.set(slugKey,{entidadeId:eRef.id,tipo:'slug'});
+    if(old?.documentoNorm&&old.documentoNorm!==data.documentoNorm)tx.delete(ref('identificadores',publicKey(t,old.documentoNorm)));
+    if(old?.slug&&old.slug!==data.slug)tx.delete(ref('identificadores',publicKey('slug',old.slug)));
+    const fixed={...data,atualizadoEm:now(),senhaPainel:FieldValue.delete()};
+    if(old)tx.update(eRef,fixed);
+    else {
+      delete fixed.senhaPainel;
+      tx.create(eRef,{...fixed,ativo:true,acessoStatus:'pendente',criadoEm:now(),...(t==='estabelecimento'?{saldoCentavos:0,financeiroRevisado:true}:{} )});
+    }
+    if(old?.authUid)tx.update(ref('acessos',old.authUid),{nome:data.nome,atualizadoEm:now()});
+    audit(tx,a.uid,old?'editar_cadastro':'criar_cadastro',eRef.id);
+  });
+  if(d.convidar){
+    try {return await provision(a,t,eRef.id)}
+    catch(ex){return {id:eRef.id,pendente:true,mensagem:ex instanceof HttpsError?ex.message:'Cadastro salvo; a emissão do convite falhou. Tente novamente na lista.'}}
+  }
+  return {id:eRef.id};
+});
+exports.emitirConvite=admin((a,d)=>provision(a,type(d.tipo),id(d.id)));
+exports.alterarAtivo=admin(async(a,d)=>{
+  const t=type(d.tipo),entityId=id(d.id),eRef=ref(coll(t),entityId);
+  need(typeof d.ativo==='boolean','Status inválido.');
+  await db.runTransaction(async tx=>{
+    const e=(await tx.get(eRef)).data();need(e,'Cadastro não encontrado.','not-found');
+    if(d.ativo&&t==='motoboy')form(t,e);
+    const ar=e.authUid?ref('acessos',e.authUid):null,as=ar?await tx.get(ar):null;
+    tx.update(eRef,{ativo:d.ativo,atualizadoEm:now()});
+    if(as?.exists)tx.update(ar,{ativo:d.ativo,atualizadoEm:now()});
+    if(t==='motoboy'&&e.authUid&&!d.ativo)tx.delete(ref('presencas',e.authUid));
+    audit(tx,a.uid,d.ativo?'reativar':'suspender',entityId);
+  });return {ok:true};
+});
+async function readRates(tx){const r=ref('config','tarifasV2'),s=tx?await tx.get(r):await r.get();return s.exists?s.data():D.defaultRates}
+exports.salvarTarifas=admin(async(a,d)=>{
+  const r=Object.fromEntries(Object.keys(D.defaultRates).map(k=>[k,d[k]]));need(D.ratesValid(r),'Tarifas inválidas.');
+  await db.runTransaction(async tx=>{tx.set(ref('config','tarifasV2'),{...r,atualizadoEm:now()});audit(tx,a.uid,'alterar_tarifas','tarifasV2')});return {ok:true};
+});
+exports.creditar=admin(async(a,d)=>{
+  const eRef=ref('estabelecimentos',id(d.id)),lRef=ref('lancamentos','credito_'+id(d.requestId)),amount=d.centavos,reason=D.clean(d.motivo,250);
+  need(D.safeMoney(amount)&&amount>0&&reason.length>=5,'Informe valor positivo e justificativa.');
+  return db.runTransaction(async tx=>{
+    const l=await tx.get(lRef),e=(await tx.get(eRef)).data();need(e,'Estabelecimento não encontrado.','not-found');
+    if(l.exists){need(l.data().estabelecimentoId===eRef.id&&l.data().valorCentavos===amount,'Identificador de operação já usado.','already-exists');return {ok:true}}
+    const saldo=e.financeiroRevisado===true?e.saldoCentavos:0;
+    need(e.financeiroRevisado===true||d.conciliar===true,'Confirme a conciliação do saldo legado.','failed-precondition');
+    need(D.safeMoney(saldo)&&D.safeMoney(saldo+amount),'Saldo inválido.');
+    tx.update(eRef,{saldoCentavos:saldo+amount,financeiroRevisado:true,atualizadoEm:now()});
+    tx.create(lRef,{tipo:'credito',estabelecimentoId:eRef.id,valorCentavos:amount,motivo:reason,criadoEm:now(),autorUid:a.uid});
+    audit(tx,a.uid,'creditar',lRef.id);return {ok:true};
+  });
+});
+exports.conciliarZero=admin(async(a,d)=>{
+  const eRef=ref('estabelecimentos',id(d.id)),motivo=D.clean(d.motivo,250);
+  need(motivo.length>=5,'Informe a justificativa da conciliação.');
+  return db.runTransaction(async tx=>{
+    const e=(await tx.get(eRef)).data();need(e&&e.financeiroRevisado!==true,'Saldo já conciliado ou cadastro inexistente.','failed-precondition');
+    tx.update(eRef,{saldoCentavos:0,financeiroRevisado:true,atualizadoEm:now()});
+    tx.create(ref('lancamentos','conciliacao_'+eRef.id),{tipo:'conciliacao',estabelecimentoId:eRef.id,valorCentavos:0,motivo,autorUid:a.uid,criadoEm:now()});
+    audit(tx,a.uid,'conciliar_zero',eRef.id);return {ok:true};
+  });
+});
+async function routeMeters(origin,stops){
+  const key=process.env.ROUTES_API_KEY;
+  if(!key)return null; // Human quote remains possible when server key is not configured.
+  const response=await fetch('https://routes.googleapis.com/directions/v2:computeRoutes',{
+    method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':key,'X-Goog-FieldMask':'routes.distanceMeters'},
+    body:JSON.stringify({origin:{address:origin},destination:{address:stops.at(-1)},intermediates:stops.slice(0,-1).map(address=>({address})),travelMode:'DRIVE',routingPreference:'TRAFFIC_UNAWARE',languageCode:'pt-BR',regionCode:'BR'}),
+    signal:AbortSignal.timeout(10000)
+  });
+  if(!response.ok)return null;
+  const meters=(await response.json()).routes?.[0]?.distanceMeters;
+  return Number.isSafeInteger(meters)&&meters>0&&meters<=300000?meters:null;
+}
+exports.solicitarEntrega=op(['estabelecimento'],async(a,d)=>{
+  const eRef=ref('estabelecimentos',a.entidadeId),e=(await eRef.get()).data();
+  need(e?.ativo===true,'Estabelecimento inativo.','permission-denied');
+  const stops=Array.isArray(d.destinos)?d.destinos.map(x=>D.clean(x,350)).filter(Boolean):[];
+  need(stops.length>=1&&stops.length<=10&&stops.every(x=>x.length>=8),'Informe de 1 a 10 endereços completos.');
+  const rRef=ref('entregas',a.uid+'_'+id(d.requestId));
+  const existing=await rRef.get();if(existing.exists)return {id:rRef.id,status:existing.data().status};
+  let meters=null;try{meters=await routeMeters(e.endereco,stops)}catch(_){/* manual quote fallback */}
+  return db.runTransaction(async tx=>{
+    const r=await tx.get(rRef),store=(await tx.get(eRef)).data(),rates=await readRates(tx);
+    if(r.exists)return {id:rRef.id,status:r.data().status};
+    need(store?.ativo===true&&store.endereco===e.endereco,'Endereço alterado; solicite novamente.','failed-precondition');
+    const q=meters===null?{}:D.quote(meters,stops.length,rates);
+    const status=meters===null?'cotacao_pendente':'cotada';
+    tx.create(rRef,{estabelecimentoId:a.entidadeId,estabelecimentoNome:store.nome,coleta:store.endereco,cidade:store.cidade||'',destinos:stops,observacoes:D.clean(d.observacoes,500),...q,status,origemCotacao:meters===null?'manual':'google_routes',criadoEm:now(),atualizadoEm:now()});
+    return {id:rRef.id,status};
+  });
+});
+exports.cotarManual=admin(async(a,d)=>{
+  const rRef=ref('entregas',id(d.id));return db.runTransaction(async tx=>{
+    const r=(await tx.get(rRef)).data(),rates=await readRates(tx);
+    need(r?.status==='cotacao_pendente','Solicitação não aguarda cotação.','failed-precondition');
+    const q=D.quote(d.distanciaMetros,r.destinos.length,rates);
+    tx.update(rRef,{...q,status:'cotada',origemCotacao:'manual',atualizadoEm:now()});audit(tx,a.uid,'cotacao_manual',rRef.id);return {ok:true};
+  });
+});
+exports.confirmarEntrega=op(['estabelecimento'],async(a,d)=>{
+  const rRef=ref('entregas',id(d.id)),eRef=ref('estabelecimentos',a.entidadeId);
+  return db.runTransaction(async tx=>{
+    const r=(await tx.get(rRef)).data(),e=(await tx.get(eRef)).data();
+    need(r&&r.estabelecimentoId===a.entidadeId&&e?.ativo===true,'Entrega não autorizada.','permission-denied');
+    if(r.status==='aguardando_motoboy')return {ok:true};
+    need(r.status==='cotada'&&e.financeiroRevisado===true,'Cotação ou saldo não disponível.','failed-precondition');
+    need(D.available(e.saldoCentavos,r.totalCentavos),'Saldo insuficiente.','failed-precondition');
+    tx.update(eRef,{saldoCentavos:e.saldoCentavos-r.totalCentavos,atualizadoEm:now()});
+    tx.update(rRef,{status:'aguardando_motoboy',atualizadoEm:now()});
+    tx.create(ref('lancamentos','reserva_'+rRef.id),{tipo:'debito_reserva',estabelecimentoId:a.entidadeId,entregaId:rRef.id,valorCentavos:-r.totalCentavos,criadoEm:now()});
+    tx.create(ref('ofertas',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade,distanciaMetros:r.distanciaMetros,repasseCentavos:r.repasseCentavos,paradas:r.destinos.length,criadoEm:now()});
+    return {ok:true};
+  });
+});
+exports.aceitarEntrega=op(['motoboy'],async(a,d)=>{
+  const rRef=ref('entregas',id(d.id)),mRef=ref('motoboys',a.entidadeId);
+  return db.runTransaction(async tx=>{
+    const r=(await tx.get(rRef)).data(),m=(await tx.get(mRef)).data(),p=(await tx.get(ref('presencas',a.uid))).data();
+    if(r?.motoboyUid===a.uid&&r.status==='aceita')return {ok:true};
+    need(m?.ativo===true&&m.elegibilidadeVerificada===true&&m.cnhValidade&&new Date(m.cnhValidade+'T23:59:59-03:00')>new Date()&&D.presenceFresh(p)&&!m.entregaAtualId,'Você não está disponível para aceitar.','failed-precondition');
+    need(r?.status==='aguardando_motoboy','Oferta não está mais disponível.','failed-precondition');
+    tx.update(rRef,{status:'aceita',motoboyUid:a.uid,motoboyId:a.entidadeId,aceitaEm:now(),atualizadoEm:now()});
+    tx.update(mRef,{entregaAtualId:rRef.id,atualizadoEm:now()});
+    tx.delete(ref('ofertas',rRef.id));return {ok:true};
+  });
+});
+exports.avancarEntrega=op(['motoboy'],async(a,d)=>{
+  const rRef=ref('entregas',id(d.id)),mRef=ref('motoboys',a.entidadeId);
+  return db.runTransaction(async tx=>{
+    const r=(await tx.get(rRef)).data(),m=(await tx.get(mRef)).data();
+    need(r?.motoboyUid===a.uid&&m?.ativo===true,'Entrega não autorizada.','permission-denied');
+    if(r.status===d.status)return {ok:true};
+    need(D.canTransition(r.status,d.status),'Transição não permitida.','failed-precondition');
+    const update={status:d.status,atualizadoEm:now()};
+    if(d.status==='entregue'){
+      const comprovacao=D.clean(d.comprovacao,250);need(comprovacao.length>=3,'Registre a confirmação de entrega.');
+      update.entregueEm=now();update.comprovacao=comprovacao;
+      tx.update(mRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
+      tx.create(ref('lancamentos','repasse_'+rRef.id),{tipo:'repasse_a_pagar',estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,entregaId:rRef.id,valorCentavos:r.repasseCentavos,criadoEm:now()});
+      tx.create(ref('lancamentos','taxa_'+rRef.id),{tipo:'taxa_plataforma',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:r.taxaCentavos,criadoEm:now()});
+    }
+    tx.update(rRef,update);return {ok:true};
+  });
+});
+exports.cancelarEntrega=op(['adm','estabelecimento'],async(a,d)=>{
+  const rRef=ref('entregas',id(d.id)),reason=D.clean(d.motivo,200);need(reason.length>=3,'Informe o motivo.');
+  return db.runTransaction(async tx=>{
+    const r=(await tx.get(rRef)).data();need(r&&(a.papel==='adm'||r.estabelecimentoId===a.entidadeId),'Entrega não autorizada.','permission-denied');
+    if(r.status==='cancelada')return {ok:true};
+    need(['cotacao_pendente','cotada','aguardando_motoboy','aceita'].includes(r.status)&&(a.papel==='adm'||r.status!=='aceita'),'Não é possível cancelar nesta etapa.','failed-precondition');
+    const refund=['aguardando_motoboy','aceita'].includes(r.status);
+    if(refund){
+      const eRef=ref('estabelecimentos',r.estabelecimentoId),e=(await tx.get(eRef)).data();
+      need(D.safeMoney(e?.saldoCentavos)&&D.safeMoney(e.saldoCentavos+r.totalCentavos),'Saldo inválido.','failed-precondition');
+      let mRef=null,m=null;if(r.motoboyId){mRef=ref('motoboys',r.motoboyId);m=(await tx.get(mRef)).data()}
+      tx.update(eRef,{saldoCentavos:e.saldoCentavos+r.totalCentavos,atualizadoEm:now()});
+      if(m?.entregaAtualId===rRef.id)tx.update(mRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
+      tx.create(ref('lancamentos','estorno_'+rRef.id),{tipo:'estorno',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:r.totalCentavos,criadoEm:now()});
+    }
+    tx.delete(ref('ofertas',rRef.id));tx.update(rRef,{status:'cancelada',motivoCancelamento:reason,atualizadoEm:now()});
+    audit(tx,a.uid,'cancelar_entrega',rRef.id);return {ok:true};
+  });
+});
+exports.atualizarPresenca=op(['motoboy'],async(a,d)=>{
+  need(typeof d.online==='boolean','Status inválido.');
+  const mRef=ref('motoboys',a.entidadeId),pRef=ref('presencas',a.uid);
+  return db.runTransaction(async tx=>{
+    const m=(await tx.get(mRef)).data();need(m?.ativo===true&&m.elegibilidadeVerificada===true,'Cadastro indisponível.','permission-denied');
+    if(!d.online){tx.delete(pRef);return {ok:true}}
+    need(m.cnhValidade&&new Date(m.cnhValidade+'T23:59:59-03:00')>new Date(),'CNH precisa ser revisada.','failed-precondition');
+    const old=(await tx.get(pRef)).data();
+    if(old?.atualizadoEm?.toMillis()>Date.now()-10000)return {ok:true};
+    const p={online:true,nome:m.nome,atualizadoEm:now(),expiraEm:Timestamp.fromMillis(Date.now()+120000)};
+    if(d.compartilhar===true){
+      const lat=Number(d.lat),lng=Number(d.lng);
+      need(d.lat!=null&&d.lng!=null&&Number.isFinite(lat)&&Number.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180,'Localização inválida.');
+      p.lat=Math.round(lat*1000)/1000;p.lng=Math.round(lng*1000)/1000;
+    }
+    tx.set(pRef,p);return {ok:true};
+  });
+});
