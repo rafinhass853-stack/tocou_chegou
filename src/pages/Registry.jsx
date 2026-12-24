@@ -74,7 +74,7 @@ function Form({type,initial={}}){
     const r=await action.run(()=>call('salvarCadastro',{tipo:type,id:savedId,dados,...(password?{senha:password}:{}),convidar:!loja&&!initial.authUid&&!password&&e.nativeEvent.submitter?.value==='invite'}),'Cadastro salvo.');
     if(r?.id)setSavedId(r.id);if(r?.invite)setInvite(r.invite);
     let uploadsOk=true;if(r?.id&&!loja){for(const [tipo,file] of Object.entries(attachments)){try{const payload=await readAttachment(file,tipo);const uploaded=await action.run(()=>call('enviarAnexoMotoboy',{id:r.id,tipo,...payload}),'Anexo enviado.');if(!uploaded?.ok)uploadsOk=false}catch(error){uploadsOk=false;action.setMessage({error:true,text:error.message||'Não foi possível preparar o anexo.'})}}}
-    if(!uploadsOk)return;if(r?.ok&&password){setPasswordDone(true);return}if(r?.id&&!r.invite&&!r.pendente)navigate(base(type));
+    if(!uploadsOk)return;if(r?.pendente){action.setMessage({error:true,text:'Cadastro salvo e documentos enviados. Confira os anexos e repita a ação de acesso para concluir.'});return}if(r?.ok&&password){setPasswordDone(true);return}if(r?.id&&!r.invite&&!r.pendente)navigate(base(type));
   };
   return <Page title={initial.id?'Editar cadastro':loja?'Novo estabelecimento':'Novo motoboy'} subtitle="Dados cadastrais e acesso individual." action={<Link className="btn secondary" to={base(type)}>Voltar</Link>}>
     <Notice message={action.message}/><Invite link={invite} onClose={()=>navigate(base(type))}/>

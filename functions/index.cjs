@@ -55,6 +55,7 @@ async function provision(actor,t,entityId){
   need(t==='motoboy','Para estabelecimentos, utilize Definir senha.','failed-precondition');
   const eRef=ref(coll(t),entityId),s=await eRef.get(),e=s.data();
   need(e&&e.ativo!==false,'Cadastro inexistente ou suspenso.','failed-precondition');
+  if(t==='motoboy')need(['fotoPerfil','habilitacao','comprovanteEndereco','documentoVeiculo'].every(k=>e.anexos?.[k]?.estado==='recebido'),'Anexe foto, habilitação, comprovante de endereço e documento do veículo antes de emitir o acesso.','failed-precondition');
   need(!operacaoAtiva(e),'Outra alteração de acesso está em andamento.','aborted');
   const data=form(t,e);
   // Deterministic server UID makes retry after a partial Auth operation safe.
@@ -89,6 +90,7 @@ function checkPassword(password,document){
 async function setPassword(actor,t,entityId,password){
   const eRef=ref(coll(t),entityId),initial=(await eRef.get()).data();
   need(initial&&initial.ativo!==false,'Cadastro inexistente ou suspenso.','failed-precondition');
+  if(t==='motoboy')need(['fotoPerfil','habilitacao','comprovanteEndereco','documentoVeiculo'].every(k=>initial.anexos?.[k]?.estado==='recebido'),'Anexe foto, habilitação, comprovante de endereço e documento do veículo antes de definir o acesso.','failed-precondition');
   const data=form(t,{...initial,documento:initial.documento||initial.documentoNorm||initial.cpf,cpf:initial.cpf||initial.documentoNorm});
   checkPassword(password,data.documentoNorm);
   const login=t==='estabelecimento'?D.loginEmail(data.documentoNorm):data.email;

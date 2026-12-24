@@ -87,10 +87,11 @@ test('courier retains email invitations and supports admin password reset',async
   const {getAuth}=require('firebase-admin/auth'),auth=getAuth(),uid='courier-admin-'+Date.now(),adminReq=d=>req(uid,d,true);
   await db.doc('acessos/'+uid).set({papel:'adm',ativo:true});
   const data={nome:'Entregador teste',cpf:'529.982.247-25',email:'courier-test@example.com',celular:'11999999999',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23',pix:'courier@example.com',elegibilidadeVerificada:true};
-  const out=await f.salvarCadastro.run(req(uid,{tipo:'motoboy',dados:data,convidar:true},true));assert.ok(out.invite,out.mensagem);
-  const e=(await db.doc('motoboys/'+out.id).get()).data();
   const privateFile='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-  const attachment=await f.enviarAnexoMotoboy.run(adminReq({id:out.id,tipo:'fotoPerfil',mime:'image/png',base64:privateFile}));assert.equal(attachment.ok,true);assert.equal((await db.doc('motoboys/'+out.id).get()).data().anexos.fotoPerfil.estado,'recebido');
+  const saved=await f.salvarCadastro.run(req(uid,{tipo:'motoboy',dados:data},true));
+  for(const tipo of ['fotoPerfil','habilitacao','comprovanteEndereco','documentoVeiculo']){const attachment=await f.enviarAnexoMotoboy.run(adminReq({id:saved.id,tipo,mime:'image/png',base64:privateFile}));assert.equal(attachment.ok,true)}
+  const out=await f.emitirConvite.run(adminReq({tipo:'motoboy',id:saved.id}));assert.ok(out.invite,out.mensagem);
+  const e=(await db.doc('motoboys/'+out.id).get()).data();
   assert.equal((await auth.getUser(e.authUid)).email,data.email);
   const rotated=await f.definirSenha.run(req(uid,{tipo:'motoboy',id:out.id,senha:'Senha-Exemplo-123'},true));assert.ok(rotated.ok);
   assert.equal((await auth.getUser(e.authUid)).email,data.email);
