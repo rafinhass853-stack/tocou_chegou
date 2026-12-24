@@ -10,7 +10,7 @@ test('server enforces quotation, reserve, concurrent acceptance, transition and 
   await set('acessos',shopUid,{papel:'estabelecimento',ativo:true,entidadeId:store});
   await set('acessos',adminUid,{papel:'adm',ativo:true});
   await set('estabelecimentos',store,{nome:'Teste',endereco:'Rua Teste, 123',cidade:'Teste/SP',ativo:true,financeiroRevisado:true,saldoCentavos:5000});
-  for(const uid of couriers){await set('acessos',uid,{papel:'motoboy',ativo:true,entidadeId:uid});await set('motoboys',uid,{ativo:true,elegibilidadeVerificada:true,cnhValidade:'2099-01-01'});await set('presencas',uid,{online:true,atualizadoEm:Timestamp.now()})}
+  for(const uid of couriers){await set('acessos',uid,{papel:'motoboy',ativo:true,entidadeId:uid});await set('motoboys',uid,{ativo:true,elegibilidadeVerificada:true,cnhValidade:'2099-01-01',pix:uid+'@example.com'});await set('presencas',uid,{online:true,atualizadoEm:Timestamp.now()})}
   const created=await f.solicitarEntrega.run(req(shopUid,{requestId:'test-request-01',destinos:['Rua Teste, 321']}));
   assert.equal(created.status,'cotacao_pendente');
   await assert.rejects(f.cotarManual.run(req(shopUid,{id:created.id,distanciaMetros:1000})));
@@ -84,11 +84,13 @@ test('migrates an existing email login, disables the old access and preserves st
   assert.equal((await db.doc('acessos/'+e.authUid).get()).data().entidadeId,id);
 });
 test('courier retains email invitations and supports admin password reset',async()=>{
-  const {getAuth}=require('firebase-admin/auth'),auth=getAuth(),uid='courier-admin-'+Date.now();
+  const {getAuth}=require('firebase-admin/auth'),auth=getAuth(),uid='courier-admin-'+Date.now(),adminReq=d=>req(uid,d,true);
   await db.doc('acessos/'+uid).set({papel:'adm',ativo:true});
-  const data={nome:'Entregador teste',cpf:'529.982.247-25',email:'courier-test@example.com',celular:'11999999999',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23',elegibilidadeVerificada:true};
+  const data={nome:'Entregador teste',cpf:'529.982.247-25',email:'courier-test@example.com',celular:'11999999999',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23',pix:'courier@example.com',elegibilidadeVerificada:true};
   const out=await f.salvarCadastro.run(req(uid,{tipo:'motoboy',dados:data,convidar:true},true));assert.ok(out.invite,out.mensagem);
   const e=(await db.doc('motoboys/'+out.id).get()).data();
+  const privateFile='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const attachment=await f.enviarAnexoMotoboy.run(adminReq({id:out.id,tipo:'fotoPerfil',mime:'image/png',base64:privateFile}));assert.equal(attachment.ok,true);assert.equal((await db.doc('motoboys/'+out.id).get()).data().anexos.fotoPerfil.estado,'recebido');
   assert.equal((await auth.getUser(e.authUid)).email,data.email);
   const rotated=await f.definirSenha.run(req(uid,{tipo:'motoboy',id:out.id,senha:'Senha-Exemplo-123'},true));assert.ok(rotated.ok);
   assert.equal((await auth.getUser(e.authUid)).email,data.email);

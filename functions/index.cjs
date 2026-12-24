@@ -1,5 +1,6 @@
 const {initializeApp}=require('firebase-admin/app');
 const {getAuth}=require('firebase-admin/auth');
+const {getStorage}=require('firebase-admin/storage');
 const {getFirestore,FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall,HttpsError}=require('firebase-functions/v2/https');
 const {randomBytes,createHash}=require('node:crypto');
@@ -47,7 +48,8 @@ function form(t,d){
   need(/^\d{4}-\d{2}-\d{2}$/.test(cnhValidade)&&!Number.isNaN(Date.parse(cnhValidade))&&new Date(cnhValidade+'T23:59:59-03:00')>new Date(),'Informe validade da CNH vigente (AAAA-MM-DD).');
   need(cnh&&cnhCategoria.includes('A')&&/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placa),'Confira CNH, categoria e placa.');
   need(d.elegibilidadeVerificada===true,'Confirme que a documentação e a elegibilidade do adulto foram verificadas.');
-  return {nome,cpf:numero,documentoNorm:numero,email,celular,cnh,cnhCategoria,cnhValidade,placa,modelo:D.clean(d.modelo,80),pix:D.clean(d.pix,160),elegibilidadeVerificada:true};
+  const pix=D.clean(d.pix,160);need(pix.length>=3,'Informe a chave Pix para repasse.');
+  return {nome,cpf:numero,documentoNorm:numero,email,celular,cnh,cnhCategoria,cnhValidade,placa,modelo:D.clean(d.modelo,80),pix,elegibilidadeVerificada:true};
 }
 async function provision(actor,t,entityId){
   need(t==='motoboy','Para estabelecimentos, utilize Definir senha.','failed-precondition');
@@ -364,6 +366,32 @@ exports.atualizarPresenca=op(['motoboy'],async(a,d)=>{
     }
     tx.set(pRef,p);return {ok:true};
   });
+});
+
+const attachmentTypes={fotoPerfil:{max:2*1024*1024,mimes:['image/jpeg','image/png','image/webp']},habilitacao:{max:8*1024*1024,mimes:['application/pdf','image/jpeg','image/png']},comprovanteEndereco:{max:8*1024*1024,mimes:['application/pdf','image/jpeg','image/png']},documentoVeiculo:{max:8*1024*1024,mimes:['application/pdf','image/jpeg','image/png']}};
+function attachmentData(type,base64,mime){
+  const rule=attachmentTypes[type];need(rule&&typeof base64==='string'&&rule.mimes.includes(mime),'Tipo de anexo não permitido.');
+  const value=base64.replace(/^data:[^;]+;base64,/,'');need(value.length>0&&value.length<=Math.ceil(rule.max*4/3)+16,'Arquivo excede o tamanho permitido.');
+  let buffer;try{buffer=Buffer.from(value,'base64')}catch{err('Arquivo inválido.')}
+  need(buffer.length>0&&buffer.length<=rule.max,'Arquivo excede o tamanho permitido.');
+  const signature=(buffer.subarray(0,8).toString('hex')||'').toLowerCase(),valid=mime==='application/pdf'?buffer.subarray(0,4).toString()==='%PDF':mime==='image/jpeg'?signature.startsWith('ffd8ff'):mime==='image/png'?signature.startsWith('89504e47'):signature.startsWith('52494646');
+  need(valid,'O conteúdo do arquivo não corresponde ao tipo informado.');
+  return {buffer,mime,ext:mime==='application/pdf'?'pdf':mime==='image/png'?'png':mime==='image/webp'?'webp':'jpg'};
+}
+exports.enviarAnexoMotoboy=admin(async(a,d)=>{
+  const entityId=id(d.id),typeName=String(d.tipo||''),file=attachmentData(typeName,d.base64,d.mime),mRef=ref('motoboys',entityId),m=(await mRef.get()).data();
+  need(m,'Motoboy não encontrado.','not-found');
+  const path='motoboys/'+entityId+'/documentos/'+typeName+'.'+file.ext;
+  try{
+    await getStorage().bucket(process.env.GCLOUD_PROJECT==='demo-tocou-chegou'?'demo-tocou-chegou.appspot.com':'tocouchegou.firebasestorage.app').file(path).save(file.buffer,{resumable:false,metadata:{contentType:file.mime,metadata:{privado:'true',tipo:typeName}}});
+    await db.runTransaction(async tx=>{tx.set(mRef,{anexos:{[typeName]:{estado:'recebido',path,mime:file.mime,bytes:file.buffer.length,atualizadoEm:now()}},atualizadoEm:now()},{merge:true});audit(tx,a.uid,'anexar_documento_motoboy',entityId+':'+typeName)});
+    return {ok:true,tipo:typeName};
+  }catch(ex){try{await getStorage().bucket(process.env.GCLOUD_PROJECT==='demo-tocou-chegou'?'demo-tocou-chegou.appspot.com':'tocouchegou.firebasestorage.app').file(path).delete({ignoreNotFound:true})}catch{};throw new HttpsError('internal','Não foi possível salvar o anexo. Tente novamente.')}
+});
+exports.abrirAnexoMotoboy=admin(async(a,d)=>{
+  const entityId=id(d.id),typeName=String(d.tipo||''),rule=attachmentTypes[typeName],m=(await ref('motoboys',entityId).get()).data(),attachment=m?.anexos?.[typeName];
+  need(rule&&m&&attachment?.estado==='recebido'&&attachment.path,'Anexo não encontrado.','not-found');
+  try{const [url]=await getStorage().bucket(process.env.GCLOUD_PROJECT==='demo-tocou-chegou'?'demo-tocou-chegou.appspot.com':'tocouchegou.firebasestorage.app').file(attachment.path).getSignedUrl({action:'read',version:'v4',expires:Date.now()+5*60*1000});return {url,expiraEm:Date.now()+5*60*1000}}catch{throw new HttpsError('internal','Não foi possível abrir o anexo.')}
 });
 
 Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit}));
