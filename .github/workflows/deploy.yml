@@ -69,6 +69,10 @@ jobs:
             printf 'ROUTES_API_KEY=%s\n' "$ROUTES_KEY" > functions/.env.tocouchegou
           fi
           printf 'GOOGLE_APPLICATION_CREDENTIALS=%s\n' "$RUNNER_TEMP/tocou-sa.json" >> "$GITHUB_ENV"
+      - name: Verificar API de faturamento sem alterar cobrança
+        env:
+          GCLOUD_PROJECT: tocouchegou
+        run: node functions/prepare-apis.cjs
       - name: Preparar administrador existente e tarifas
         env:
           GCLOUD_PROJECT: tocouchegou
