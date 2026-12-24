@@ -40,13 +40,14 @@ export function useSession(){
   },e=>set({loading:false,error:e.message}));return()=>{generation++;stop();unsub()}},[]);
   return state;
 }
-export function useRecords(name,field='',value='',sort='criadoEm',size=100){
+export function useRecords(name,field='',value='',sort='criadoEm',size=100,enabled=true){
   const [state,set]=useState({items:[],loading:true,error:''});
   useEffect(()=>{
+    if(!enabled){set({items:[],loading:false,error:''});return;}
     set({items:[],loading:true,error:''});
     const rules=[];if(field)rules.push(where(field,'==',value));if(sort)rules.push(orderBy(sort,'desc'));rules.push(limit(size));
     return onSnapshot(query(collection(db,name),...rules),s=>set({items:s.docs.map(d=>({...d.data(),id:d.id})),loading:false,error:''}),e=>set({items:[],loading:false,error:e.message}));
-  },[name,field,value,sort,size]);
+  },[name,field,value,sort,size,enabled]);
   return state;
 }
 export function useDoc(name,id){

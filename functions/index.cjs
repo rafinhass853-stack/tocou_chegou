@@ -251,18 +251,27 @@ async function routeMeters(origin,stops){
 exports.solicitarEntrega=op(['estabelecimento'],async(a,d)=>{
   const eRef=ref('estabelecimentos',a.entidadeId),e=(await eRef.get()).data();
   need(e?.ativo===true,'Estabelecimento inativo.','permission-denied');
-  const stops=Array.isArray(d.destinos)?d.destinos.map(x=>D.clean(x,350)).filter(Boolean):[];
+  const stops=Array.isArray(d.destinos)?d.destinos.map(x=>D.clean(x,350)):[];
   need(stops.length>=1&&stops.length<=10&&stops.every(x=>x.length>=8),'Informe de 1 a 10 endereços completos.');
+  // Each destination can contain several volumes; the tariff remains based on route and stops.
+  const rawVolumes=d.volumesPorDestino===undefined?stops.map(()=>({quantidade:1,descricao:''})):d.volumesPorDestino;
+  need(Array.isArray(rawVolumes)&&rawVolumes.length===stops.length,'Informe os volumes de cada destino.');
+  const volumesPorDestino=rawVolumes.map(v=>{need(Number.isInteger(v?.quantidade)&&v.quantidade>=1&&v.quantidade<=50,'Informe entre 1 e 50 volumes por destino.');return {quantidade:v.quantidade,descricao:D.clean(v.descricao,180)}});
+  const totalVolumes=volumesPorDestino.reduce((n,v)=>n+v.quantidade,0);
+  need(totalVolumes<=100,'Limite de 100 volumes por solicitação. Confirme a capacidade de transporte.');
   const rRef=ref('entregas',a.uid+'_'+id(d.requestId));
   const existing=await rRef.get();if(existing.exists)return {id:rRef.id,status:existing.data().status};
+  const currentRates=await readRates();
+  need(e.financeiroRevisado===true&&D.available(e.saldoCentavos,currentRates.minimoCentavos),'Saldo não liberado ou insuficiente para abrir a solicitação. Solicite crédito ao ADM.','failed-precondition');
   let meters=null;try{meters=await routeMeters(e.endereco,stops)}catch(_){/* manual quote fallback */}
   return db.runTransaction(async tx=>{
     const r=await tx.get(rRef),store=(await tx.get(eRef)).data(),rates=await readRates(tx);
     if(r.exists)return {id:rRef.id,status:r.data().status};
     need(store?.ativo===true&&store.endereco===e.endereco,'Endereço alterado; solicite novamente.','failed-precondition');
+    need(store.financeiroRevisado===true&&D.available(store.saldoCentavos,rates.minimoCentavos),'Saldo não liberado ou insuficiente para abrir a solicitação. Solicite crédito ao ADM.','failed-precondition');
     const q=meters===null?{}:D.quote(meters,stops.length,rates);
     const status=meters===null?'cotacao_pendente':'cotada';
-    tx.create(rRef,{estabelecimentoId:a.entidadeId,estabelecimentoNome:store.nome,coleta:store.endereco,cidade:store.cidade||'',destinos:stops,observacoes:D.clean(d.observacoes,500),...q,status,origemCotacao:meters===null?'manual':'google_routes',criadoEm:now(),atualizadoEm:now()});
+    tx.create(rRef,{estabelecimentoId:a.entidadeId,estabelecimentoNome:store.nome,coleta:store.endereco,cidade:store.cidade||'',destinos:stops,volumesPorDestino,totalVolumes,observacoes:D.clean(d.observacoes,500),...q,status,origemCotacao:meters===null?'manual':'google_routes',criadoEm:now(),atualizadoEm:now()});
     return {id:rRef.id,status};
   });
 });
@@ -285,7 +294,7 @@ exports.confirmarEntrega=op(['estabelecimento'],async(a,d)=>{
     tx.update(eRef,{saldoCentavos:e.saldoCentavos-r.totalCentavos,atualizadoEm:now()});
     tx.update(rRef,{status:'aguardando_motoboy',atualizadoEm:now()});
     tx.create(ref('lancamentos','reserva_'+rRef.id),{tipo:'debito_reserva',estabelecimentoId:a.entidadeId,entregaId:rRef.id,valorCentavos:-r.totalCentavos,criadoEm:now()});
-    tx.create(ref('ofertas',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade,distanciaMetros:r.distanciaMetros,repasseCentavos:r.repasseCentavos,paradas:r.destinos.length,criadoEm:now()});
+    tx.create(ref('ofertas',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade,distanciaMetros:r.distanciaMetros,repasseCentavos:r.repasseCentavos,paradas:r.destinos.length,totalVolumes:r.totalVolumes||r.destinos.length,criadoEm:now()});
     return {ok:true};
   });
 });
@@ -356,3 +365,5 @@ exports.atualizarPresenca=op(['motoboy'],async(a,d)=>{
     tx.set(pRef,p);return {ok:true};
   });
 });
+
+Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit}));

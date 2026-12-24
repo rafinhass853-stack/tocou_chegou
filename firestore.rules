@@ -33,6 +33,27 @@ service cloud.firestore {
     match /auditoria/{id} { allow read: if admin(); allow write: if false; }
     match /corridas/{id} { allow read: if admin(); allow write: if false; }
     match /movimentos/{id} { allow read: if admin(); allow write: if false; }
+    // Published snapshots contain only restaurant-approved public content.
+    // The server clock and plan document prevent access after expiration.
+    function publicMenuActive(data) {
+      return data.publicado == true
+        && data.planoAtivo == true
+        && data.planoVenceEm > request.time
+        && exists(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId))
+        && get(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId)).data.ativo == true
+        && exists(/databases/$(database)/documents/planosCardapio/$(data.estabelecimentoId))
+        && get(/databases/$(database)/documents/planosCardapio/$(data.estabelecimentoId)).data.ativo == true
+        && get(/databases/$(database)/documents/planosCardapio/$(data.estabelecimentoId)).data.venceEm > request.time;
+    }
+    match /cardapiosPublicos/{slug} {
+      allow get: if publicMenuActive(resource.data) || admin();
+      allow list, write: if false;
+    }
+    match /cardapios/{storeId} { allow read: if admin() || ownStore(storeId); allow write: if false; }
+    match /planosCardapio/{storeId} { allow read: if admin() || ownStore(storeId); allow write: if false; }
+    match /cardapiosMidias/{storeId}/arquivos/{imageId} { allow read: if admin() || ownStore(storeId); allow write: if false; }
+    match /cardapioMetricas/{storeId} { allow read: if admin() || ownStore(storeId); allow write: if false; }
+    match /clientesCardapio/{customerId} { allow read: if admin() || ownStore(resource.data.estabelecimentoId); allow write: if false; }
     match /{path=**} { allow read, write: if false; }
   }
 }

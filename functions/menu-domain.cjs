@@ -1,0 +1,107 @@
+const D=require('./domain.cjs');
+const {createHash}=require('node:crypto');
+const fail=m=>{throw new Error(m)};
+const check=(ok,m)=>{if(!ok)fail(m)};
+const str=(v,max,label,required=false)=>{
+  const x=typeof v==='string'?v.trim():'';
+  check(x.length<=max&&(!required||x.length>0),label+' inválido.');return x;
+};
+const slug=v=>{const s=str(v,64,'Link',true);check(/^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(s),'Use um link de 3 a 64 letras minúsculas, números e hífens.');return s};
+const uid=v=>{check(typeof v==='string'&&/^[a-zA-Z0-9_-]{8,80}$/.test(v),'Identificador inválido.');return v};
+const img=v=>v?uid(v):'';
+const cents=v=>{check(Number.isSafeInteger(v)&&v>0&&v<=10000000,'Informe um preço positivo de até R$ 100.000,00.');return v};
+const flag=v=>v===true;
+const paymentMethods=['pix','dinheiro','credito','debito','vale_refeicao'];
+const planoCentavos=12990;
+function nextMonth(ms){
+  const d=new Date(ms),day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+1);
+  const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();
+  d.setUTCDate(Math.min(day,last));return d.getTime();
+}
+const planActive=(p,ms=Date.now())=>p?.ativo===true&&p.venceEm?.toMillis?.()>ms;
+const list=(v,max,name)=>{check(Array.isArray(v)&&v.length<=max,'Limite de '+max+' '+name+'.');return v};
+const distinct=(rows,label)=>{check(new Set(rows.map(x=>x.id)).size===rows.length,'Identificadores duplicados em '+label+'.');return rows};
+const validDate=v=>{if(!v)return '';check(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v,'Data inválida.');return v};
+const validTime=v=>{if(!v)return '';check(typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v),'Horário inválido.');return v};
+function normalizeContact(tipo,value){
+  check(tipo==='telefone'||tipo==='email','Tipo de contato inválido.');
+  const raw=str(value,254,'Contato',true);
+  if(tipo==='email'){const email=raw.toLowerCase();check(D.emailValid(email),'E-mail inválido.');return email}
+  check(/^[\d+() .-]+$/.test(raw),'Telefone inválido.');let n=D.digits(raw);
+  if(n.length===10||n.length===11)n='55'+n;
+  check(/^55[1-9]\d[2-9]\d{7,8}$/.test(n),'Informe um telefone brasileiro com DDD.');return n;
+}
+function menu(raw){
+  check(raw&&typeof raw==='object','Cardápio inválido.');
+  const nome=str(raw.nome,100,'Nome do cardápio',true),link=slug(raw.slug);
+  const cor=String(raw.cor||'#B64324').toUpperCase();
+  check(/^#[0-9A-F]{6}$/.test(cor),'Cor inválida.');
+  const publicContact=raw.contato?normalizeContact('telefone',raw.contato):'';
+  const cadastroClientes=flag(raw.cadastroClientes);
+  const pagamentos=list(raw.pagamentos,5,'formas de pagamento');
+  check(pagamentos.every(x=>paymentMethods.includes(x))&&new Set(pagamentos).size===pagamentos.length,'Forma de pagamento inválida.');
+  check(!cadastroClientes||publicContact,'Informe um telefone público de contato para habilitar o cadastro de clientes.');
+  const produtos=distinct(list(raw.produtos,60,'produtos').map(p=>({
+    id:uid(p.id),nome:str(p.nome,90,'Nome do produto',true),descricao:str(p.descricao,300,'Descrição do produto'),categoria:str(p.categoria,40,'Categoria',true),
+    precoCentavos:cents(p.precoCentavos),imagem:img(p.imagem),ativo:flag(p.ativo),destaque:flag(p.destaque)
+  })),'produtos');
+  const productMap=new Map(produtos.map(p=>[p.id,p]));
+  const combos=distinct(list(raw.combos,20,'combos').map(c=>{
+    const componentes=list(c.componentes,12,'itens por combo').map(x=>{
+      check(productMap.has(x.produtoId),'Selecione um produto cadastrado no combo.');
+      check(Number.isSafeInteger(x.quantidade)&&x.quantidade>=1&&x.quantidade<=20,'Quantidade inválida no combo.');
+      return {produtoId:x.produtoId,quantidade:x.quantidade};
+    });
+    check(componentes.length>0&&new Set(componentes.map(x=>x.produtoId)).size===componentes.length,'O combo precisa de itens distintos.');
+    return {id:uid(c.id),nome:str(c.nome,90,'Nome do combo',true),descricao:str(c.descricao,300,'Descrição do combo'),precoCentavos:cents(c.precoCentavos),imagem:img(c.imagem),ativo:flag(c.ativo),componentes};
+  }),'combos');
+  const comboMap=new Map(combos.map(x=>[x.id,x]));
+  const promocoes=distinct(list(raw.promocoes,30,'promoções').map(p=>{
+    check(['produto','combo'].includes(p.tipo),'Tipo de promoção inválido.');
+    const alvo=(p.tipo==='produto'?productMap:comboMap).get(p.alvoId);
+    check(alvo,'Selecione um item cadastrado para a promoção.');
+    const precoCentavos=cents(p.precoCentavos);check(precoCentavos<alvo.precoCentavos,'O preço promocional deve ser menor que o preço normal.');
+    const inicio=validDate(p.inicio),fim=validDate(p.fim),horaInicio=validTime(p.horaInicio),horaFim=validTime(p.horaFim);
+    check(!inicio||!fim||inicio<=fim,'A data final deve ser igual ou posterior à inicial.');
+    check((!horaInicio&&!horaFim)||(horaInicio&&horaFim&&horaInicio<horaFim),'Informe os dois horários; a faixa deve estar dentro do mesmo dia.');
+    const dias=list(p.dias,7,'dias da semana');check(dias.every(n=>Number.isInteger(n)&&n>=0&&n<=6)&&new Set(dias).size===dias.length,'Dias da semana inválidos.');
+    return {id:uid(p.id),nome:str(p.nome,90,'Nome da promoção',true),descricao:str(p.descricao,220,'Condições'),tipo:p.tipo,alvoId:p.alvoId,precoCentavos,inicio,fim,horaInicio,horaFim,dias:[...dias].sort(),ativo:flag(p.ativo)};
+  }),'promoções');
+  return {nome,slug:link,descricao:str(raw.descricao,260,'Descrição'),cor,logo:img(raw.logo),capa:img(raw.capa),contato:publicContact,cadastroClientes,pagamentos,produtos,combos,promocoes};
+}
+const mediaIds=m=>[...new Set([m?.logo,m?.capa,...(m?.produtos||[]).map(x=>x.imagem),...(m?.combos||[]).map(x=>x.imagem)].filter(Boolean))];
+function projection(m,urls){
+  const image=i=>i?urls.get(i)||'':'';
+  const produtos=m.produtos.filter(p=>p.ativo).map(({imagem,ativo,...p})=>({...p,imagemUrl:image(imagem)}));
+  const productMap=new Map(produtos.map(x=>[x.id,x]));
+  const combos=m.combos.filter(c=>c.ativo&&c.componentes.every(x=>productMap.has(x.produtoId))).map(({imagem,ativo,componentes,...c})=>({...c,imagemUrl:image(imagem),componentes:componentes.map(x=>({nome:productMap.get(x.produtoId).nome,quantidade:x.quantidade}))}));
+  const comboIds=new Set(combos.map(c=>c.id));
+  const promocoes=m.promocoes.filter(p=>p.ativo&&(p.tipo==='produto'?productMap.has(p.alvoId):comboIds.has(p.alvoId))).map(({ativo,...p})=>p);
+  return {nome:m.nome,slug:m.slug,descricao:m.descricao,cor:m.cor,logoUrl:image(m.logo),capaUrl:image(m.capa),contato:m.contato,cadastroClientes:m.cadastroClientes,pagamentos:m.pagamentos,produtos,combos,promocoes};
+}
+function address(a){
+  const uf=str(a.uf,2,'UF',true).toUpperCase();check(/^(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)$/.test(uf),'UF inválida.');
+  const cep=a.cep?D.digits(a.cep):'';check(!cep||cep.length===8,'CEP inválido.');
+  return {rotulo:str(a.rotulo,35,'Identificação do endereço')||'Endereço',logradouro:str(a.logradouro,120,'Rua',true),numero:str(a.numero,15,'Número',true),bairro:str(a.bairro,80,'Bairro',true),cidade:str(a.cidade,80,'Cidade',true),uf,cep,complemento:str(a.complemento,80,'Complemento')};
+}
+function customer(raw,maxAddresses=5){
+  check(raw&&typeof raw==='object','Cadastro inválido.');
+  const enderecos=list(raw.enderecos||[],maxAddresses,'endereços').map(address);
+  const formaPagamento=raw.formaPagamento||'';check(!formaPagamento||paymentMethods.includes(formaPagamento),'Forma de pagamento inválida.');
+  return {nome:str(raw.nome,100,'Nome',true),tipoContato:raw.tipoContato,contato:normalizeContact(raw.tipoContato,raw.contato),enderecos,formaPagamento};
+}
+const hash=v=>createHash('sha256').update(v).digest('hex');
+const customerId=(store,c)=>hash(store+':'+c.tipoContato+':'+c.contato);
+function customerCounts(c){
+  return {total:c?1:0,pendentes:c?.status==='pendente'?1:0,confirmados:c?.status==='confirmado'?1:0,inativos:c?.status==='inativo'?1:0,publicos:c?.origem==='cardapio'?1:0,manuais:c?.origem==='manual'?1:0,marketing:c?.status==='confirmado'&&c?.marketingAutorizado===true?1:0,comEndereco:c?.enderecos?.length>0?1:0,...Object.fromEntries(paymentMethods.map(k=>['pagamento_'+k,c?.formaPagamento===k?1:0]))};
+}
+function imageData(base64,mime){
+  check(typeof base64==='string'&&base64.length>0&&base64.length<=1050000&&/^[A-Za-z0-9+/]+={0,2}$/.test(base64),'Imagem inválida ou muito grande.');
+  const b=Buffer.from(base64,'base64');
+  check(b.length>=12&&b.length<=750000,'Imagem deve ter até 750 KB.');
+  const jpeg=mime==='image/jpeg'&&b[0]===255&&b[1]===216&&b[2]===255&&b.at(-2)===255&&b.at(-1)===217;
+  const webp=mime==='image/webp'&&b.subarray(0,4).toString()==='RIFF'&&b.subarray(8,12).toString()==='WEBP'&&b.readUInt32LE(4)+8===b.length;
+  check(jpeg||webp,'Envie uma imagem JPG ou WebP válida.');
+  return {buffer:b,ext:jpeg?'jpg':'webp',mime};
+}
+module.exports={paymentMethods,planoCentavos,nextMonth,planActive,menu,slug,uid,mediaIds,projection,customer,customerId,customerCounts,hash,imageData,normalizeContact};

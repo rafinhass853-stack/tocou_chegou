@@ -1,0 +1,36 @@
+const {test}=require('node:test'),a=require('node:assert/strict'),M=require('./menu-domain.cjs');
+const product={id:'produto-01',nome:'Almoço',descricao:'Arroz e feijão',categoria:'Pratos',precoCentavos:2200,imagem:'foto-0001',ativo:true};
+const combo={id:'combo-0001',nome:'Almoço duplo',precoCentavos:4000,ativo:true,componentes:[{produtoId:product.id,quantidade:2}]};
+const promo={id:'promo-0001',nome:'Oferta',tipo:'combo',alvoId:combo.id,precoCentavos:3400,inicio:'2026-12-01',fim:'2027-01-31',horaInicio:'10:00',horaFim:'14:00',dias:[1,2],ativo:true};
+const base={nome:'Restaurante teste',slug:'restaurante-teste',cor:'#AABBCC',cadastroClientes:true,contato:'(16) 99999-9999',pagamentos:['pix','dinheiro'],produtos:[product],combos:[combo],promocoes:[promo]};
+test('cardápio valida preços, composição, datas, referências e conteúdo público',()=>{
+ const m=M.menu(base);const p=M.projection(m,new Map([['foto-0001','https://example.com/foto.jpg']]));
+ a.equal(p.produtos[0].imagemUrl,'https://example.com/foto.jpg');a.equal(p.combos[0].componentes[0].nome,'Almoço');a.equal(p.promocoes[0].precoCentavos,3400);
+ a.equal(M.projection(M.menu({...base,produtos:[{...product,ativo:false}]}),new Map()).combos.length,0);
+ a.throws(()=>M.menu({...base,produtos:[{...product,precoCentavos:0}]}));
+ a.throws(()=>M.menu({...base,combos:[{...combo,componentes:[{produtoId:'outro-000',quantidade:1}]}]}));
+ a.throws(()=>M.menu({...base,promocoes:[{...promo,precoCentavos:4500}]}));
+ a.throws(()=>M.menu({...base,promocoes:[{...promo,inicio:'2026-02-30'}]}));
+ a.throws(()=>M.menu({...base,cadastroClientes:true,contato:''}));
+ a.throws(()=>M.menu({...base,pagamentos:['numero-cartao']}));
+});
+test('mensalidade fixa e validade de mês civil com ajuste de fim do mês',()=>{
+ a.equal(M.planoCentavos,12990);a.equal(new Date(M.nextMonth(Date.parse('2027-01-31T15:00:00Z'))).toISOString(),'2027-02-28T15:00:00.000Z');
+ a.equal(M.planActive({ativo:true,venceEm:{toMillis:()=>1000}},999),true);a.equal(M.planActive({ativo:true,venceEm:{toMillis:()=>1000}},1000),false);
+});
+test('contatos e endereços normalizados sem aceitar dados de cartão',()=>{
+ const c=M.customer({nome:'Cliente fictício',tipoContato:'telefone',contato:'(16) 99999-9999',formaPagamento:'pix',enderecos:[{logradouro:'Rua teste',numero:'1',bairro:'Centro',cidade:'Teste',uf:'SP',cep:'12345678',numeroCartao:'4111111111111111'}],numeroCartao:'4111111111111111'});
+ a.equal(c.contato,'5516999999999');a.equal(c.enderecos[0].uf,'SP');a.equal(c.numeroCartao,undefined);a.equal(c.enderecos[0].numeroCartao,undefined);
+ a.equal(M.customerId('loja-A',c),M.customerId('loja-A',{...c,contato:'5516999999999'}));a.notEqual(M.customerId('loja-B',c),M.customerId('loja-A',c));
+ a.throws(()=>M.customer({...c,formaPagamento:'cartao-123'}));a.throws(()=>M.customer({...c,contato:'123'}));
+});
+test('promoções respeitam horário de São Paulo e vencimento no cliente',async()=>{
+ const {promotionActive,promotionFor}=await import('../src/menuUtils.js');
+ // 28/12/2026, segunda-feira, 11:30 em São Paulo.
+ a(promotionActive(promo,Date.parse('2026-12-28T14:30:00Z')));a(!promotionActive(promo,Date.parse('2026-12-28T17:00:00Z')));
+ a(!promotionActive(promo,Date.parse('2027-02-01T14:30:00Z')));
+ a.equal(promotionFor([promo,{...promo,id:'promo-0002',precoCentavos:3200}],'combo',combo.id,Date.parse('2026-12-28T14:30:00Z')).precoCentavos,3200);
+});
+test('validação de bytes rejeita MIME arbitrário e base64 inválido',()=>{
+ a.throws(()=>M.imageData('PHN2Zy8+','image/svg+xml'));a.throws(()=>M.imageData('not!base64','image/jpeg'));
+});

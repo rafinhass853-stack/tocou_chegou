@@ -1,7 +1,8 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    // No uploads have a defined business workflow yet. Deny until explicitly scoped.
+    // Cardápio images are uploaded and deleted only by authorized server functions.
+    // Public marketing images use scoped, unguessable download links; direct client writes stay denied.
     match /{path=**} { allow read, write: if false; }
   }
 }

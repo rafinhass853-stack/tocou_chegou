@@ -1,9 +1,88 @@
 {
-  "indexes":[
-    {"collectionGroup":"entregas","queryScope":"COLLECTION","fields":[{"fieldPath":"estabelecimentoId","order":"ASCENDING"},{"fieldPath":"criadoEm","order":"DESCENDING"}]},
-    {"collectionGroup":"entregas","queryScope":"COLLECTION","fields":[{"fieldPath":"motoboyUid","order":"ASCENDING"},{"fieldPath":"criadoEm","order":"DESCENDING"}]},
-    {"collectionGroup":"lancamentos","queryScope":"COLLECTION","fields":[{"fieldPath":"estabelecimentoId","order":"ASCENDING"},{"fieldPath":"criadoEm","order":"DESCENDING"}]},
-    {"collectionGroup":"lancamentos","queryScope":"COLLECTION","fields":[{"fieldPath":"motoboyUid","order":"ASCENDING"},{"fieldPath":"criadoEm","order":"DESCENDING"}]}
+  "indexes": [
+    {
+      "collectionGroup": "entregas",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "estabelecimentoId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "criadoEm",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "entregas",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "motoboyUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "criadoEm",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "lancamentos",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "estabelecimentoId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "criadoEm",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "lancamentos",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "motoboyUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "criadoEm",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "clientesCardapio",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "estabelecimentoId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "criadoEm",
+          "order": "DESCENDING"
+        }
+      ]
+    }
   ],
-  "fieldOverrides":[{"collectionGroup":"presencas","fieldPath":"expiraEm","ttl":true,"indexes":[]}]
+  "fieldOverrides": [
+    {
+      "collectionGroup": "presencas",
+      "fieldPath": "expiraEm",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "cardapioLimites",
+      "fieldPath": "expiraEm",
+      "ttl": true,
+      "indexes": []
+    }
+  ]
 }

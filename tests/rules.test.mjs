@@ -65,3 +65,31 @@ test('a redefinição de senha bloqueia sessões antigas, inclusive leituras dir
   await assertSucceeds(getDoc(doc(db('rotated-store',{auth_time:100}),'estabelecimentos/store-0001')));
   await assertFails(getDoc(doc(db('rotated-store'),'estabelecimentos/store-0001')));
 });
+
+test('cardápio público exige publicação e plano vigente; clientes e endereços nunca públicos',async()=>{
+  const {Timestamp}=await import('firebase/firestore');
+  await env.withSecurityRulesDisabled(async c=>{
+    const d=c.firestore(),future=Timestamp.fromMillis(Date.now()+3600000),past=Timestamp.fromMillis(Date.now()-1000);
+    await setDoc(doc(d,'estabelecimentos/store-0001'),{nome:'Loja A',ativo:true},{merge:true});
+    await setDoc(doc(d,'planosCardapio/store-0001'),{ativo:true,venceEm:future});
+    await setDoc(doc(d,'cardapiosPublicos/loja-a'),{publicado:true,estabelecimentoId:'store-0001',planoAtivo:true,planoVenceEm:future,nome:'Loja A',produtos:[]});
+    await setDoc(doc(d,'cardapiosPublicos/loja-expirada'),{publicado:true,estabelecimentoId:'store-0001',planoAtivo:true,planoVenceEm:past,nome:'Loja A'});
+    await setDoc(doc(d,'cardapios/store-0001'),{dados:{nome:'Rascunho privado'}});
+    await setDoc(doc(d,'clientesCardapio/cliente-teste'),{estabelecimentoId:'store-0001',nome:'Fictício',contato:'teste@example.com',enderecos:[],criadoEm:future});
+  });
+  const anon=env.unauthenticatedContext().firestore(),own=db('loja-1'),other=db('loja-2'),admin=db('admin-test',{admin:true});
+  await assertSucceeds(getDoc(doc(anon,'cardapiosPublicos/loja-a')));
+  await assertFails(getDoc(doc(anon,'cardapiosPublicos/loja-expirada')));
+  await assertFails(getDocs(collection(anon,'cardapiosPublicos')));
+  await assertFails(getDoc(doc(anon,'cardapios/store-0001')));
+  await assertFails(getDoc(doc(anon,'clientesCardapio/cliente-teste')));
+  await assertFails(getDoc(doc(other,'clientesCardapio/cliente-teste')));
+  await assertSucceeds(getDoc(doc(own,'clientesCardapio/cliente-teste')));
+  await assertSucceeds(getDocs(query(collection(own,'clientesCardapio'),where('estabelecimentoId','==','store-0001'))));
+  await assertFails(getDocs(collection(own,'clientesCardapio')));
+  await assertSucceeds(getDoc(doc(admin,'clientesCardapio/cliente-teste')));
+  await assertFails(setDoc(doc(own,'planosCardapio/store-0001'),{ativo:true}));
+  await assertFails(setDoc(doc(anon,'clientesCardapio/teste'),{nome:'Fake'}));
+  await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'planosCardapio/store-0001'),{ativo:false}));
+  await assertFails(getDoc(doc(anon,'cardapiosPublicos/loja-a')));
+});
