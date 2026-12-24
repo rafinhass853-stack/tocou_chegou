@@ -4,11 +4,19 @@ import {collection,doc,limit,onSnapshot,orderBy,query,where} from 'firebase/fire
 import {httpsCallable} from 'firebase/functions';
 import {auth,db,functions} from './firebase';
 import {loginIdentifier} from './credentials';
-export const call=async(name,data={})=>(await httpsCallable(functions,name)(data)).data;
+const firebaseMessages={'permission-denied':'Você não tem permissão para realizar esta operação.','unauthenticated':'Sua sessão expirou. Entre novamente para continuar.','failed-precondition':'A operação não pode ser concluída neste momento. Revise os dados e tente novamente.','already-exists':'Este registro já existe. Confira os dados informados.','not-found':'Registro não encontrado ou já removido.','deadline-exceeded':'A operação demorou mais que o esperado. Tente novamente.','unavailable':'Serviço temporariamente indisponível. Verifique sua conexão e tente novamente.'};
+export function friendlyError(error,fallback='Não foi possível concluir a operação.'){
+  if(!error)return fallback;
+  if(error.code==='auth/network-request-failed')return 'Sem conexão. Verifique sua internet e tente novamente.';
+  if(error.code==='auth/too-many-requests')return 'Muitas tentativas. Aguarde alguns minutos e tente novamente.';
+  const code=String(error.code||'').replace(/^functions\//,'');
+  return firebaseMessages[code]||error.message||fallback;
+}
+export const call=async(name,data={})=>{try{return (await httpsCallable(functions,name)(data)).data}catch(error){throw Error(friendlyError(error))}};
 export const login=async(identifier,password)=>{
   const email=await loginIdentifier(identifier);
   try{return await signInWithEmailAndPassword(auth,email,password)}
-  catch(e){if(e.code==='auth/network-request-failed')throw Error('Sem conexão. Tente novamente.');if(e.code==='auth/too-many-requests')throw Error('Muitas tentativas. Aguarde e tente novamente.');throw Error('Login ou senha inválidos. Confira os dados ou procure a administração.')}
+  catch(e){if(e.code==='auth/network-request-failed'||e.code==='auth/too-many-requests')throw Error(friendlyError(e));throw Error('Login ou senha inválidos. Confira os dados ou procure a administração.')}
 };
 export const logout=()=>signOut(auth);
 export const reset=email=>sendPasswordResetEmail(auth,email.trim().toLowerCase());
@@ -56,6 +64,6 @@ export function useDoc(name,id){
 }
 export function useAction(){
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(null);
-  const run=async(fn,success='Operação concluída.')=>{if(busy)return;setBusy(true);setMessage(null);try{const result=await fn();setMessage({text:result?.mensagem||success,error:!!result?.pendente});return result}catch(e){setMessage({text:e?.message||'Não foi possível concluir.',error:true});return undefined}finally{setBusy(false)}};
+  const run=async(fn,success='Operação concluída.')=>{if(busy)return;setBusy(true);setMessage(null);try{const result=await fn();setMessage({text:result?.mensagem||success,error:!!result?.pendente});return result}catch(e){setMessage({text:friendlyError(e),error:true});return undefined}finally{setBusy(false)}};
   return {busy,message,run,setMessage};
 }

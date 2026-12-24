@@ -1,4 +1,4 @@
-import React,{useState} from 'react';
+import React,{Component,useState} from 'react';
 import ReactDOM from 'react-dom/client';
 import {BrowserRouter,Routes,Route,Navigate,NavLink,Link} from 'react-router-dom';
 import {useSession,logout} from './services';
@@ -11,6 +11,13 @@ import {Customers} from './pages/Customers';
 import {PublicMenu} from './pages/PublicMenu';
 import './styles.css';
 import './menu.css';
+
+class ErrorBoundary extends Component{
+  state={failed:false};
+  static getDerivedStateFromError(){return {failed:true}};
+  componentDidCatch(error,info){console.error('Falha inesperada na interface',error,info)}
+  render(){if(!this.state.failed)return this.props.children;return <main className="center"><section className="panel blocked"><h1>Algo deu errado</h1><p>Não foi possível carregar esta tela. Seus dados não foram alterados.</p><button className="btn" onClick={()=>window.location.reload()}>Tentar novamente</button></section></main>}
+}
 
 const adminMenu=[['/admin','Visão geral','▦'],['/admin/mapa','Mapa operacional','◎'],['/admin/estabelecimentos','Estabelecimentos','▣'],['/admin/motoboys','Motoboys','◇'],['/admin/entregas','Entregas','▤'],['/admin/financeiro','Financeiro','◈'],['/admin/planos-cardapio','Planos de cardápio','▤'],['/admin/clientes','Clientes','◇'],['/admin/configuracoes','Configurações','⚙'],['/admin/legado','Histórico anterior','◷']];
 const storeMenu=[['/loja','Visão geral','▦'],['/loja/nova-entrega','Chamar motoboy','＋'],['/loja/entregas','Minhas entregas','▤'],['/loja/financeiro','Financeiro','◈'],['/loja/cardapio','Meu cardápio','▤'],['/loja/clientes','Meus clientes','◇'],['/loja/perfil','Minha loja','▣']];
@@ -28,4 +35,4 @@ function App(){
   const admin=access.papel==='adm';
   return <Shell access={access}><Routes>{admin?<><Route path="/admin" element={<Dashboard access={access}/>}/><Route path="/admin/mapa" element={<Monitoring/>}/><Route path="/admin/estabelecimentos" element={<Registry key="est" type="estabelecimento"/>}/><Route path="/admin/estabelecimentos/novo" element={<RegistryForm key="est-new" type="estabelecimento" create/>}/><Route path="/admin/estabelecimentos/:id" element={<RegistryForm key="est-edit" type="estabelecimento"/>}/><Route path="/admin/motoboys" element={<Registry key="moto" type="motoboy"/>}/><Route path="/admin/motoboys/novo" element={<RegistryForm key="moto-new" type="motoboy" create/>}/><Route path="/admin/motoboys/:id" element={<RegistryForm key="moto-edit" type="motoboy"/>}/><Route path="/admin/entregas" element={<Deliveries access={access}/>}/><Route path="/admin/financeiro" element={<Finance access={access}/>}/><Route path="/admin/planos-cardapio" element={<AdminMenuPlans/>}/><Route path="/admin/clientes" element={<Customers key="admin-clientes" access={access}/>}/><Route path="/admin/configuracoes" element={<Rates/>}/><Route path="/admin/legado" element={<Legacy/>}/></>:<><Route path="/loja" element={<Dashboard access={access}/>}/><Route path="/loja/nova-entrega" element={<NewDelivery access={access}/>}/><Route path="/loja/entregas" element={<Deliveries access={access}/>}/><Route path="/loja/financeiro" element={<Finance access={access}/>}/><Route path="/loja/cardapio" element={<MenuManager access={access}/>}/><Route path="/loja/clientes" element={<Customers key="loja-clientes" access={access}/>}/><Route path="/loja/perfil" element={<StoreProfile access={access}/>}/></>}<Route path="*" element={<Navigate replace to={admin?'/admin':'/loja'}/>}/></Routes></Shell>
 }
-ReactDOM.createRoot(document.getElementById('root')).render(<BrowserRouter><Routes><Route path="/cardapio/:slug" element={<PublicMenu/>}/><Route path="*" element={<App/>}/></Routes></BrowserRouter>);
+ReactDOM.createRoot(document.getElementById('root')).render(<ErrorBoundary><BrowserRouter><Routes><Route path="/cardapio/:slug" element={<PublicMenu/>}/><Route path="*" element={<App/>}/></Routes></BrowserRouter></ErrorBoundary>);

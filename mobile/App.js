@@ -47,8 +47,8 @@ function Courier({user,access}){
   async function share(){
     if(!online)return;
     if(sharing){watchRef.current?.remove();watchRef.current=null;presenceRef.current.sharing=false;presenceRef.current.position=null;setSharing(false);
-      // Explicit opt-out: remove saved position immediately by resetting server presence.
-      await run(async()=>{await call('atualizarPresenca',{online:false});await publish()});return}
+      // Opting out of location must keep the courier online, only removing the position.
+      await run(async()=>{await call('atualizarPresenca',{online:true,compartilhar:false})});return}
     await run(async()=>{
       const gen=generation.current;const perm=await Location.requestForegroundPermissionsAsync();
       if(perm.status!=='granted'){setMessage('Permissão não concedida. Você pode permanecer online sem compartilhar posição.');return}
