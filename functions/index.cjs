@@ -262,6 +262,10 @@ exports.solicitarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
   const rawVolumes=d.volumesPorDestino===undefined?stops.map(()=>({quantidade:1,descricao:''})):d.volumesPorDestino;
   need(Array.isArray(rawVolumes)&&rawVolumes.length===stops.length,'Informe os volumes de cada destino.');
   const volumesPorDestino=rawVolumes.map(v=>{need(Number.isInteger(v?.quantidade)&&v.quantidade>=1&&v.quantidade<=50,'Informe entre 1 e 50 volumes por destino.');return {quantidade:v.quantidade,descricao:D.clean(v.descricao,180)}});
+  const rawDetalhes=d.detalhesDestinos===undefined?stops.map(()=>({numero:'',complemento:''})):d.detalhesDestinos;
+  need(Array.isArray(rawDetalhes)&&rawDetalhes.length===stops.length,'Informe número/complemento de cada destino.');
+  const detalhesDestinos=rawDetalhes.map(v=>({numero:D.clean(v?.numero,20),complemento:D.clean(v?.complemento,180)}));
+  const destinosCompletos=stops.map((x,i)=>x+(detalhesDestinos[i].numero?', nº '+detalhesDestinos[i].numero:'')+(detalhesDestinos[i].complemento?' - '+detalhesDestinos[i].complemento:''));
   const totalVolumes=volumesPorDestino.reduce((n,v)=>n+v.quantidade,0);
   need(totalVolumes<=100,'Limite de 100 volumes por solicitação. Confirme a capacidade de transporte.');
   const rRef=ref('entregas',storeId+'_'+id(d.requestId));
@@ -276,7 +280,7 @@ exports.solicitarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
     need(store.financeiroRevisado===true&&D.available(store.saldoCentavos,rates.minimoCentavos),'Saldo não liberado ou insuficiente para abrir a solicitação. Solicite crédito ao ADM.','failed-precondition');
     const q=meters===null?{}:D.quote(meters,stops.length,rates);
     const status=meters===null?'cotacao_pendente':'cotada';
-    tx.create(rRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome,coleta:store.endereco,cidade:store.cidade||'',destinos:stops,volumesPorDestino,totalVolumes,observacoes:D.clean(d.observacoes,500),...q,status,origemCotacao:meters===null?'manual':'google_routes',criadoEm:now(),atualizadoEm:now()});
+    tx.create(rRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome,coleta:store.endereco,cidade:store.cidade||'',destinos:destinosCompletos,detalhesDestinos,volumesPorDestino,totalVolumes,observacoes:D.clean(d.observacoes,500),...q,status,origemCotacao:meters===null?'manual':'google_routes',criadoEm:now(),atualizadoEm:now()});
     return {id:rRef.id,status};
   });
 });

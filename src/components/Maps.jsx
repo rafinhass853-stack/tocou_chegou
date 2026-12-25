@@ -110,3 +110,23 @@ export function RouteMap({origin,originAddress,stops=[],onRoute,height=360}){
   },350);return()=>{alive=false;clearTimeout(timer)}},[key]);
   return <div>{error?<div className="empty" style={{minHeight:100}}>{error}</div>:<div ref={el} className="map" style={{height}} aria-label="Mapa da rota"/>}{note&&<small className="muted">{note}</small>}</div>;
 }
+
+export async function optimizeStops(origin,originAddress,stops){
+  const g=await loadMaps();
+  let org=validPoint(origin)?mapPoint(origin):null;
+  if(!org&&originAddress&&g.Geocoder){try{const r=await new g.Geocoder().geocode({address:originAddress,region:'BR'});const loc=r.results?.[0]?.geometry?.location;if(loc)org={lat:loc.lat(),lng:loc.lng()};}catch{}}
+  const pts=stops.map((st,i)=>({i,pt:validPoint(st)?mapPoint(st):null})).filter(x=>x.pt);
+  if(!org||pts.length<2)return null;
+  if(g.DirectionsService&&pts.length<=25){
+    const order=await new Promise(resolve=>{
+      new g.DirectionsService().route({origin:org,destination:pts.reduce((a,b)=>haversine(org,b.pt)>haversine(org,a.pt)?b:a).pt,waypoints:pts.filter(x=>x!==pts.reduce((a,b)=>haversine(org,b.pt)>haversine(org,a.pt)?b:a)).map(x=>({location:x.pt,stopover:true})),optimizeWaypoints:true,travelMode:g.TravelMode.DRIVING,region:'BR'},(res,status)=>{
+        if(status==='OK'&&res?.routes?.[0]?.waypoint_order){const wo=res.routes[0].waypoint_order;const dest=pts.reduce((a,b)=>haversine(org,b.pt)>haversine(org,a.pt)?b:a),wp=pts.filter(x=>x!==dest);resolve([...wo.map(k=>wp[k].i),dest.i]);}
+        else resolve(null);
+      });
+    });
+    if(order)return order;
+  }
+  const remaining=[...pts],order=[];let prev=org;
+  while(remaining.length){let best=0,bd=Infinity;remaining.forEach((x,k)=>{const d=haversine(prev,x.pt);if(d<bd){bd=d;best=k;}});const [x]=remaining.splice(best,1);order.push(x.i);prev=x.pt;}
+  return order;
+}
