@@ -12,7 +12,10 @@ export function friendlyError(error,fallback='Não foi possível concluir a oper
   const code=String(error.code||'').replace(/^functions\//,'');
   return firebaseMessages[code]||error.message||fallback;
 }
-export const call=async(name,data={})=>{try{return (await httpsCallable(functions,name)(data)).data}catch(error){throw Error(friendlyError(error))}};
+// When ADM opens a store screen, store-scoped calls carry that store id; backend only honors it for ADM.
+let admStoreId=null;export const setAdmStoreId=id=>{admStoreId=id||null};
+const storeOps=new Set(['solicitarEntrega','confirmarEntrega','salvarCardapio','despublicarCardapio','enviarFotoCardapio','excluirFotoCardapio','salvarClienteCardapio','excluirClienteCardapio']);
+export const call=async(name,data={})=>{try{const payload=admStoreId&&storeOps.has(name)?{...data,estabelecimentoId:admStoreId}:data;return (await httpsCallable(functions,name)(payload)).data}catch(error){throw Error(friendlyError(error))}};
 export const login=async(identifier,password)=>{
   const email=await loginIdentifier(identifier);
   try{return await signInWithEmailAndPassword(auth,email,password)}

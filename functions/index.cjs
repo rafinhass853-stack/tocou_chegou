@@ -252,8 +252,9 @@ async function routeMeters(origin,stops){
   const meters=(await response.json()).routes?.[0]?.distanceMeters;
   return Number.isSafeInteger(meters)&&meters>0&&meters<=300000?meters:null;
 }
-exports.solicitarEntrega=op(['estabelecimento'],async(a,d)=>{
-  const eRef=ref('estabelecimentos',a.entidadeId),e=(await eRef.get()).data();
+exports.solicitarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
+  const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId;
+  const eRef=ref('estabelecimentos',storeId),e=(await eRef.get()).data();
   need(e?.ativo===true,'Estabelecimento inativo.','permission-denied');
   const stops=Array.isArray(d.destinos)?d.destinos.map(x=>D.clean(x,350)):[];
   need(stops.length>=1&&stops.length<=10&&stops.every(x=>x.length>=8),'Informe de 1 a 10 endereços completos.');
@@ -263,7 +264,7 @@ exports.solicitarEntrega=op(['estabelecimento'],async(a,d)=>{
   const volumesPorDestino=rawVolumes.map(v=>{need(Number.isInteger(v?.quantidade)&&v.quantidade>=1&&v.quantidade<=50,'Informe entre 1 e 50 volumes por destino.');return {quantidade:v.quantidade,descricao:D.clean(v.descricao,180)}});
   const totalVolumes=volumesPorDestino.reduce((n,v)=>n+v.quantidade,0);
   need(totalVolumes<=100,'Limite de 100 volumes por solicitação. Confirme a capacidade de transporte.');
-  const rRef=ref('entregas',a.uid+'_'+id(d.requestId));
+  const rRef=ref('entregas',storeId+'_'+id(d.requestId));
   const existing=await rRef.get();if(existing.exists)return {id:rRef.id,status:existing.data().status};
   const currentRates=await readRates();
   need(e.financeiroRevisado===true&&D.available(e.saldoCentavos,currentRates.minimoCentavos),'Saldo não liberado ou insuficiente para abrir a solicitação. Solicite crédito ao ADM.','failed-precondition');
@@ -275,7 +276,7 @@ exports.solicitarEntrega=op(['estabelecimento'],async(a,d)=>{
     need(store.financeiroRevisado===true&&D.available(store.saldoCentavos,rates.minimoCentavos),'Saldo não liberado ou insuficiente para abrir a solicitação. Solicite crédito ao ADM.','failed-precondition');
     const q=meters===null?{}:D.quote(meters,stops.length,rates);
     const status=meters===null?'cotacao_pendente':'cotada';
-    tx.create(rRef,{estabelecimentoId:a.entidadeId,estabelecimentoNome:store.nome,coleta:store.endereco,cidade:store.cidade||'',destinos:stops,volumesPorDestino,totalVolumes,observacoes:D.clean(d.observacoes,500),...q,status,origemCotacao:meters===null?'manual':'google_routes',criadoEm:now(),atualizadoEm:now()});
+    tx.create(rRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome,coleta:store.endereco,cidade:store.cidade||'',destinos:stops,volumesPorDestino,totalVolumes,observacoes:D.clean(d.observacoes,500),...q,status,origemCotacao:meters===null?'manual':'google_routes',criadoEm:now(),atualizadoEm:now()});
     return {id:rRef.id,status};
   });
 });
@@ -287,17 +288,18 @@ exports.cotarManual=admin(async(a,d)=>{
     tx.update(rRef,{...q,status:'cotada',origemCotacao:'manual',atualizadoEm:now()});audit(tx,a.uid,'cotacao_manual',rRef.id);return {ok:true};
   });
 });
-exports.confirmarEntrega=op(['estabelecimento'],async(a,d)=>{
-  const rRef=ref('entregas',id(d.id)),eRef=ref('estabelecimentos',a.entidadeId);
+exports.confirmarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
+  const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId;
+  const rRef=ref('entregas',id(d.id)),eRef=ref('estabelecimentos',storeId);
   return db.runTransaction(async tx=>{
     const r=(await tx.get(rRef)).data(),e=(await tx.get(eRef)).data();
-    need(r&&r.estabelecimentoId===a.entidadeId&&e?.ativo===true,'Entrega não autorizada.','permission-denied');
+    need(r&&r.estabelecimentoId===storeId&&e?.ativo===true,'Entrega não autorizada.','permission-denied');
     if(r.status==='aguardando_motoboy')return {ok:true};
     need(r.status==='cotada'&&e.financeiroRevisado===true,'Cotação ou saldo não disponível.','failed-precondition');
     need(D.available(e.saldoCentavos,r.totalCentavos),'Saldo insuficiente.','failed-precondition');
     tx.update(eRef,{saldoCentavos:e.saldoCentavos-r.totalCentavos,atualizadoEm:now()});
     tx.update(rRef,{status:'aguardando_motoboy',atualizadoEm:now()});
-    tx.create(ref('lancamentos','reserva_'+rRef.id),{tipo:'debito_reserva',estabelecimentoId:a.entidadeId,entregaId:rRef.id,valorCentavos:-r.totalCentavos,criadoEm:now()});
+    tx.create(ref('lancamentos','reserva_'+rRef.id),{tipo:'debito_reserva',estabelecimentoId:storeId,entregaId:rRef.id,valorCentavos:-r.totalCentavos,criadoEm:now()});
     tx.create(ref('ofertas',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade,distanciaMetros:r.distanciaMetros,repasseCentavos:r.repasseCentavos,paradas:r.destinos.length,totalVolumes:r.totalVolumes||r.destinos.length,criadoEm:now()});
     return {ok:true};
   });

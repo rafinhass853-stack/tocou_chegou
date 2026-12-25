@@ -4,7 +4,9 @@ const {onCall,HttpsError}=require('firebase-functions/v2/https');
 const {randomUUID}=require('node:crypto');
 const M=require('./menu-domain.cjs');
 module.exports=({db,ref,now,need,id,op,admin,audit})=>{
-  const storeOnly=fn=>op(['estabelecimento'],fn);
+  const storeOnly=fn=>op(['estabelecimento','adm'],fn);
+  // ADM viewing a store acts on its behalf only with explicit estabelecimentoId; store users always use their own entity.
+  const storeIdOf=(a,d)=>a.papel==='adm'?id(d?.estabelecimentoId):a.entidadeId;
   const checked=fn=>{try{return fn()}catch(e){throw new HttpsError('invalid-argument',e instanceof TypeError?'Dados do formulário inválidos.':e.message)}};
   const planRef=s=>ref('planosCardapio',s),draftRef=s=>ref('cardapios',s),publicRef=s=>ref('cardapiosPublicos',s),mediaRef=(s,i)=>db.doc('cardapiosMidias/'+s+'/arquivos/'+i);
   const metricRef=s=>ref('cardapioMetricas',s),countRef=s=>ref('cardapioMidiaContagem',s);
@@ -36,7 +38,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     });
   });
   const salvarCardapio=storeOnly(async(a,d)=>{
-    const storeId=a.entidadeId,m=checked(()=>M.menu(d.dados)),pub=d.publicar===true,ids=M.mediaIds(m),dr=draftRef(storeId);
+    const storeId=storeIdOf(a,d),m=checked(()=>M.menu(d.dados)),pub=d.publicar===true,ids=M.mediaIds(m),dr=draftRef(storeId);
     return db.runTransaction(async tx=>{
       const s=(await tx.get(ref('estabelecimentos',storeId))).data(),p=(await tx.get(planRef(storeId))).data(),old=(await tx.get(dr)).data();
       activeStore(s);activePlan(p);
@@ -54,8 +56,8 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       return {ok:true,versao,slug:m.slug,publicado:pub||!!old?.publicado};
     });
   });
-  const despublicarCardapio=storeOnly(async(a)=>{
-    const storeId=a.entidadeId,dr=draftRef(storeId);
+  const despublicarCardapio=storeOnly(async(a,d)=>{
+    const storeId=storeIdOf(a,d),dr=draftRef(storeId);
     return db.runTransaction(async tx=>{
       const draft=(await tx.get(dr)).data();need(draft?.slugReservado,'Nenhum cardápio publicado.','failed-precondition');
       const pr=publicRef(draft.slugReservado),pub=(await tx.get(pr)).data();
@@ -65,7 +67,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     });
   });
   const enviarFotoCardapio=storeOnly(async(a,d)=>{
-    const storeId=a.entidadeId,image=checked(()=>M.imageData(d.base64,d.mime)),imageId=randomUUID(),mr=mediaRef(storeId,imageId),cr=countRef(storeId);
+    const storeId=storeIdOf(a,d),image=checked(()=>M.imageData(d.base64,d.mime)),imageId=randomUUID(),mr=mediaRef(storeId,imageId),cr=countRef(storeId);
     const path='cardapios/'+storeId+'/'+imageId+'.'+image.ext;
     await db.runTransaction(async tx=>{
       const s=(await tx.get(ref('estabelecimentos',storeId))).data(),p=(await tx.get(planRef(storeId))).data(),count=(await tx.get(cr)).data()?.total||0;
@@ -87,7 +89,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     }
   });
   const excluirFotoCardapio=storeOnly(async(a,d)=>{
-    const storeId=a.entidadeId,imageId=checked(()=>M.uid(d.id)),mr=mediaRef(storeId,imageId),cr=countRef(storeId);
+    const storeId=storeIdOf(a,d),imageId=checked(()=>M.uid(d.id)),mr=mediaRef(storeId,imageId),cr=countRef(storeId);
     const path=await db.runTransaction(async tx=>{
       const m=(await tx.get(mr)).data(),draft=(await tx.get(draftRef(storeId))).data();
       need(m,'Imagem não encontrada.','not-found');
@@ -121,7 +123,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     });
   });
   const salvarClienteCardapio=storeOnly(async(a,d)=>{
-    const storeId=a.entidadeId,c=checked(()=>M.customer(d.dados)),status=d.status;
+    const storeId=storeIdOf(a,d),c=checked(()=>M.customer(d.dados)),status=d.status;
     need(['pendente','confirmado','inativo'].includes(status),'Situação inválida.');
     const cr=d.id?ref('clientesCardapio',id(d.id)):customerRef(storeId,c);
     return db.runTransaction(async tx=>{
@@ -138,7 +140,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     });
   });
   const excluirClienteCardapio=storeOnly(async(a,d)=>{
-    const cr=ref('clientesCardapio',id(d.id)),storeId=a.entidadeId;
+    const cr=ref('clientesCardapio',id(d.id)),storeId=storeIdOf(a,d);
     return db.runTransaction(async tx=>{
       const store=(await tx.get(ref('estabelecimentos',storeId))).data(),old=(await tx.get(cr)).data();
       need(old?.estabelecimentoId===storeId&&store,'Cliente não encontrado.','not-found');
