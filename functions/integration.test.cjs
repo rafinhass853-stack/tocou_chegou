@@ -26,7 +26,7 @@ test('server enforces quotation, reserve, concurrent acceptance, transition and 
   await f.avancarEntrega.run(req(winner,{id:created.id,status:'coletada'}));
   await f.avancarEntrega.run(req(winner,{id:created.id,status:'em_transporte'}));
   await Promise.all([f.avancarEntrega.run(req(winner,{id:created.id,status:'entregue',comprovacao:'Confirmado'})),f.avancarEntrega.run(req(winner,{id:created.id,status:'entregue',comprovacao:'Confirmado'}))]);
-  assert.equal((await db.doc('lancamentos/repasse_'+created.id).get()).data().valorCentavos,order.repasseCentavos);
+  const fin=(await db.doc('entregasFinanceiro/'+created.id).get()).data();assert.equal(order.repasseCentavos,undefined);assert.equal(order.taxaCentavos,undefined);assert.equal(fin.totalCentavos,order.totalCentavos);assert.equal(fin.taxaCentavos+fin.repasseCentavos,fin.totalCentavos);assert.equal((await db.doc('lancamentos/repasse_'+created.id).get()).data().valorCentavos,fin.repasseCentavos);const view=(await db.doc('entregasMotoboy/'+created.id).get()).data();assert.equal(view.repasseCentavos,fin.repasseCentavos);assert.equal(view.totalCentavos,undefined);assert.equal(view.taxaCentavos,undefined);
   assert.equal((await orderRef.get()).data().status,'entregue');
   assert.equal((await db.doc('motoboys/'+winner).get()).data().entregaAtualId,undefined);
   const second=await f.solicitarEntrega.run(req(shopUid,{requestId:'test-request-02',destinos:['Rua Teste, 999']}));

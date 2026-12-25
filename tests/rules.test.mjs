@@ -14,7 +14,7 @@ before(async()=>{
       'acessos/disabled':{papel:'motoboy',ativo:false,entidadeId:'courier-02'},'acessos/fake-admin':{papel:'adm',ativo:true},
       'estabelecimentos/store-0001':{nome:'Loja A'},'estabelecimentos/store-0002':{nome:'Loja B'},
       'motoboys/courier-01':{nome:'Entregador'},'entregas/order-0001':{estabelecimentoId:'store-0001',motoboyUid:'courier'},
-      'entregas/order-0002':{estabelecimentoId:'store-0002'},'ofertas/offer-0001':{repasseCentavos:1000},
+      'entregas/order-0002':{estabelecimentoId:'store-0002'},'entregasMotoboy/order-0001':{motoboyUid:'courier',repasseCentavos:900},'entregasFinanceiro/order-0001':{totalCentavos:1000,taxaCentavos:100,repasseCentavos:900},'ofertas/offer-0001':{repasseCentavos:1000},
       'lancamentos/entry-0001':{estabelecimentoId:'store-0001',valorCentavos:100},'corridas/legacy-001':{valor:100}
     }))await setDoc(doc(db,p),d);
   });
@@ -44,7 +44,9 @@ test('roles require trusted provision, claim and active account',async()=>{
 test('courier reads own assignment and sanitized offers, cannot mutate',async()=>{
   const d=db('courier');
   await assertSucceeds(getDoc(doc(d,'ofertas/offer-0001')));
-  await assertSucceeds(getDoc(doc(d,'entregas/order-0001')));
+  await assertSucceeds(getDoc(doc(d,'entregasMotoboy/order-0001')));
+  await assertFails(getDoc(doc(d,'entregas/order-0001')));
+  await assertFails(getDoc(doc(d,'entregasFinanceiro/order-0001')));
   await assertFails(getDoc(doc(d,'entregas/order-0002')));
   await assertFails(updateDoc(doc(d,'entregas/order-0001'),{status:'entregue'}));
   await assertFails(setDoc(doc(d,'presencas/courier'),{online:true}));
