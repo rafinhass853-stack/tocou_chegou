@@ -17,15 +17,22 @@ service cloud.firestore {
     match /usuarios/{id} { allow read: if admin(); allow write: if false; }
     match /estabelecimentos/{id} { allow read: if admin() || ownStore(id); allow write: if false; }
     match /motoboys/{id} { allow read: if admin() || ownCourier(id); allow write: if false; }
+    // Entrega completa (com total) só ADM e a própria loja. Motoboy usa entregasMotoboy.
     match /entregas/{id} {
-      allow read: if admin() || ownStore(resource.data.estabelecimentoId)
-        || (role('motoboy') && resource.data.motoboyUid == request.auth.uid);
+      allow read: if admin() || ownStore(resource.data.estabelecimentoId);
+      allow write: if false;
+    }
+    // Rateio total/taxa/repasse: somente ADM.
+    match /entregasFinanceiro/{id} { allow read: if admin(); allow write: if false; }
+    // Visão do motoboy: apenas o valor líquido dele, sem total nem taxa.
+    match /entregasMotoboy/{id} {
+      allow read: if admin() || (role('motoboy') && resource.data.motoboyUid == request.auth.uid);
       allow write: if false;
     }
     match /ofertas/{id} { allow read: if admin() || role('motoboy'); allow write: if false; }
     match /lancamentos/{id} {
       allow read: if admin() || ownStore(resource.data.estabelecimentoId)
-        || (role('motoboy') && resource.data.motoboyUid == request.auth.uid);
+        || (role('motoboy') && resource.data.motoboyUid == request.auth.uid && resource.data.tipo == 'repasse_a_pagar');
       allow write: if false;
     }
     match /presencas/{uid} { allow read: if admin() || (role('motoboy') && request.auth.uid == uid); allow write: if false; }
