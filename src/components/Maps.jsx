@@ -1,13 +1,15 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Button,Field} from './UI';
-let loadPromise;
+let loadPromise,authFailed=false;
+function onAuthFailure(cb){const h=()=>cb();window.addEventListener('tc-maps-auth-failure',h);if(authFailed)cb();return()=>window.removeEventListener('tc-maps-auth-failure',h);}
 function loadMaps(){
   if(window.google?.maps?.Map)return Promise.resolve(window.google.maps);
   if(loadPromise)return loadPromise;
   const key=import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
   if(!key)return Promise.reject(new Error('Google Maps não configurado.'));
   loadPromise=new Promise((resolve,reject)=>{
-    const s=document.createElement('script');s.src='https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(key)+'&libraries=places&v=weekly&loading=async&callback=tcMapsReady';
+    window.gm_authFailure=()=>{authFailed=true;window.dispatchEvent(new Event('tc-maps-auth-failure'))};
+    const s=document.createElement('script');s.src='https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(key)+'&libraries=places,marker&v=weekly&loading=async&callback=tcMapsReady';
     window.tcMapsReady=()=>{delete window.tcMapsReady;resolve(window.google.maps)};
     s.onerror=()=>{s.remove();delete window.tcMapsReady;loadPromise=null;reject(new Error('Falha ao carregar Google Maps.'))};
     document.head.appendChild(s);
@@ -18,6 +20,7 @@ const validPoint=p=>p?.lat!=null&&p?.lng!=null&&Number.isFinite(Number(p.lat))&&
 const mapPoint=p=>({lat:Number(p.lat),lng:Number(p.lng)});
 export function MapPanel({establishments=[],presence=[],draft,onClick,height=440}){
   const el=useRef(null),mref=useRef(null),[map,setMap]=useState(null),[error,setError]=useState('');
+  useEffect(()=>onAuthFailure(()=>setError('Google Maps recusou a chave (autenticação). Confira sites liberados e APIs Places/Maps na chave.')),[]);
   useEffect(()=>{let alive=true;loadMaps().then(g=>{
     if(!alive||!el.current)return;
     const m=new g.Map(el.current,{center:{lat:-22.0175,lng:-47.8908},zoom:13,mapTypeId:'roadmap',streetViewControl:false,mapTypeControl:true,fullscreenControl:true});
@@ -54,22 +57,37 @@ export function FenceEditor({value,onChange}){
 }
 
 export function AddressInput({value,onChange,onSelect,...props}){
-  const ref=useRef(null),[hint,setHint]=useState('');
-  useEffect(()=>{let alive=true,ac=null,listener=null;
-    loadMaps().then(g=>{
-      if(!alive||!ref.current)return;
-      if(!g.places?.Autocomplete){setHint('Autocomplete indisponível (Places não habilitado) — digite o endereço completo.');return;}
-      ac=new g.places.Autocomplete(ref.current,{componentRestrictions:{country:'br'},fields:['formatted_address','geometry','name'],types:['address'],bounds:new g.LatLngBounds({lat:-22.30,lng:-48.20},{lat:-21.75,lng:-47.55}),strictBounds:false});
-      listener=ac.addListener('place_changed',()=>{const place=ac.getPlace();if(place?.geometry?.location){onSelect?.({endereco:place.formatted_address||place.name||value,lat:place.geometry.location.lat(),lng:place.geometry.location.lng()});}});
-    }).catch(()=>alive&&setHint('Autocomplete indisponível — digite o endereço completo.'));
-    return()=>{alive=false;if(listener)listener.remove();};
+  const host=useRef(null),elRef=useRef(null),cb=useRef({onChange,onSelect});cb.current={onChange,onSelect};
+  const [hint,setHint]=useState(''),[fallback,setFallback]=useState(false);
+  useEffect(()=>onAuthFailure(()=>{setFallback(true);setHint('Google Maps recusou a chave (autenticação) — digite o endereço completo; confira sites liberados e a Places API (New) na chave.');}),[]);
+  useEffect(()=>{let alive=true,el=null,onInput,onSelectEv;
+    loadMaps().then(async g=>{
+      if(!alive||!host.current||authFailed)return;
+      const {PlaceAutocompleteElement}=await g.importLibrary('places');
+      if(!alive||!host.current||!PlaceAutocompleteElement){if(alive){setFallback(true);setHint('Autocomplete indisponível (Places não habilitado) — digite o endereço completo.');}return;}
+      el=new PlaceAutocompleteElement({includedRegionCodes:['br'],locationBias:new g.LatLngBounds({lat:-22.30,lng:-48.20},{lat:-21.75,lng:-47.55})});
+      elRef.current=el;
+      if(props.placeholder)el.placeholder=props.placeholder;
+      el.value=value||'';
+      el.style.width='100%';
+      onInput=()=>cb.current.onChange(el.value||'');
+      onSelectEv=async e=>{try{const place=e.placePrediction.toPlace();await place.fetchFields({fields:['formattedAddress','location','displayName']});
+        if(place.location){const endereco=place.formattedAddress||place.displayName||el.value;el.value=endereco;cb.current.onChange(endereco);cb.current.onSelect?.({endereco,lat:place.location.lat(),lng:place.location.lng()});}
+      }catch{setHint('Não consegui ler o endereço selecionado — confira e digite o número.');}};
+      el.addEventListener('input',onInput);el.addEventListener('gmp-select',onSelectEv);
+      host.current.replaceChildren(el);
+    }).catch(()=>{if(alive){setFallback(true);setHint('Autocomplete indisponível — digite o endereço completo.');}});
+    return()=>{alive=false;if(el){el.removeEventListener('input',onInput);el.removeEventListener('gmp-select',onSelectEv);el.remove();}elRef.current=null;};
   },[]);
-  return <><input ref={ref} value={value} onChange={e=>onChange(e.target.value)} autoComplete="off" {...props}/>{hint&&<small className="muted">{hint}</small>}</>;
+  useEffect(()=>{const el=elRef.current;if(el&&document.activeElement!==el&&el.value!==(value||''))el.value=value||'';},[value]);
+  if(fallback)return <><input value={value} onChange={e=>onChange(e.target.value)} autoComplete="off" {...props}/>{hint&&<small className="muted">{hint}</small>}</>;
+  return <><div ref={host}/>{hint&&<small className="muted">{hint}</small>}</>;
 }
 const haversine=(a,b)=>{const R=6371000,d=x=>x*Math.PI/180,dLat=d(b.lat-a.lat),dLng=d(b.lng-a.lng),h=Math.sin(dLat/2)**2+Math.cos(d(a.lat))*Math.cos(d(b.lat))*Math.sin(dLng/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
 export function RouteMap({origin,originAddress,stops=[],onRoute,height=360}){
   const el=useRef(null),[error,setError]=useState(''),[note,setNote]=useState('');
   const key=JSON.stringify([origin,originAddress,stops]);
+  useEffect(()=>onAuthFailure(()=>setError('Google Maps recusou a chave (autenticação). Confira sites liberados e APIs na chave.')),[]);
   useEffect(()=>{let alive=true,timer=setTimeout(()=>{
     loadMaps().then(async g=>{
       if(!alive||!el.current)return;
