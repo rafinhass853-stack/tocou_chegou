@@ -7,7 +7,7 @@ function loadMaps(){
   const key=import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
   if(!key)return Promise.reject(new Error('Google Maps não configurado.'));
   loadPromise=new Promise((resolve,reject)=>{
-    const s=document.createElement('script');s.src='https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(key)+'&v=weekly&loading=async&callback=tcMapsReady';
+    const s=document.createElement('script');s.src='https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(key)+'&libraries=places&v=weekly&loading=async&callback=tcMapsReady';
     window.tcMapsReady=()=>{delete window.tcMapsReady;resolve(window.google.maps)};
     s.onerror=()=>{s.remove();delete window.tcMapsReady;loadPromise=null;reject(new Error('Falha ao carregar Google Maps.'))};
     document.head.appendChild(s);
@@ -51,4 +51,44 @@ export function FenceEditor({value,onChange}){
     <small>{mode==='circulo'?'Clique no centro da área.':'Clique em pelo menos três pontos para definir a área.'} {value?mode==='poligono'?points.length+' ponto(s)':'Cerca definida.':'Opcional.'}</small>
     <MapPanel height={290} draft={value} onClick={point=>onChange(mode==='circulo'?{tipo:'circulo',...point,raio:Number(radius)}:{tipo:'poligono',pontos:[...points,point]})}/>
   </div>;
+}
+
+export function AddressInput({value,onChange,onSelect,...props}){
+  const ref=useRef(null),[hint,setHint]=useState('');
+  useEffect(()=>{let alive=true,ac=null,listener=null;
+    loadMaps().then(g=>{
+      if(!alive||!ref.current)return;
+      if(!g.places?.Autocomplete){setHint('Autocomplete indisponível (Places não habilitado) — digite o endereço completo.');return;}
+      ac=new g.places.Autocomplete(ref.current,{componentRestrictions:{country:'br'},fields:['formatted_address','geometry','name'],types:['address'],bounds:new g.LatLngBounds({lat:-22.30,lng:-48.20},{lat:-21.75,lng:-47.55}),strictBounds:false});
+      listener=ac.addListener('place_changed',()=>{const place=ac.getPlace();if(place?.geometry?.location){onSelect?.({endereco:place.formatted_address||place.name||value,lat:place.geometry.location.lat(),lng:place.geometry.location.lng()});}});
+    }).catch(()=>alive&&setHint('Autocomplete indisponível — digite o endereço completo.'));
+    return()=>{alive=false;if(listener)listener.remove();};
+  },[]);
+  return <><input ref={ref} value={value} onChange={e=>onChange(e.target.value)} autoComplete="off" {...props}/>{hint&&<small className="muted">{hint}</small>}</>;
+}
+const haversine=(a,b)=>{const R=6371000,d=x=>x*Math.PI/180,dLat=d(b.lat-a.lat),dLng=d(b.lng-a.lng),h=Math.sin(dLat/2)**2+Math.cos(d(a.lat))*Math.cos(d(b.lat))*Math.sin(dLng/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
+export function RouteMap({origin,originAddress,stops=[],onRoute,height=360}){
+  const el=useRef(null),[error,setError]=useState(''),[note,setNote]=useState('');
+  const key=JSON.stringify([origin,originAddress,stops]);
+  useEffect(()=>{let alive=true,timer=setTimeout(()=>{
+    loadMaps().then(async g=>{
+      if(!alive||!el.current)return;
+      let org=validPoint(origin)?mapPoint(origin):null;
+      if(!org&&originAddress&&g.Geocoder){try{const r=await new g.Geocoder().geocode({address:originAddress,region:'BR'});const loc=r.results?.[0]?.geometry?.location;if(loc)org={lat:loc.lat(),lng:loc.lng()};}catch{}}
+      const pts=stops.filter(validPoint).map(mapPoint);
+      const map=new g.Map(el.current,{center:org||pts[0]||{lat:-22.0175,lng:-47.8908},zoom:13,streetViewControl:false,mapTypeControl:false,gestureHandling:'greedy'});
+      if(org)new g.Marker({map,position:org,title:'Coleta (loja)',label:'L'});
+      pts.forEach((pt,i)=>new g.Marker({map,position:pt,title:'Parada '+(i+1),label:String(i+1)}));
+      if(!org||!pts.length){setNote(org?'Selecione um endereço na lista para ver a rota.':'Endereço da loja sem localização no mapa.');onRoute?.(null);return;}
+      const bounds=new g.LatLngBounds();[org,...pts].forEach(pt=>bounds.extend(pt));map.fitBounds(bounds,60);
+      const fallback=()=>{if(!alive)return;new g.Polyline({map,path:[org,...pts],strokeColor:'#2373C8',strokeWeight:4});let m=0,prev=org;pts.forEach(pt=>{m+=haversine(prev,pt);prev=pt});setNote('Rota aproximada em linha reta (Directions indisponível).');onRoute?.(m);};
+      if(!g.DirectionsService){fallback();return;}
+      new g.DirectionsService().route({origin:org,destination:pts[pts.length-1],waypoints:pts.slice(0,-1).map(location=>({location,stopover:true})),travelMode:g.TravelMode.DRIVING,region:'BR'},(res,status)=>{
+        if(!alive)return;
+        if(status==='OK'&&res?.routes?.[0]){new g.DirectionsRenderer({map,suppressMarkers:true,polylineOptions:{strokeColor:'#2373C8',strokeWeight:5}}).setDirections(res);const m=res.routes[0].legs.reduce((n,l)=>n+(l.distance?.value||0),0);setNote('');onRoute?.(m);}
+        else fallback();
+      });
+    }).catch(e=>alive&&setError(e.message+' Digite o endereço completo; a cotação continua normal.'));
+  },350);return()=>{alive=false;clearTimeout(timer)}},[key]);
+  return <div>{error?<div className="empty" style={{minHeight:100}}>{error}</div>:<div ref={el} className="map" style={{height}} aria-label="Mapa da rota"/>}{note&&<small className="muted">{note}</small>}</div>;
 }
