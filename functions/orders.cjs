@@ -48,7 +48,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
     const d=request.data||{},{menu,store,storeId}=await publicMenu(d.slug),rates=await readRates();
     await rateLimit(storeId,String(request.rawRequest?.ip||'desconhecido').slice(0,100),[300,30]);
     const q=d.tipoEntrega==='retirada'?{taxaEntregaCentavos:0,distanciaMetros:0,modoEntrega:'retirada'}:await deliveryQuote(store,d.endereco,rates);
-    const gw=(await ref('config','pagamentoOnline').get()).data()||{};return {taxaEntregaCentavos:q.taxaEntregaCentavos,distanciaMetros:q.distanciaMetros,modoEntrega:q.modoEntrega,taxaPedidoCentavos:rates.taxaPedidoCentavos??299,pagamentos:menu.pagamentos||[],pagamentoOnlineAtivo:gw.ativo===true,gateway:gw.gateway||'mercadopago',taxaGatewayPixBps:gw.pixBps??99};
+    const gw=(await ref('config','pagamentoOnline').get()).data()||{};return {taxaEntregaCentavos:q.taxaEntregaCentavos,distanciaMetros:q.distanciaMetros,modoEntrega:q.modoEntrega,taxaPedidoCentavos:rates.taxaPedidoCentavos??299,pagamentos:menu.pagamentos||[],pagamentoOnlineAtivo:gw.ativo===true&&(gw.gateway==='asaas'?!!store.asaasWalletId:store.mpConectado===true),gateway:gw.gateway||'mercadopago',taxaGatewayPixBps:gw.pixBps??99};
   });
   const criarPedidoPublico=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{};
@@ -60,7 +60,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
     const celular=checked(()=>M.normalizeContact('telefone',d.cliente?.celular));
     const tipoEntrega=d.tipoEntrega==='retirada'?'retirada':'entrega';
     const pagamentos=(menu.pagamentos||[]).length?menu.pagamentos:['pix','dinheiro'];
-    const gw=(await ref('config','pagamentoOnline').get()).data()||{};need(pagamentos.includes(d.formaPagamento)||(gw.ativo===true&&['pix_online','debito_online','cartao_online'].includes(d.formaPagamento)),'Selecione uma forma de pagamento aceita pelo restaurante.');
+    const gw=(await ref('config','pagamentoOnline').get()).data()||{};need(pagamentos.includes(d.formaPagamento)||(gw.ativo===true&&(gw.gateway==='asaas'?!!store.asaasWalletId:store.mpConectado===true)&&['pix_online','debito_online','cartao_online'].includes(d.formaPagamento)),'Pagamento online indisponível nesta loja. Escolha outra forma.');
     const trocoParaCentavos=d.formaPagamento==='dinheiro'&&d.trocoParaCentavos?d.trocoParaCentavos:0;
     need(D.safeMoney(trocoParaCentavos),'Valor de troco inválido.');
     const {itens,subtotalCentavos}=checked(()=>M.orderItems(menu,d.itens));
@@ -79,6 +79,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
     if(existing.exists){need(existing.data().cliente?.celular===celular&&existing.data().slug===slug,'Pedido não encontrado para este celular.','not-found');return {ok:true,id:pRef.id,status:existing.data().status,totalCentavos:existing.data().totalCentavos}}
     await rateLimit(storeId,String(request.rawRequest?.ip||'desconhecido').slice(0,100),[200,10]);
     const cliente={nome,tipoContato:'telefone',contato:celular,formaPagamento:d.formaPagamento};
+    let clienteUid=null;if(request.auth?.uid){const acc=(await ref('acessos',request.auth.uid).get()).data();const conta=acc?.papel==='cliente'?(await ref('clientesConta',request.auth.uid).get()).data():null;if(conta?.ativo===true&&conta.celular===celular)clienteUid=request.auth.uid;}
     const cRef=ref('clientesCardapio',M.customerId(storeId,cliente));
     await db.runTransaction(async tx=>{
       const again=await tx.get(pRef);if(again.exists){need(again.data().cliente?.celular===celular,'Pedido não encontrado para este celular.','not-found');return}
@@ -90,7 +91,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
       const record={...cliente,estabelecimentoId:storeId,nomeEstabelecimento:store.nome,enderecos:enderecos.slice(0,5),status:old?.status==='inativo'?'pendente':(old?.status||'confirmado'),origem:old?.origem||'cardapio',aceiteVersao:1,aceiteEm:old?.aceiteEm||now(),marketingSolicitado:old?.marketingSolicitado||false,marketingAutorizado:old?.marketingAutorizado||false,ultimoPedidoEm:now(),atualizadoEm:now(),...(old?{}:{criadoEm:now()})};
       tx.set(cRef,record,{merge:true});
       if(cupom)tx.update(cupom.ref,{usos:(cupomAtual.usos||0)+1,atualizadoEm:now()});
-      tx.create(pRef,{...(request.auth?.uid?{clienteUid:request.auth.uid}:{}),...(cupom?{cupom:{codigo:cupom.codigo,escopo:cupom.escopo,descontoCentavos}}:{}),descontoCentavos,codigoEntrega:String(Math.floor(1000+Math.random()*9000)),statusEm:now(),estabelecimentoId:storeId,estabelecimentoNome:store.nome,slug,clienteId:cRef.id,cliente:{nome,celular},itens,tipoEntrega,modoEntrega:q.modoEntrega,endereco:q.endereco,distanciaMetros:q.distanciaMetros,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,totalCentavos,formaPagamento:d.formaPagamento,pagamentoDiretoRestaurante:true,trocoParaCentavos,observacoes:D.clean(d.observacoes,300),status:'novo',eventos:[evento('novo')],criadoEm:now(),atualizadoEm:now()});
+      tx.create(pRef,{...(clienteUid?{clienteUid}:{}),...(cupom?{cupom:{codigo:cupom.codigo,escopo:cupom.escopo,descontoCentavos}}:{}),descontoCentavos,codigoEntrega:String(Math.floor(1000+Math.random()*9000)),statusEm:now(),estabelecimentoId:storeId,estabelecimentoNome:store.nome,slug,clienteId:cRef.id,cliente:{nome,celular},itens,tipoEntrega,modoEntrega:q.modoEntrega,endereco:q.endereco,distanciaMetros:q.distanciaMetros,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,totalCentavos,formaPagamento:d.formaPagamento,pagamentoDiretoRestaurante:true,trocoParaCentavos,observacoes:D.clean(d.observacoes,300),status:'novo',eventos:[evento('novo')],criadoEm:now(),atualizadoEm:now()});
       tx.create(ref('pedidosFinanceiro',pRef.id),{descontoCentavos,cupomEscopo:cupom?.escopo||null,estabelecimentoId:storeId,modoEntrega:q.modoEntrega,taxaEntregaLojaCentavos:q.taxaEntregaLojaCentavos||0,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,taxaEntregaPlataformaCentavos:q.taxaEntregaPlataformaCentavos,repasseMotoboyCentavos:q.repasseMotoboyCentavos,totalCentavos,formaPagamento:d.formaPagamento,criadoEm:now()});
     });
     const criado=(await pRef.get()).data();if(pushTo&&store.authUid)pushTo([store.authUid],'Novo pedido Tocou, Chegou',nome+' · '+store.nome,'/loja/pedidos');return {ok:true,id:pRef.id,status:'novo',totalCentavos,descontoCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,subtotalCentavos,codigoEntrega:criado?.codigoEntrega||'',tempoPreparoMinutos:menu.tempoPreparoMinutos||30};
@@ -107,7 +108,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
         if(pres?.online&&pres.lat!=null&&pres.atualizadoEm?.toMillis()>Date.now()-180000)motoboyLocal={lat:pres.lat,lng:pres.lng,em:pres.atualizadoEm.toMillis()};}}
     const storeDoc=(await ref('estabelecimentos',p.estabelecimentoId).get()).data();
     const lojaLocal=storeDoc?.cerca?.lat!=null?{lat:storeDoc.cerca.lat,lng:storeDoc.cerca.lng}:null;
-    return {id:d.id,descontoCentavos:p.descontoCentavos||0,cupom:p.cupom||null,avaliado:!!p.avaliadoEm,entregaId,temFotoEntrega,motoboyLocal,lojaLocal,destinoLocal:p.endereco?.lat!=null?{lat:p.endereco.lat,lng:p.endereco.lng}:null,status:p.status,totalCentavos:p.totalCentavos,itens:p.itens,tipoEntrega:p.tipoEntrega,formaPagamento:p.formaPagamento,criadoEm:p.criadoEm?.toMillis?.()||null,codigoEntrega:p.codigoEntrega||'',timeline:etapas.map(e=>({status:e,em:(p.eventos||[]).find(x=>x.tipo===e)?.em?.toMillis?.()||null,concluida:etapas.indexOf(p.status)>=etapas.indexOf(e)&&!['recusado','cancelado'].includes(p.status)})),eventos:(p.eventos||[]).map(x=>({tipo:x.tipo,em:x.em?.toMillis?.()||null}))};
+    return {id:d.id,descontoCentavos:p.descontoCentavos||0,cupom:p.cupom||null,avaliado:!!p.avaliadoEm,entregaId,temFotoEntrega,motoboyLocal,lojaLocal,destinoLocal:p.endereco?.lat!=null?{lat:p.endereco.lat,lng:p.endereco.lng}:null,status:p.status,pagamentoOnline:p.pagamentoOnline||null,totalCentavos:p.totalCentavos,itens:p.itens,tipoEntrega:p.tipoEntrega,formaPagamento:p.formaPagamento,criadoEm:p.criadoEm?.toMillis?.()||null,codigoEntrega:p.codigoEntrega||'',timeline:etapas.map(e=>({status:e,em:(p.eventos||[]).find(x=>x.tipo===e)?.em?.toMillis?.()||null,concluida:etapas.indexOf(p.status)>=etapas.indexOf(e)&&!['recusado','cancelado'].includes(p.status)})),eventos:(p.eventos||[]).map(x=>({tipo:x.tipo,em:x.em?.toMillis?.()||null}))};
   });
   const transitions={novo:['aceito','recusado','cancelado'],aceito:['preparando','cancelado'],preparando:['pronto','cancelado'],pronto:['saiu_para_entrega','entregue'],saiu_para_entrega:['entregue']};
   const atualizarPedido=op(['estabelecimento','adm'],async(a,d)=>{
@@ -117,10 +118,11 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
       need(p&&p.estabelecimentoId===storeId,'Pedido não autorizado.','permission-denied');
       const store=(await tx.get(ref('estabelecimentos',storeId))).data();
       need(store?.ativo===true,'Restaurante indisponível.','permission-denied');
+      if(d.status==='aceito'&&['pix_online','debito_online','cartao_online'].includes(p.formaPagamento))need(p.pagamentoOnline?.status==='pago','Pedido online ainda não pago. Aguarde a confirmação do pagamento.','failed-precondition');
       if(d.status==='aceito')need(store.pausadaCobranca!==true,'Loja pausada por cobrança. Regularize para aceitar pedidos.','permission-denied');
       if(d.entregaId){need(D.validId(d.entregaId),'Entrega inválida.');const entrega=(await tx.get(ref('entregas',d.entregaId))).data();need(entrega&&entrega.estabelecimentoId===storeId&&entrega.pedidoId===pRef.id,'Entrega não pertence a este pedido.','permission-denied')}
       if(p.status===d.status&&!d.entregaId)return {ok:true,status:p.status};
-      need(transitions[p.status]?.includes(d.status),'Transição não permitida para este pedido.','failed-precondition');
+      need(p.status===d.status||transitions[p.status]?.includes(d.status),'Transição não permitida para este pedido.','failed-precondition');
       const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),charge=await tx.get(cRef);
       if(d.status==='aceito'&&!charge.exists){const fin=(await tx.get(ref('pedidosFinanceiro',pRef.id))).data()||{};const taxaPedido=p.taxaPedidoCentavos||299,taxaEntrega=fin.taxaEntregaPlataformaCentavos||0;tx.create(cRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome||'',pedidoId:pRef.id,tipo:'pedido',taxaPedidoCentavos:taxaPedido,taxaEntregaPlataformaCentavos:taxaEntrega,totalCentavos:B.platformFeeCents(taxaPedido,taxaEntrega),periodo:B.periodKey(),status:p.pagamentoOnline?.status==='pago'?'paga_gateway':'aberta',criadoEm:now(),atualizadoEm:now()})}
       if(['cancelado','recusado'].includes(d.status)&&charge.exists&&charge.data().status==='aberta')tx.update(cRef,{status:'cancelada',atualizadoEm:now()});

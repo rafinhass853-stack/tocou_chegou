@@ -16,7 +16,7 @@ const coll=t=>t==='estabelecimento'?'estabelecimentos':t==='motoboy_proprio'?'mo
 const publicKey=(t,n)=>createHash('sha256').update(t+':'+n).digest('hex');
 const audit=(tx,uid,action,target)=>tx.set(db.collection('auditoria').doc(),{uid,acao:action,alvo:target,criadoEm:now()});
 // Visão do motoboy: somente o valor líquido dele; nunca total/taxa da plataforma.
-const courierView=(tx,rRef,r,status,extra={})=>{if(r.motoboyUid||extra.motoboyUid)tx.set(ref('entregasMotoboy',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade||'',coleta:r.coleta,destinos:r.destinos,volumesPorDestino:r.volumesPorDestino,totalVolumes:r.totalVolumes||r.destinos.length,observacoes:r.observacoes||'',distanciaMetros:r.distanciaMetros||null,repasseCentavos:r.tipo==='propria'?null:(extra.repasseCentavos??r.repasseCentavos??null),propria:r.tipo==='propria',motoboyUid:extra.motoboyUid||r.motoboyUid,status,criadoEm:r.criadoEm||now(),atualizadoEm:now(),...(extra.comprovacao?{comprovacao:extra.comprovacao}:{})},{merge:true})};
+const courierView=(tx,rRef,r,status,extra={})=>{if(r.motoboyUid||extra.motoboyUid)tx.set(ref('entregasMotoboy',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade||'',coleta:r.coleta,destinos:r.destinos,volumesPorDestino:r.volumesPorDestino,totalVolumes:r.totalVolumes||r.destinos.length,observacoes:r.observacoes||'',distanciaMetros:r.distanciaMetros||null,repasseCentavos:r.tipo==='propria'?null:(extra.repasseCentavos??r.repasseCentavos??null),propria:r.tipo==='propria',pedidoId:r.pedidoId||null,motoboyUid:extra.motoboyUid||r.motoboyUid,status,criadoEm:r.criadoEm||now(),atualizadoEm:now(),...(extra.comprovacao?{comprovacao:extra.comprovacao}:{})},{merge:true})};
 const evento=(tipo,extra={})=>({tipo,em:Timestamp.now(),...extra});
 async function role(request,allowed){
   need(request.auth,'Faça login.','unauthenticated');
@@ -46,7 +46,7 @@ function form(t,d){
   if(t==='estabelecimento'){
     const endereco=D.clean(d.endereco,350),responsavel=D.clean(d.responsavel),cidade=D.clean(d.cidade,100);
     need(endereco&&responsavel&&cidade,'Informe endereço, cidade e responsável.');
-    const slug=D.slug(d.slug||d.slugManual||nome).slice(0,80);need(slug.length>=2,'Slug inválido.');
+    const slug=D.slug(d.slug||d.slugManual||nome).slice(0,64);need(slug.length>=3,'Slug precisa de 3 a 64 caracteres.');
     return {nome,documento:numero,documentoNorm:numero,email,celular,endereco,responsavel,cidade,slug,cerca:normalizedFence(d.cerca)};
   }
   const cnh=D.clean(d.cnh,30),cnhCategoria=D.clean(d.cnhCategoria,10).toUpperCase(),cnhValidade=D.clean(d.cnhValidade,10),placa=D.clean(d.placa,10).toUpperCase().replace(/[^A-Z0-9]/g,'');
@@ -323,7 +323,7 @@ exports.confirmarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
     tx.create(ref('lancamentos','reserva_'+rRef.id),{tipo:'debito_reserva',estabelecimentoId:storeId,entregaId:rRef.id,valorCentavos:-r.totalCentavos,criadoEm:now()});
     tx.create(ref('ofertas',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade,distanciaMetros:r.distanciaMetros,repasseCentavos:fin.repasseCentavos,paradas:r.destinos.length,totalVolumes:r.totalVolumes||r.destinos.length,criadoEm:now()});
     return {ok:true,notify:{nome:r.estabelecimentoNome,repasseCentavos:fin.repasseCentavos}};
-  }).then(async result=>{if(result.notify){try{const pres=await db.collection('presencas').where('online','==',true).get();const fresh=pres.docs.filter(x=>D.presenceFresh(x.data()));const toks=await Promise.all(fresh.map(x=>ref('pushTokens',x.id).get()));const messages=toks.filter(t=>t.exists).map(t=>({to:t.data().token,title:'Nova entrega Tocou, Chegou',body:result.notify.nome+' · você recebe R$ '+(result.notify.repasseCentavos/100).toFixed(2).replace('.',','),sound:'default'}));if(messages.length)await fetch('https://exp.host/--/api/v2/push/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(messages),signal:AbortSignal.timeout(8000)})}catch(_){}}return {ok:true}});
+  }).then(async result=>{if(result.notify){try{const pres=await db.collection('presencas').where('online','==',true).get();const fresh=pres.docs.filter(x=>D.presenceFresh(x.data()));await pushTo(fresh.map(x=>x.id),'Nova entrega Tocou, Chegou',result.notify.nome+' · você recebe R$ '+(result.notify.repasseCentavos/100).toFixed(2).replace('.',','),'/motoboy')}catch(_){}}return {ok:true}});
 });
 exports.aceitarEntrega=op(['motoboy'],async(a,d)=>{
   const rRef=ref('entregas',id(d.id)),mRef=ref('motoboys',a.entidadeId);
@@ -354,7 +354,7 @@ exports.avancarEntrega=op(['motoboy','motoboy_proprio'],async(a,d)=>{
     need(D.canTransition(r.status,d.status),'Transição não permitida.','failed-precondition');
     const update={status:d.status,eventos:FieldValue.arrayUnion(evento(d.status)),atualizadoEm:now()};
     if(d.status==='entregue'){
-      const comprovacao=D.clean(d.comprovacao,250);need(comprovacao.length>=3,'Registre a confirmação de entrega.');if(r.pedidoId){const ped=(await tx.get(ref('pedidos',r.pedidoId))).data();if(ped?.codigoEntrega&&d.codigoEntrega)need(String(d.codigoEntrega)===String(ped.codigoEntrega),'PIN de entrega incorreto.','permission-denied');update.pinConfirmado=!!(ped?.codigoEntrega&&String(d.codigoEntrega)===String(ped.codigoEntrega))}
+      const comprovacao=D.clean(d.comprovacao,250);need(comprovacao.length>=3,'Registre a confirmação de entrega.');if(r.pedidoId){const ped=(await tx.get(ref('pedidos',r.pedidoId))).data();if(ped?.codigoEntrega)need(String(d.codigoEntrega||'')===String(ped.codigoEntrega),'Informe o PIN de entrega correto do cliente.','permission-denied');update.pinConfirmado=!!(ped?.codigoEntrega&&String(d.codigoEntrega)===String(ped.codigoEntrega))}
       update.entregueEm=now();update.comprovacao=comprovacao;if(fotoEntrega)update.fotoEntrega=fotoEntrega;
       tx.update(mRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
       if(r.tipo!=='propria'){tx.create(ref('lancamentos','repasse_'+rRef.id),{tipo:'repasse_a_pagar',estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,criadoEm:now()});tx.create(ref('repassesMotoboy',rRef.id),{estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,motoboyId:a.entidadeId,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,status:'pendente',criadoEm:now(),atualizadoEm:now()});
@@ -370,7 +370,7 @@ exports.cancelarEntrega=op(['adm','estabelecimento'],async(a,d)=>{
     const r=(await tx.get(rRef)).data();need(r&&(a.papel==='adm'||r.estabelecimentoId===a.entidadeId),'Entrega não autorizada.','permission-denied');
     if(r.status==='cancelada')return {ok:true};
     need(['cotacao_pendente','cotada','aguardando_motoboy','aceita'].includes(r.status)&&(a.papel==='adm'||r.status!=='aceita'),'Não é possível cancelar nesta etapa.','failed-precondition');
-    const refund=['aguardando_motoboy','aceita'].includes(r.status);
+    const refund=r.tipo!=='propria'&&['aguardando_motoboy','aceita'].includes(r.status);
     if(refund){
       const eRef=ref('estabelecimentos',r.estabelecimentoId),e=(await tx.get(eRef)).data();
       need(D.safeMoney(e?.saldoCentavos)&&D.safeMoney(e.saldoCentavos+r.totalCentavos),'Saldo inválido.','failed-precondition');
@@ -379,7 +379,7 @@ exports.cancelarEntrega=op(['adm','estabelecimento'],async(a,d)=>{
       if(m?.entregaAtualId===rRef.id)tx.update(mRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
       tx.create(ref('lancamentos','estorno_'+rRef.id),{tipo:'estorno',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:r.totalCentavos,criadoEm:now()});
     }
-    tx.delete(ref('ofertas',rRef.id));tx.update(rRef,{status:'cancelada',motivoCancelamento:reason,eventos:FieldValue.arrayUnion(evento('cancelada',{motivo:reason,...(refund?{estornoCentavos:r.totalCentavos}:{})})),atualizadoEm:now()});courierView(tx,rRef,r,'cancelada',{});
+    if(r.tipo==='propria'&&r.motoboyId){const mpRef=ref('motoboysProprios',r.motoboyId),mp=(await tx.get(mpRef)).data();if(mp?.entregaAtualId===rRef.id)tx.update(mpRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()})}tx.delete(ref('ofertas',rRef.id));if(r.pedidoId)tx.update(ref('pedidos',r.pedidoId),{entregaId:FieldValue.delete(),status:'pronto',statusEm:now(),atualizadoEm:now()});tx.update(rRef,{status:'cancelada',motivoCancelamento:reason,eventos:FieldValue.arrayUnion(evento('cancelada',{motivo:reason,...(refund?{estornoCentavos:r.totalCentavos}:{})})),atualizadoEm:now()});courierView(tx,rRef,r,'cancelada',{});
     audit(tx,a.uid,'cancelar_entrega',rRef.id);return {ok:true};
   });
 });
@@ -497,6 +497,14 @@ exports.atribuirMotoboyProprio=op(['estabelecimento','adm'],async(a,d)=>{
 });
 
 
+exports.rastrearEntregaLoja=op(['adm','estabelecimento'],async(a,d)=>{
+  const r=(await ref('entregas',id(d.id)).get()).data();
+  need(r&&(a.papel==='adm'||r.estabelecimentoId===a.entidadeId),'Entrega não autorizada.','permission-denied');
+  let local=null;
+  if(r.motoboyUid&&['aceita','coletada','em_transporte'].includes(r.status)){const pres=(await ref('presencas',r.motoboyUid).get()).data();
+    if(pres?.online&&pres.lat!=null&&pres.atualizadoEm?.toMillis()>Date.now()-180000)local={lat:pres.lat,lng:pres.lng,nome:pres.nome||'Motoboy',em:pres.atualizadoEm.toMillis()};}
+  return {ok:true,status:r.status,motoboyLocal:local};
+});
 // Push real: FCM web (loja/cliente/motoboy PWA) e Expo (app). Sem token, nada quebra.
 async function pushTo(uids,title,body,url='/'){
   try{
@@ -515,7 +523,8 @@ exports.obterFotoEntrega=onCall({region:'us-central1',timeoutSeconds:30,maxInsta
   need(r?.fotoEntrega?.path,'Foto de entrega não disponível.','not-found');
   let allowed=false;
   if(request.auth){const a=(await ref('acessos',request.auth.uid).get()).data();
-    allowed=a?.ativo===true&&(a.papel==='adm'&&request.auth.token.admin===true||a.papel==='estabelecimento'&&a.entidadeId===r.estabelecimentoId||r.motoboyUid===request.auth.uid||(r.pedidoId&&a.papel==='cliente'));}
+    allowed=a?.ativo===true&&(a.papel==='adm'&&request.auth.token.admin===true||a.papel==='estabelecimento'&&a.entidadeId===r.estabelecimentoId||r.motoboyUid===request.auth.uid);}
+  if(!allowed&&r.pedidoId&&request.auth){const ped=(await ref('pedidos',r.pedidoId).get()).data();allowed=ped?.clienteUid===request.auth.uid;}
   if(!allowed&&r.pedidoId&&d.celular){const M2=M;const cel=(()=>{try{return M2.normalizeContact('telefone',d.celular)}catch{return ''}})();const ped=(await ref('pedidos',r.pedidoId).get()).data();allowed=!!cel&&ped?.cliente?.celular===cel;}
   need(allowed,'Foto não autorizada.','permission-denied');
   const bucket=getStorage().bucket(process.env.GCLOUD_PROJECT==='demo-tocou-chegou'?'demo-tocou-chegou.appspot.com':'tocouchegou.firebasestorage.app');

@@ -226,7 +226,8 @@ test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1
   await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'coletada'}));
   await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'em_transporte'}));
   assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'saiu_para_entrega');
-  await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'entregue',comprovacao:'Entregue ao cliente'}));
+  await assert.rejects(f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'entregue',comprovacao:'Entregue ao cliente'})),/PIN/);
+  await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'entregue',comprovacao:'Entregue ao cliente',codigoEntrega:out.codigoEntrega}));
   assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'entregue');
   assert.equal((await db.doc('lancamentos/repasse_'+atrib.id).get()).exists,false);
 });
@@ -253,5 +254,5 @@ test('cupons loja/plataforma, conta cliente e avaliação',async()=>{
   assert.equal((await db.doc('cardapiosPublicos/'+slug).get()).data().avaliacaoMedia,5);
   const email='cliente-'+prefix+'@example.com';
   await f.cadastrarContaCliente.run({data:{nome:'Cliente Conta',email,celular:'(16) 99999-0002',senha:'Senha-Cliente-123',aceite:true}});
-  await assert.rejects(f.cadastrarContaCliente.run({data:{nome:'Cliente Conta',email,celular:'(16) 99999-0002',senha:'Senha-Cliente-123',aceite:true}}),/já tem conta/);
+  await assert.rejects(f.cadastrarContaCliente.run({data:{nome:'Cliente Conta',email:'outro-'+email,celular:'(16) 99999-0002',senha:'Senha-Cliente-123',aceite:true}}),/já tem conta/);
 });

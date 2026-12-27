@@ -1,12 +1,13 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {useSession,logout,call,useRecords,brl,statusLabel} from '../services';
 import {Login} from './Auth';
+import {enablePush} from '../push';
 import {LogoMark} from '../components/Logo';
 
 export function Motoboy(){
   const {loading,user,access}=useSession();
   const [tab,setTab]=useState('inicio'),[online,setOnline]=useState(false),[sharing,setSharing]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejected,setRejected]=useState([]),[proof,setProof]=useState(''),[foto,setFoto]=useState(null),[install,setInstall]=useState(null);
-  const pos=useRef(null),watch=useRef(null),beat=useRef(null);
+  const pos=useRef(null),watch=useRef(null),beat=useRef(null),sharingRef=useRef(false),lastPub=useRef(0);
   const proprio=access?.papel==='motoboy_proprio';
   const offers=useRecords('ofertas','','','criadoEm',50,online&&!proprio&&!!user);
   const deliveries=useRecords('entregasMotoboy','motoboyUid',user?.uid||'x','criadoEm',100,!!user);
@@ -16,13 +17,12 @@ export function Motoboy(){
   useEffect(()=>{const h=e=>{e.preventDefault();setInstall(e)};window.addEventListener('beforeinstallprompt',h);return()=>window.removeEventListener('beforeinstallprompt',h)},[]);
   useEffect(()=>()=>{clearInterval(beat.current);if(watch.current!=null)navigator.geolocation?.clearWatch(watch.current)},[]);
   async function run(fn){if(busy)return;setBusy(true);setMsg('');try{return await fn()}catch(e){setMsg(e.message)}finally{setBusy(false)}}
-  async function publish(){await call('atualizarPresenca',{online:true,compartilhar:sharing&&!!pos.current,...(pos.current||{})})}
-  async function goOnline(){await run(async()=>{await call('atualizarPresenca',{online:true,compartilhar:false});setOnline(true);beat.current=setInterval(()=>publish().catch(()=>{}),35000);if('Notification'in window&&Notification.permission==='default')Notification.requestPermission().catch(()=>{})})}
-  async function goOffline(){clearInterval(beat.current);if(watch.current!=null)navigator.geolocation?.clearWatch(watch.current);watch.current=null;pos.current=null;setSharing(false);setOnline(false);try{await call('atualizarPresenca',{online:false})}catch{}}
-  function share(){if(sharing){if(watch.current!=null)navigator.geolocation.clearWatch(watch.current);watch.current=null;pos.current=null;setSharing(false);run(()=>call('atualizarPresenca',{online:true,compartilhar:false}));return}
+  async function publish(){lastPub.current=Date.now();await call('atualizarPresenca',{online:true,compartilhar:sharingRef.current&&!!pos.current,...(sharingRef.current&&pos.current?pos.current:{})})}
+  async function goOnline(){await run(async()=>{await call('atualizarPresenca',{online:true,compartilhar:false});setOnline(true);beat.current=setInterval(()=>publish().catch(()=>{}),20000);enablePush().then(r=>{if(!r.ok)setMsg(r.mensagem)}).catch(()=>{})})}
+  async function goOffline(){clearInterval(beat.current);if(watch.current!=null)navigator.geolocation?.clearWatch(watch.current);watch.current=null;pos.current=null;sharingRef.current=false;setSharing(false);setOnline(false);try{await call('atualizarPresenca',{online:false})}catch{}}
+  function share(){if(sharing){if(watch.current!=null)navigator.geolocation.clearWatch(watch.current);watch.current=null;pos.current=null;sharingRef.current=false;setSharing(false);run(()=>call('atualizarPresenca',{online:true,compartilhar:false}));return}
     if(!navigator.geolocation){setMsg('GPS não disponível neste aparelho.');return}
-    watch.current=navigator.geolocation.watchPosition(p=>{pos.current={lat:p.coords.latitude,lng:p.coords.longitude}},()=>setMsg('Permissão de localização não concedida.'),{enableHighAccuracy:false,maximumAge:30000});
-    setSharing(true)}
+    sharingRef.current=true;setSharing(true);watch.current=navigator.geolocation.watchPosition(p=>{pos.current={lat:p.coords.latitude,lng:p.coords.longitude};if(Date.now()-lastPub.current>15000)publish().catch(()=>{})},()=>{sharingRef.current=false;setSharing(false);setMsg('Permissão de localização não concedida.')},{enableHighAccuracy:false,maximumAge:30000});}
   if(loading)return <main className="moto"><p>Verificando acesso…</p></main>;
   if(!user)return <Login contexto="motoboy"/>;
   if(!access||access.ativo!==true||!['motoboy','motoboy_proprio'].includes(access.papel))return <main className="moto"><section className="moto-card"><h1>Acesso não habilitado</h1><p>Solicite o vínculo da sua conta.</p><button className="btn" onClick={logout}>Sair</button></section></main>;
@@ -30,7 +30,7 @@ export function Motoboy(){
   const nextLabel={aceita:'Confirmar coleta',coletada:'Iniciar transporte',em_transporte:'Confirmar entrega'};
   return <main className="moto">
     <header className="moto-head"><LogoMark size={46}/><div className="moto-head-text"><strong>Tocou, Chegou</strong><small>{access.nome}{proprio?' · entrega própria':''}</small></div><button className="btn secondary" onClick={async()=>{await goOffline();logout()}}>Sair</button></header>
-    {msg&&<p className="moto-msg" role="alert">{msg}</p>}
+    {msg&&<p className="moto-msg" role="alert">{msg}</p>}{(offers.error||deliveries.error)&&<p className="moto-msg" role="alert">Não foi possível carregar ofertas/entregas. Verifique a conexão e recarregue.</p>}
     {install&&<button className="btn moto-install" onClick={async()=>{install.prompt();await install.userChoice;setInstall(null)}}>Instalar app na tela inicial</button>}
     {tab==='inicio'&&<section className="moto-card"><h1>{online?'Disponível':'Indisponível'}</h1><p>{proprio?'Fique online para a loja acompanhar sua entrega.':'Fique online para receber ofertas.'}</p>
       <button className="btn" disabled={busy} onClick={online?goOffline:goOnline}>{online?'Ficar offline':'Ficar online'}</button>
@@ -45,9 +45,9 @@ export function Motoboy(){
       {current.destinos?.map((x,i)=><div className="moto-stop" key={i}><p><strong>Destino {i+1}:</strong> {x}</p><a className="btn secondary" href={mapsUrl(x)} target="_blank" rel="noreferrer">Abrir destino {i+1} no mapa</a></div>)}
       {current.observacoes&&<p>{current.observacoes}</p>}
       {!proprio&&current.repasseCentavos!=null&&<><p>Você recebe</p><strong className="moto-amount">{brl(current.repasseCentavos)}</strong></>}
-      {current.status==='em_transporte'&&<><input value={proof} onChange={e=>setProof(e.target.value)} placeholder="PIN do cliente ou confirmação da entrega" maxLength={250}/>
-      <label>Foto de comprovação da entrega (opcional)<input type="file" accept="image/jpeg,image/webp" capture="environment" onChange={e=>{const f=e.target.files?.[0];if(!f){setFoto(null);return}const r=new FileReader();r.onload=()=>setFoto({base64:String(r.result),mime:f.type});r.readAsDataURL(f)}}/></label>{foto&&<small>Foto pronta para enviar com a confirmação.</small>}</>}
-      <button className="btn" disabled={busy||(current.status==='em_transporte'&&proof.trim().length<3)} onClick={()=>run(async()=>{await call('avancarEntrega',{id:current.id,status:next[current.status],comprovacao:proof,codigoEntrega:/^\d{4}$/.test(proof.trim())?proof.trim():'',...(foto&&next[current.status]==='entregue'?{fotoBase64:foto.base64,fotoMime:foto.mime}:{})});setProof('');setFoto(null)})}>{nextLabel[current.status]}</button></article>}</section>}
+      {current.status==='em_transporte'&&<><input value={proof} onChange={e=>setProof(e.target.value)} placeholder="PIN de 4 dígitos do cliente" maxLength={250}/>
+      <label>Foto de comprovação da entrega (opcional)<input type="file" accept="image/jpeg,image/webp" capture="environment" onChange={e=>{const f=e.target.files?.[0];if(!f){setFoto(null);return}const img=new Image();img.onload=()=>{const c=document.createElement('canvas'),sc=Math.min(1,1280/Math.max(img.width,img.height));c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);c.getContext('2d').drawImage(img,0,0,c.width,c.height);setFoto({base64:c.toDataURL('image/jpeg',.72),mime:'image/jpeg'});URL.revokeObjectURL(img.src)};img.onerror=()=>setMsg('Foto inválida.');img.src=URL.createObjectURL(f)}}/></label>{foto&&<><small>Foto pronta (comprimida) para enviar.</small><button type="button" className="btn secondary" onClick={()=>setFoto(null)}>Remover foto</button></>}</>}
+      <button className="btn" disabled={busy||(current.status==='em_transporte'&&!/^\d{4}$/.test(proof.trim())&&current.pedidoId)} onClick={()=>run(async()=>{await call('avancarEntrega',{id:current.id,status:next[current.status],comprovacao:proof,codigoEntrega:/^\d{4}$/.test(proof.trim())?proof.trim():'',...(foto&&next[current.status]==='entregue'?{fotoBase64:foto.base64,fotoMime:foto.mime}:{})});setProof('');setFoto(null)})}>{nextLabel[current.status]}</button></article>}</section>}
     {tab==='historico'&&<section><h1>Histórico</h1>{!proprio&&<p>Repasses: <strong>{brl(repasses.items.reduce((s,x)=>s+(x.valorCentavos||0),0))}</strong> · pendentes {brl(repasses.items.filter(x=>x.status==='pendente').reduce((s,x)=>s+(x.valorCentavos||0),0))} · enviados {brl(repasses.items.filter(x=>['enviado','pago'].includes(x.status)).reduce((s,x)=>s+(x.valorCentavos||0),0))} (Pix na sua chave cadastrada)</p>}
       {deliveries.items.filter(x=>['entregue','cancelada'].includes(x.status)).map(r=><article className="moto-card" key={r.id}><h2>{r.estabelecimentoNome}</h2><p>{statusLabel[r.status]}</p>{!proprio&&r.repasseCentavos!=null&&<p>Você recebe: {brl(r.repasseCentavos)}</p>}</article>)}</section>}
     <nav className="moto-tabs">{[['inicio','Início'],['ofertas','Ofertas'],['entrega','Entrega'],['historico','Histórico']].map(([k,l])=><button key={k} className={tab===k?'active':''} onClick={()=>setTab(k)}>{l}</button>)}</nav>

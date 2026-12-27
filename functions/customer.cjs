@@ -65,24 +65,31 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     });
     return {ok:true};
   });
-  // Conta do cliente: e-mail+senha próprios, papel cliente, sem acesso a loja/ADM.
+  // Conta do cliente: celular único na plataforma (login celular+senha), e-mail opcional.
   const cadastrarContaCliente=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{};need(d.website?false:true,'Cadastro inválido.');
     const nome=D.clean(d.nome,100),email=D.clean(d.email,254).toLowerCase();
     need(nome.split(/\s+/).filter(Boolean).length>=2,'Informe seu nome completo.');
-    need(D.emailValid(email),'E-mail inválido.');
+    need(!email||D.emailValid(email),'E-mail inválido.');
     const celular=checked(()=>M.normalizeContact('telefone',d.celular));
     need(D.validPassword(d.senha),'Defina uma senha de 10 a 128 caracteres.');
     need(d.aceite===true,'Confirme o cadastro.');
+    const digits=celular.replace(/\D/g,''),loginEmail=email||('cliente'+digits+'@tocouchegou.com'),celRef=ref('clientesCelular',digits);
+    const existing=await db.collection('clientesConta').where('celular','==',celular).limit(1).get();
+    need(existing.empty,'Este celular já tem conta. Faça login com ele.','already-exists');
+    let reserved=false;
+    try{await db.runTransaction(async tx=>{need(!(await tx.get(celRef)).exists,'Este celular já tem conta. Faça login com ele.','already-exists');tx.create(celRef,{celular,criadoEm:now()});});reserved=true;
     let user;
-    try{user=await auth.createUser({email,password:d.senha,displayName:nome})}
-    catch(ex){if(ex.code==='auth/email-already-exists')throw new HttpsError('already-exists','Este e-mail já tem conta. Faça login.');throw ex}
+    try{user=await auth.createUser({email:loginEmail,password:d.senha,displayName:nome})}
+    catch(ex){if(ex.code==='auth/email-already-exists')throw new HttpsError('already-exists','Este celular/e-mail já tem conta. Faça login.');throw ex}
     try{
       await db.runTransaction(async tx=>{
-        tx.create(ref('clientesConta',user.uid),{nome,email,celular,enderecos:[],favoritos:[],ativo:true,criadoEm:now(),atualizadoEm:now()});
-        tx.create(ref('acessos',user.uid),{papel:'cliente',entidadeId:user.uid,nome,email,ativo:true,criadoEm:now(),atualizadoEm:now()});
+        tx.create(ref('clientesConta',user.uid),{nome,email:email||'',loginEmail,celular,enderecos:[],favoritos:[],ativo:true,criadoEm:now(),atualizadoEm:now()});
+        tx.create(ref('acessos',user.uid),{papel:'cliente',entidadeId:user.uid,nome,email:loginEmail,ativo:true,criadoEm:now(),atualizadoEm:now()});
+        tx.update(celRef,{uid:user.uid,atualizadoEm:now()});
       });
     }catch(ex){try{await auth.deleteUser(user.uid)}catch{};throw ex}
+    }catch(ex){if(reserved)try{await celRef.delete()}catch{};throw ex}
     return {ok:true};
   });
   const salvarPerfilCliente=op(['cliente'],async(a,d)=>{
