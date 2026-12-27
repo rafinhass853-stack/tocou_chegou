@@ -42,11 +42,10 @@ service cloud.firestore {
     match /movimentos/{id} { allow read: if admin(); allow write: if false; }
     // Cardápio gratuito: público quando publicado e restaurante ativo.
     function publicMenuActive(data) {
-      let store = get(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId)).data;
       return data.publicado == true
         && exists(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId))
-        && store.ativo == true
-        && (!('pausadaCobranca' in store) || store.pausadaCobranca != true);
+        && get(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId)).data.ativo == true
+        && get(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId)).data.get('pausadaCobranca', false) != true;
     }
     match /cardapiosPublicos/{slug} {
       // Vitrine pública (página inicial): listar só publicados (query precisa provar);
