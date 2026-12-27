@@ -6,6 +6,10 @@ import {initializeAuth,getReactNativePersistence,onAuthStateChanged,signInWithEm
 import {getFirestore,doc,onSnapshot,collection,query,where,limit,orderBy} from 'firebase/firestore';
 import {getFunctions,httpsCallable} from 'firebase/functions';
 import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
+import * as Device from 'expo-device';
+import Constants from 'expo-constants';
+Notifications.setNotificationHandler({handleNotification:async()=>({shouldShowBanner:true,shouldShowList:true,shouldPlaySound:true,shouldSetBadge:false})});
 
 const app=initializeApp({apiKey:"AIzaSyDWUUPZNWc6yRvC6YRcPDvUacB5rQ8wu5g",authDomain:"tocouchegou.firebaseapp.com",projectId:"tocouchegou",storageBucket:"tocouchegou.firebasestorage.app",messagingSenderId:"785146905284",appId:"1:785146905284:web:0e05b6ab97eebc38be7f91"});
 const auth=initializeAuth(app,{persistence:getReactNativePersistence(AsyncStorage)}),db=getFirestore(app),functions=getFunctions(app,'us-central1');
@@ -29,6 +33,7 @@ function Login(){
   async function run(fn){if(busy)return;setBusy(true);setMsg('');try{await fn()}catch(e){setMsg(e.message||'Não foi possível entrar.')}finally{setBusy(false)}}
   return <SafeAreaView style={styles.safe}><ScrollView contentContainerStyle={styles.login}><View style={styles.brandmark}><Text style={styles.brandmarkText}>TC</Text></View><Text style={styles.heading}>Tocou, Chegou</Text><Text style={styles.muted}>Aplicativo do entregador. Entre com o e-mail cadastrado.</Text><Card><Text style={styles.label}>E-mail</Text><TextInput style={styles.input} autoCapitalize="none" keyboardType="email-address" autoComplete="email" value={email} onChangeText={setEmail} placeholder="voce@email.com"/><Text style={styles.label}>Senha</Text><TextInput style={styles.input} secureTextEntry value={password} onChangeText={setPassword} placeholder="Sua senha"/><Message value={msg}/><Button title={busy?'Aguarde…':'Entrar'} disabled={busy||!email||!password} onPress={()=>run(()=>signInWithEmailAndPassword(auth,email.trim().toLowerCase(),password))}/><Button title="Esqueci minha senha" secondary disabled={busy||!email} onPress={()=>run(async()=>{await sendPasswordResetEmail(auth,email.trim().toLowerCase());setMsg('Se a conta existir, você receberá instruções.')})}/></Card><Text style={styles.muted}>Primeiro acesso? Solicite seu convite individual à administração.</Text></ScrollView></SafeAreaView>
 }
+async function registerPush(){try{if(!Device.isDevice)return;const perm=await Notifications.requestPermissionsAsync();if(perm.status!=='granted')return;const projectId=Constants.expoConfig?.extra?.eas?.projectId;if(!projectId||projectId.startsWith('SUBSTITUIR'))return;const token=(await Notifications.getExpoPushTokenAsync({projectId})).data;await call('registrarTokenPush',{token})}catch(_){}}
 function Courier({user,access}){
   const [tab,setTab]=useState('Início'),[online,setOnline]=useState(false),[sharing,setSharing]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[rejected,setRejected]=useState([]),[proof,setProof]=useState('');
   const presenceRef=useRef({online:false,sharing:false,position:null}),watchRef=useRef(null),heartbeat=useRef(null),generation=useRef(0);
@@ -61,6 +66,7 @@ function Courier({user,access}){
       watchRef.current=sub;presenceRef.current.sharing=true;setSharing(true);
     })
   }
+  useEffect(()=>{registerPush()},[]);
   useEffect(()=>{const sub=AppState.addEventListener('change',s=>{if(s!=='active'&&presenceRef.current.online)offline()});return()=>{sub.remove();stopLocal()}},[]);
   const leave=async()=>{await offline();await signOut(auth)};
   const activeState=deliveries.loading?'Carregando…':deliveries.error?'Erro ao carregar entregas.':current?'Entrega em andamento':'Sem entrega em andamento';

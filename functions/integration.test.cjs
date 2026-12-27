@@ -157,4 +157,13 @@ test('pedido público: carrinho, cliente salvo, taxa 2,99 e aceite da loja',asyn
   const status=await f.consultarPedidoPublico.run({data:{slug:key,id:out.id,celular:'16988887777'}});assert.equal(status.status,'novo');
   await f.atualizarPedido.run(req(storeUid,{id:out.id,status:'aceito'}));
   assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'aceito');
+  const charge=(await db.doc('cobrancasPlataforma/pedido_'+out.id).get()).data();
+  assert.equal(charge.totalCentavos,299);assert.equal(charge.status,'aberta');
+  const adminUid=key+'-admin';await db.doc('acessos/'+adminUid).set({papel:'adm',ativo:true});
+  const closed=await f.fecharCobrancas.run(req(adminUid,{estabelecimentoId:storeId,periodo:charge.periodo},true));
+  assert.equal(closed.totalCentavos,299);
+  await f.registrarBaixaCobranca.run(req(adminUid,{id:closed.id,formaPagamento:'pix'},true));
+  assert.equal((await db.doc('fechamentosPlataforma/'+closed.id).get()).data().status,'pago');
+  assert.equal((await db.doc('cobrancasPlataforma/pedido_'+out.id).get()).data().status,'paga');
+  await assert.rejects(f.criarPagamentoOnline.run({data:{pedidoId:out.id,celular:'16988887777',metodo:'pix_online'}}),/desligado/i);
 });

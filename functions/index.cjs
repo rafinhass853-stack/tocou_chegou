@@ -258,7 +258,7 @@ async function routeMeters(origin,stops){
 exports.solicitarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
   const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId;
   const eRef=ref('estabelecimentos',storeId),e=(await eRef.get()).data();
-  need(e?.ativo===true,'Estabelecimento inativo.','permission-denied');
+  need(e?.ativo===true&&e?.pausadaCobranca!==true,'Estabelecimento inativo ou pausado por cobrança.','permission-denied');
   const stops=Array.isArray(d.destinos)?d.destinos.map(x=>D.clean(x,350)):[];
   need(stops.length>=1&&stops.length<=10&&stops.every(x=>x.length>=8),'Informe de 1 a 10 endereços completos.');
   // Each destination can contain several volumes; the tariff remains based on route and stops.
@@ -283,7 +283,7 @@ exports.solicitarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
     need(store.financeiroRevisado===true&&D.available(store.saldoCentavos,rates.minimoCentavos),'Saldo não liberado ou insuficiente para abrir a solicitação. Solicite crédito ao ADM.','failed-precondition');
     const q=meters===null?{}:D.quote(meters,stops.length,rates);const {taxaCentavos,repasseCentavos,...qPublico}=q;
     const status=meters===null?'cotacao_pendente':'cotada';
-    tx.create(rRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome,coleta:store.endereco,cidade:store.cidade||'',destinos:destinosCompletos,detalhesDestinos,volumesPorDestino,totalVolumes,observacoes:D.clean(d.observacoes,500),...qPublico,status,origemCotacao:meters===null?'manual':'google_routes',eventos:[evento('solicitada'),...(meters===null?[]:[evento('cotada',{totalCentavos:q.totalCentavos})])],criadoEm:now(),atualizadoEm:now()});if(meters!==null)tx.create(ref('entregasFinanceiro',rRef.id),{estabelecimentoId:storeId,totalCentavos:q.totalCentavos,taxaCentavos,repasseCentavos,criadoEm:now()});
+    tx.create(rRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome,coleta:store.endereco,...(D.validId(d.pedidoId)?{pedidoId:d.pedidoId}:{}),cidade:store.cidade||'',destinos:destinosCompletos,detalhesDestinos,volumesPorDestino,totalVolumes,observacoes:D.clean(d.observacoes,500),...qPublico,status,origemCotacao:meters===null?'manual':'google_routes',eventos:[evento('solicitada'),...(meters===null?[]:[evento('cotada',{totalCentavos:q.totalCentavos})])],criadoEm:now(),atualizadoEm:now()});if(meters!==null)tx.create(ref('entregasFinanceiro',rRef.id),{estabelecimentoId:storeId,totalCentavos:q.totalCentavos,taxaCentavos,repasseCentavos,criadoEm:now()});
     return {id:rRef.id,status};
   });
 });
@@ -308,8 +308,8 @@ exports.confirmarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
     tx.update(rRef,{status:'aguardando_motoboy',eventos:FieldValue.arrayUnion(evento('confirmada',{totalCentavos:r.totalCentavos,saldoAposCentavos:e.saldoCentavos-r.totalCentavos})),atualizadoEm:now()});
     tx.create(ref('lancamentos','reserva_'+rRef.id),{tipo:'debito_reserva',estabelecimentoId:storeId,entregaId:rRef.id,valorCentavos:-r.totalCentavos,criadoEm:now()});
     tx.create(ref('ofertas',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade,distanciaMetros:r.distanciaMetros,repasseCentavos:fin.repasseCentavos,paradas:r.destinos.length,totalVolumes:r.totalVolumes||r.destinos.length,criadoEm:now()});
-    return {ok:true};
-  });
+    return {ok:true,notify:{nome:r.estabelecimentoNome,repasseCentavos:fin.repasseCentavos}};
+  }).then(async result=>{if(result.notify){try{const pres=await db.collection('presencas').where('online','==',true).get();const fresh=pres.docs.filter(x=>D.presenceFresh(x.data()));const toks=await Promise.all(fresh.map(x=>ref('pushTokens',x.id).get()));const messages=toks.filter(t=>t.exists).map(t=>({to:t.data().token,title:'Nova entrega Tocou, Chegou',body:result.notify.nome+' · você recebe R$ '+(result.notify.repasseCentavos/100).toFixed(2).replace('.',','),sound:'default'}));if(messages.length)await fetch('https://exp.host/--/api/v2/push/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(messages),signal:AbortSignal.timeout(8000)})}catch(_){}}return {ok:true}});
 });
 exports.aceitarEntrega=op(['motoboy'],async(a,d)=>{
   const rRef=ref('entregas',id(d.id)),mRef=ref('motoboys',a.entidadeId);
@@ -336,7 +336,7 @@ exports.avancarEntrega=op(['motoboy'],async(a,d)=>{
       update.entregueEm=now();update.comprovacao=comprovacao;
       tx.update(mRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
       tx.create(ref('lancamentos','repasse_'+rRef.id),{tipo:'repasse_a_pagar',estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,criadoEm:now()});
-      tx.create(ref('lancamentos','taxa_'+rRef.id),{tipo:'taxa_plataforma',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:fin.taxaCentavos,criadoEm:now()});
+      tx.create(ref('lancamentos','taxa_'+rRef.id),{tipo:'taxa_plataforma',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:fin.taxaCentavos,criadoEm:now()});if(!r.pedidoId){const B=require('./billing-domain.cjs');tx.set(ref('cobrancasPlataforma','entrega_'+rRef.id),{estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,tipo:'entrega',taxaPedidoCentavos:0,taxaEntregaPlataformaCentavos:fin.taxaCentavos,totalCentavos:fin.taxaCentavos,periodo:B.periodKey(),status:'aberta',criadoEm:now(),atualizadoEm:now()})}
     }
     tx.update(rRef,update);courierView(tx,rRef,r,d.status,{repasseCentavos:fin.repasseCentavos,comprovacao:update.comprovacao});return {ok:true};
   });
@@ -407,5 +407,6 @@ exports.abrirAnexoMotoboy=admin(async(a,d)=>{
 
 Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit}));
 Object.assign(exports,require("./orders.cjs")({db,ref,now,need,id,op,audit,readRates,routeMeters}));
+Object.assign(exports,require("./billing.cjs")({db,ref,now,need,id,op,admin,audit}));
 // Porta temporária encerrada: responde 404 (excluir a função exige --force no deploy).
 exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));

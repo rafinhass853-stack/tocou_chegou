@@ -61,6 +61,10 @@ service cloud.firestore {
     // Pedidos do cardápio: loja vê os seus; escrita só pelo servidor. Rateio só ADM.
     match /pedidos/{id} { allow read: if admin() || ownStore(resource.data.estabelecimentoId); allow write: if false; }
     match /pedidosFinanceiro/{id} { allow read: if admin(); allow write: if false; }
+    match /cobrancasPlataforma/{id} { allow read: if admin() || ownStore(resource.data.estabelecimentoId); allow write: if false; }
+    match /fechamentosPlataforma/{id} { allow read: if admin() || ownStore(resource.data.estabelecimentoId); allow write: if false; }
+    match /pagamentosOnline/{id} { allow read: if admin(); allow write: if false; }
+    match /pushTokens/{uid} { allow read: if admin() || (role('motoboy') && request.auth.uid == uid); allow write: if false; }
     match /{path=**} { allow read, write: if false; }
   }
 }

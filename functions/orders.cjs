@@ -1,6 +1,6 @@
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall,HttpsError}=require('firebase-functions/v2/https');
-const D=require('./domain.cjs'),M=require('./menu-domain.cjs');
+const D=require('./domain.cjs'),M=require('./menu-domain.cjs'),B=require('./billing-domain.cjs');
 // Pedidos do cardápio: pagamento direto ao restaurante (Pix/dinheiro/cartão na entrega/vale).
 // A plataforma nunca custodia o dinheiro do pedido; só contabiliza taxa do pedido e entrega.
 module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
@@ -26,7 +26,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
     const slug=checked(()=>M.slug(slugRaw)),menu=(await ref('cardapiosPublicos',slug).get()).data();
     need(menu?.publicado===true,'Cardápio indisponível.','failed-precondition');
     const store=(await ref('estabelecimentos',menu.estabelecimentoId).get()).data();
-    need(store?.ativo===true,'Restaurante indisponível.','failed-precondition');
+    need(store?.ativo===true&&store?.pausadaCobranca!==true,'Restaurante indisponível no momento.','failed-precondition');
     return {slug,menu,store,storeId:menu.estabelecimentoId};
   }
   const rateLimit=async(storeId,ip,limites)=>{
@@ -42,7 +42,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
     const d=request.data||{},{menu,store,storeId}=await publicMenu(d.slug),rates=await readRates();
     await rateLimit(storeId,String(request.rawRequest?.ip||'desconhecido').slice(0,100),[300,30]);
     const q=d.tipoEntrega==='retirada'?{taxaEntregaCentavos:0,distanciaMetros:0}:await deliveryQuote(store,d.endereco,rates);
-    return {taxaEntregaCentavos:q.taxaEntregaCentavos,distanciaMetros:q.distanciaMetros,taxaPedidoCentavos:rates.taxaPedidoCentavos??299,pagamentos:menu.pagamentos||[]};
+    const gw=(await ref('config','pagamentoOnline').get()).data()||{};return {taxaEntregaCentavos:q.taxaEntregaCentavos,distanciaMetros:q.distanciaMetros,taxaPedidoCentavos:rates.taxaPedidoCentavos??299,pagamentos:menu.pagamentos||[],pagamentoOnlineAtivo:gw.ativo===true,taxaGatewayPixCentavos:gw.pixFixoCentavos??215};
   });
   const criarPedidoPublico=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{};
@@ -54,7 +54,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
     const celular=checked(()=>M.normalizeContact('telefone',d.cliente?.celular));
     const tipoEntrega=d.tipoEntrega==='retirada'?'retirada':'entrega';
     const pagamentos=(menu.pagamentos||[]).length?menu.pagamentos:['pix','dinheiro'];
-    need(pagamentos.includes(d.formaPagamento),'Selecione uma forma de pagamento aceita pelo restaurante.');
+    const gw=(await ref('config','pagamentoOnline').get()).data()||{};need(pagamentos.includes(d.formaPagamento)||(gw.ativo===true&&['pix_online','cartao_online'].includes(d.formaPagamento)),'Selecione uma forma de pagamento aceita pelo restaurante.');
     const trocoParaCentavos=d.formaPagamento==='dinheiro'&&d.trocoParaCentavos?d.trocoParaCentavos:0;
     need(D.safeMoney(trocoParaCentavos),'Valor de troco inválido.');
     const {itens,subtotalCentavos}=checked(()=>M.orderItems(menu,d.itens));
@@ -96,6 +96,9 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
       if(d.entregaId)need(D.validId(d.entregaId),'Entrega inválida.');
       if(p.status===d.status&&!d.entregaId)return {ok:true,status:p.status};
       need(transitions[p.status]?.includes(d.status),'Transição não permitida para este pedido.','failed-precondition');
+      const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),charge=await tx.get(cRef);
+      if(d.status==='aceito'&&!charge.exists){const fin=(await tx.get(ref('pedidosFinanceiro',pRef.id))).data()||{};const taxaPedido=p.taxaPedidoCentavos||299,taxaEntrega=fin.taxaEntregaPlataformaCentavos||0;tx.create(cRef,{estabelecimentoId:storeId,pedidoId:pRef.id,tipo:'pedido',taxaPedidoCentavos:taxaPedido,taxaEntregaPlataformaCentavos:taxaEntrega,totalCentavos:B.platformFeeCents(taxaPedido,taxaEntrega),periodo:B.periodKey(),status:p.pagamentoOnline?.status==='pago'?'paga_gateway':'aberta',criadoEm:now(),atualizadoEm:now()})}
+      if(['cancelado','recusado'].includes(d.status)&&charge.exists&&charge.data().status==='aberta')tx.update(cRef,{status:'cancelada',atualizadoEm:now()});
       tx.update(pRef,{status:d.status,...(d.entregaId?{entregaId:d.entregaId}:{}),eventos:FieldValue.arrayUnion(evento(d.status)),atualizadoEm:now()});
       audit(tx,a.uid,'pedido_'+d.status,pRef.id);return {ok:true,status:d.status};
     });

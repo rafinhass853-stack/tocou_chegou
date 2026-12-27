@@ -11,7 +11,7 @@ export function Orders({access}){
   const chamarMotoboy=async p=>{
     const r=await action.run(async()=>{
       if(p.status==='novo')await call('atualizarPedido',{id:p.id,status:'aceito'});
-      const entrega=await call('solicitarEntrega',{requestId:crypto.randomUUID(),destinos:[p.endereco.completo],detalhesDestinos:[{numero:p.endereco.numero||'',complemento:p.endereco.complemento||''}],volumesPorDestino:[{quantidade:1,descricao:'Pedido #'+p.id.slice(-8)+' · '+p.cliente.nome}],observacoes:'Pedido do cardápio · '+p.cliente.nome+' · '+p.cliente.celular});
+      const entrega=await call('solicitarEntrega',{pedidoId:p.id,requestId:crypto.randomUUID(),destinos:[p.endereco.completo],detalhesDestinos:[{numero:p.endereco.numero||'',complemento:p.endereco.complemento||''}],volumesPorDestino:[{quantidade:1,descricao:'Pedido #'+p.id.slice(-8)+' · '+p.cliente.nome}],observacoes:'Pedido do cardápio · '+p.cliente.nome+' · '+p.cliente.celular});
       if(entrega.status==='cotada')await call('confirmarEntrega',{id:entrega.id});
       await call('atualizarPedido',{id:p.id,status:'preparando',entregaId:entrega.id});
       return entrega;
