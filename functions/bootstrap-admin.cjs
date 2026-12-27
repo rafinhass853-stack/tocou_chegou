@@ -15,8 +15,19 @@ async function migrateRates(){
     tx.create(target,{...mapped,atualizadoEm:FieldValue.serverTimestamp()});
   });
 }
+async function backfillVitrine(){
+  const menus=await db.collection('cardapiosPublicos').where('publicado','==',true).get();
+  let batch=db.batch(),pending=0;
+  for(const doc of menus.docs){
+    const store=(await db.doc('estabelecimentos/'+doc.data().estabelecimentoId).get()).data();
+    const vitrine=store?.ativo===true&&store?.pausadaCobranca!==true;
+    if(doc.data().vitrine!==vitrine){batch.set(doc.ref,{vitrine},{merge:true});if(++pending===400){await batch.commit();batch=db.batch();pending=0}}
+  }
+  if(pending)await batch.commit();
+}
 async function main(){
   await migrateRates();
+  await backfillVitrine();
   const markerRef=db.doc('interno/bootstrapAdminV2'),marker=await markerRef.get();
   const email=process.env.BOOTSTRAP_ADMIN_EMAIL;
   let user;

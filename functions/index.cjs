@@ -209,7 +209,9 @@ exports.alterarAtivo=admin(async(a,d)=>{
     need(!operacaoAtiva(e),'Outra alteração de acesso está em andamento.','aborted');
     if(d.ativo&&t==='motoboy')form(t,e);
     const ar=e.authUid?ref('acessos',e.authUid):null,as=ar?await tx.get(ar):null;
+    const draft=t==='estabelecimento'?(await tx.get(ref('cardapios',entityId))).data():null;
     tx.update(eRef,{ativo:d.ativo,atualizadoEm:now()});
+    if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{vitrine:d.ativo===true&&e.pausadaCobranca!==true},{merge:true});
     if(as?.exists)tx.update(ar,{ativo:d.ativo,atualizadoEm:now()});
     if(t==='motoboy'&&e.authUid&&!d.ativo)tx.delete(ref('presencas',e.authUid));
     audit(tx,a.uid,d.ativo?'reativar':'suspender',entityId);

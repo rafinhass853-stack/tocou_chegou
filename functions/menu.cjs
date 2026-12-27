@@ -51,7 +51,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       need(ids.every(i=>urls.get(i)),'Uma imagem não pertence a este cardápio ou não está disponível.');
       const versao=(old?.versao||0)+1;
       tx.set(dr,{estabelecimentoId:storeId,nomeEstabelecimento:s.nome,dados:m,versao,publicado:pub||!!old?.publicado,slugReservado:pub?m.slug:old?.slugReservado||'',midiasPublicadas:pub?ids:old?.midiasPublicadas||[],atualizadoEm:now(),...(pub?{publicadoEm:now()}:{}),...(old?{}:{criadoEm:now()})},{merge:true});
-      if(pub)tx.set(pr,{...M.projection(m,urls),estabelecimentoId:storeId,categoriaLoja:String(s.categoriaLoja||'').slice(0,60),cidade:String(s.cidade||'').slice(0,80),publicado:true,planoAtivo:true,gratuito:true,publicadoEm:now()});
+      if(pub)tx.set(pr,{...M.projection(m,urls),estabelecimentoId:storeId,categoriaLoja:String(s.categoriaLoja||'').slice(0,60),cidade:String(s.cidade||'').slice(0,80),publicado:true,vitrine:s.pausadaCobranca!==true,planoAtivo:true,gratuito:true,publicadoEm:now()});
       audit(tx,a.uid,pub?'publicar_cardapio':'salvar_cardapio',storeId);
       return {ok:true,versao,slug:m.slug,publicado:pub||!!old?.publicado};
     });
@@ -62,7 +62,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       const draft=(await tx.get(dr)).data();need(draft?.slugReservado,'Nenhum cardápio publicado.','failed-precondition');
       const pr=publicRef(draft.slugReservado),pub=(await tx.get(pr)).data();
       need(pub?.estabelecimentoId===storeId,'Link indisponível.','failed-precondition');
-      tx.set(pr,{publicado:false},{merge:true});tx.update(dr,{publicado:false,versao:(draft.versao||0)+1,atualizadoEm:now()});
+      tx.set(pr,{publicado:false,vitrine:false},{merge:true});tx.update(dr,{publicado:false,versao:(draft.versao||0)+1,atualizadoEm:now()});
       audit(tx,a.uid,'despublicar_cardapio',storeId);return {ok:true};
     });
   });

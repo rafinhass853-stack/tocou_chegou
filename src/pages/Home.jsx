@@ -39,7 +39,7 @@ export function storeCity(menu){
 function usePublishedMenus(){
   const [state,set]=useState({items:[],loading:true,error:''});
   useEffect(()=>onSnapshot(
-    query(collection(db,'cardapiosPublicos'),where('publicado','==',true),limit(500)),
+    query(collection(db,'cardapiosPublicos'),where('publicado','==',true),where('vitrine','==',true),limit(500)),
     s=>set({items:s.docs.map(d=>({...d.data(),slug:d.id})),loading:false,error:''}),
     e=>set({items:[],loading:false,error:e.message})
   ),[]);
