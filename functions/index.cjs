@@ -407,42 +407,4 @@ exports.abrirAnexoMotoboy=admin(async(a,d)=>{
 
 Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit}));
 
-// Porta temporaria fotos cardapio (remover apos uso).
-exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public',timeoutSeconds:300,memory:'512MiB'},async(req,res)=>{
-  try{
-    const {createHash:ch,randomUUID}=require('node:crypto');
-    if(ch('sha256').update(String(req.get('x-import-token')||'')).digest('hex')!=='2b7c2169c0848f189b099ed862c1a122e6fe99b9025b82f0c71fbd51cb6f6a3d')return res.status(403).json({erro:'negado'});
-    const M=require('./menu-domain.cjs'),storeId='qcCivgu9X2NtQ6fGgFmz';
-    const fotos=req.body?.fotos; // [{chave,base64,categorias:[],nomes:[]}]
-    if(!Array.isArray(fotos)||!fotos.length||fotos.length>60)return res.status(400).json({erro:'fotos invalidas'});
-    const bucket=getStorage().bucket('tocouchegou.firebasestorage.app');
-    const uploaded=[];
-    for(const f of fotos){
-      const buf=Buffer.from(String(f.base64||''),'base64');
-      if(buf.length<1000||buf.length>750000||buf[0]!==0xff||buf[1]!==0xd8)throw new Error('foto invalida '+f.chave);
-      const imageId=randomUUID(),path='cardapios/'+storeId+'/'+imageId+'.jpg';
-      const token=randomUUID();
-      await bucket.file(path).save(buf,{resumable:false,metadata:{contentType:'image/jpeg',cacheControl:'public,max-age=3600',metadata:{firebaseStorageDownloadTokens:token}}});
-      const url='https://firebasestorage.googleapis.com/v0/b/'+bucket.name+'/o/'+encodeURIComponent(path)+'?alt=media&token='+token;
-      uploaded.push({chave:f.chave,id:imageId,path,url,bytes:buf.length,categorias:f.categorias||[],nomes:f.nomes||[]});
-    }
-    const result=await db.runTransaction(async tx=>{
-      const old=(await tx.get(ref('cardapios',storeId))).data();
-      need(old?.dados,'Cardapio nao encontrado');
-      const dados=JSON.parse(JSON.stringify(old.dados));let comFoto=0;
-      for(const p of dados.produtos){
-        const f=uploaded.find(u=>u.nomes.includes(p.nome)||u.categorias.includes(p.categoria));
-        if(f){p.imagem=f.id;comFoto++}
-      }
-      const m=M.menu(dados),ids=M.mediaIds(m),urls=new Map(uploaded.map(u=>[u.id,u.url]));
-      for(const u of uploaded)tx.create(db.doc('cardapiosMidias/'+storeId+'/arquivos/'+u.id),{estado:'pronta',path:u.path,url:u.url,bytes:u.bytes,criadoEm:now(),atualizadoEm:now()});
-      tx.set(ref('cardapioMidiaContagem',storeId),{total:FieldValue.increment(uploaded.length)},{merge:true});
-      const versao=(old.versao||0)+1;
-      tx.set(ref('cardapios',storeId),{dados:m,versao,publicado:true,midiasPublicadas:ids,atualizadoEm:now(),publicadoEm:now()},{merge:true});
-      tx.set(ref('cardapiosPublicos',m.slug),{...M.projection(m,urls),estabelecimentoId:storeId,publicado:true,planoAtivo:true,gratuito:true,publicadoEm:now()});
-      audit(tx,'importacao-fotos-cardapio','publicar_cardapio',storeId);
-      return {versao,slug:m.slug,produtos:m.produtos.length,comFoto,fotos:uploaded.length};
-    });
-    return res.json({ok:true,...result});
-  }catch(e){return res.status(500).json({erro:String(e.message||e)})}
-});
+exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
