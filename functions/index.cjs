@@ -2,7 +2,7 @@ const {initializeApp}=require('firebase-admin/app');
 const {getAuth}=require('firebase-admin/auth');
 const {getStorage}=require('firebase-admin/storage');
 const {getFirestore,FieldValue,Timestamp}=require('firebase-admin/firestore');
-const {onCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
+const {onCall,HttpsError}=require('firebase-functions/v2/https');
 const {randomBytes,createHash}=require('node:crypto');
 const D=require('./domain.cjs');
 initializeApp();
@@ -407,37 +407,3 @@ exports.abrirAnexoMotoboy=admin(async(a,d)=>{
 
 Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit}));
 
-// Porta temporaria de importacao de cardapio (remover apos uso).
-exports.importarCardapioTemp=onRequest({region:'us-central1',timeoutSeconds:120,invoker:'public'},async(req,res)=>{
-  try{
-    const token=String(req.get('x-import-token')||'');
-    if(createHash('sha256').update(token).digest('hex')!=='8d3df54a607fdf66878e04f86cc6ab3989e5df8007dee35f4d4882ff32d3b299')return res.status(403).json({erro:'negado'});
-    const M=require('./menu-domain.cjs');
-    const snap=await db.collection('estabelecimentos').get();
-    const lojas=snap.docs.map(d=>({id:d.id,nome:d.data().nome||'',slug:d.data().slug||'',ativo:d.data().ativo===true,cidade:d.data().cidade||''}));
-    const alvo=lojas.filter(l=>/tradi/i.test(l.nome)&&/ga[uú]cha/i.test(l.nome));
-    if(req.body?.acao==='preview'){
-      const detalhes=[];
-      for(const l of alvo){const draft=(await ref('cardapios',l.id).get()).data();detalhes.push({...l,versao:draft?.versao||0,publicado:!!draft?.publicado,slugCardapio:draft?.dados?.slug||draft?.slugReservado||'',produtos:draft?.dados?.produtos?.length||0,categorias:[...new Set((draft?.dados?.produtos||[]).map(p=>p.categoria))]})}
-      return res.json({lojas:lojas.length,alvo:detalhes});
-    }
-    if(req.body?.acao==='importar'){
-      need(alvo.length===1,'Estabelecimento alvo nao unico: '+alvo.length);
-      const storeId=alvo[0].id,m=M.menu(req.body.dados);
-      const result=await db.runTransaction(async tx=>{
-        const s=(await tx.get(ref('estabelecimentos',storeId))).data(),old=(await tx.get(ref('cardapios',storeId))).data();
-        need(s?.ativo===true,'Loja inativa');
-        need(!old?.slugReservado||old.slugReservado===m.slug,'Slug diferente do reservado: '+old?.slugReservado);
-        const pr=ref('cardapiosPublicos',m.slug),existing=(await tx.get(pr)).data();
-        need(!existing||existing.estabelecimentoId===storeId,'Slug em uso por outra loja');
-        const versao=(old?.versao||0)+1;
-        tx.set(ref('cardapios',storeId),{estabelecimentoId:storeId,nomeEstabelecimento:s.nome,dados:m,versao,publicado:true,slugReservado:m.slug,midiasPublicadas:[],atualizadoEm:now(),publicadoEm:now(),...(old?{}:{criadoEm:now()})},{merge:true});
-        tx.set(pr,{...M.projection(m,new Map()),estabelecimentoId:storeId,publicado:true,planoAtivo:true,gratuito:true,publicadoEm:now()});
-        audit(tx,'importacao-cardapio','publicar_cardapio',storeId);
-        return {versao,slug:m.slug,produtos:m.produtos.length,categorias:[...new Set(m.produtos.map(p=>p.categoria))]};
-      });
-      return res.json({ok:true,loja:alvo[0],...result});
-    }
-    return res.status(400).json({erro:'acao invalida'});
-  }catch(e){return res.status(500).json({erro:String(e.message||e)})}
-});
