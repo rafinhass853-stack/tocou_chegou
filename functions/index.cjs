@@ -488,4 +488,5 @@ Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit})
 Object.assign(exports,require("./orders.cjs")({db,ref,now,need,id,op,audit,readRates,routeMeters}));
 Object.assign(exports,require("./billing.cjs")({db,ref,now,need,id,op,admin,audit}));
 // Porta temporária encerrada: responde 404 (excluir a função exige --force no deploy).
+exports.diagMotoboyTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
 exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
