@@ -38,11 +38,10 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       const f=(await tx.get(fRef)).data();need(f,'Fechamento não encontrado.','not-found');
       if(f.status==='pago')return {ok:true};
       need(f.status==='aguardando_pagamento','Fechamento não aguarda pagamento.','failed-precondition');
-      tx.update(fRef,{status:'pago',pagoEm:now(),formaPagamento:forma,atualizadoEm:now()});
       const entries=await tx.get(db.collection('cobrancasPlataforma').where('fechamentoId','==',fRef.id));
-      entries.docs.forEach(x=>tx.update(x.ref,{status:'paga',atualizadoEm:now()}));
-      // Despausa se não houver outro fechamento vencido em aberto.
       const others=await tx.get(db.collection('fechamentosPlataforma').where('estabelecimentoId','==',f.estabelecimentoId).where('status','==','aguardando_pagamento'));
+      tx.update(fRef,{status:'pago',pagoEm:now(),formaPagamento:forma,atualizadoEm:now()});
+      entries.docs.forEach(x=>tx.update(x.ref,{status:'paga',atualizadoEm:now()}));
       const overdue=others.docs.some(x=>x.id!==fRef.id&&(x.data().vencimentoEm?.toMillis?.()||0)<Date.now());
       if(!overdue)tx.update(ref('estabelecimentos',f.estabelecimentoId),{pausadaCobranca:false,atualizadoEm:now()});
       audit(tx,a.uid,'baixa_cobranca',fRef.id);return {ok:true};
@@ -104,11 +103,10 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       const pRef=ref('pedidos',payment.externalReference);
       await db.runTransaction(async tx=>{
         const p=(await tx.get(pRef)).data();if(!p)return;
-        tx.update(pRef,{pagamentoOnline:{...(p.pagamentoOnline||{}),status:'pago',pagoEm:Timestamp.now()},atualizadoEm:now()});
         const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef.id));
-        pays.docs.forEach(x=>tx.update(x.ref,{status:'pago',atualizadoEm:now()}));
-        // Taxa já separada no split: cobrança da plataforma nasce paga, sem duplicar no fechamento.
         const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),c=await tx.get(cRef);
+        tx.update(pRef,{pagamentoOnline:{...(p.pagamentoOnline||{}),status:'pago',pagoEm:Timestamp.now()},atualizadoEm:now()});
+        pays.docs.forEach(x=>tx.update(x.ref,{status:'pago',atualizadoEm:now()}));
         if(c.exists&&c.data().status==='aberta')tx.update(cRef,{status:'paga_gateway',atualizadoEm:now()});
       });
       return res.json({ok:true});
