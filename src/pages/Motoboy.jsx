@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {useSession,logout,call,useRecords,brl,statusLabel} from '../services';
 import {Login} from './Auth';
+import {LogoMark} from '../components/Logo';
 
 export function Motoboy(){
   const {loading,user,access}=useSession();
@@ -27,7 +28,7 @@ export function Motoboy(){
   const next={aceita:'coletada',coletada:'em_transporte',em_transporte:'entregue'};
   const nextLabel={aceita:'Confirmar coleta',coletada:'Iniciar transporte',em_transporte:'Confirmar entrega'};
   return <main className="moto">
-    <header className="moto-head"><div><strong>Tocou, Chegou</strong><small>{access.nome}{proprio?' · entrega própria':''}</small></div><button className="btn secondary" onClick={async()=>{await goOffline();logout()}}>Sair</button></header>
+    <header className="moto-head"><LogoMark size={46}/><div className="moto-head-text"><strong>Tocou, Chegou</strong><small>{access.nome}{proprio?' · entrega própria':''}</small></div><button className="btn secondary" onClick={async()=>{await goOffline();logout()}}>Sair</button></header>
     {msg&&<p className="moto-msg" role="alert">{msg}</p>}
     {install&&<button className="btn moto-install" onClick={async()=>{install.prompt();await install.userChoice;setInstall(null)}}>Instalar app na tela inicial</button>}
     {tab==='inicio'&&<section className="moto-card"><h1>{online?'Disponível':'Indisponível'}</h1><p>{proprio?'Fique online para a loja acompanhar sua entrega.':'Fique online para receber ofertas.'}</p>

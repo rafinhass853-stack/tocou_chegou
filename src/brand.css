@@ -1,0 +1,126 @@
+/* Tocou, Chegou — identidade própria: coral de chegada, âmbar, azul-marinho, creme */
+:root{--brand:#FF4D2E;--brand-dark:#E8321E;--brand-grad:linear-gradient(135deg,#FF7A18,#FF4D2E 55%,#E8321E);--amber:#FFD23F;--ink:#141B2D;--nav:#101D33;--cream:#FFF7F0;--line:#F0E4D8;--muted:#6B7280;--green:#12805C;--yellow:#FFD23F}
+body{background:var(--cream);color:var(--ink)}
+.logo{display:inline-flex;align-items:center;gap:11px}
+.logo-mark{flex:0 0 auto;filter:drop-shadow(0 6px 14px #E8321E44)}
+.logo-word{font-weight:900;letter-spacing:-.03em;font-size:1.22rem;line-height:1.05;color:inherit}
+.logo-word em{font-style:normal;color:var(--amber)}
+.logo-word small{display:block;font-size:.68rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase;opacity:.75;margin-top:3px}
+/* botões e campos */
+.btn{background:var(--brand-grad);color:#fff;border-radius:14px;min-height:48px;padding:12px 20px;font-weight:800;box-shadow:0 8px 20px #FF4D2E33;transition:transform .12s,filter .12s}
+.btn:hover:not(:disabled){background:var(--brand-grad);filter:brightness(1.06);transform:translateY(-1px)}
+.btn.secondary{background:#fff;border:1.5px solid var(--line);color:var(--ink);box-shadow:none}
+.btn.secondary:hover{background:#FFF1E6}
+input,select,textarea{border:1.5px solid #E8DDD2;border-radius:14px;min-height:50px;padding:13px 15px;background:#fff;font-size:1rem}
+input:focus,select:focus,textarea:focus{border-color:var(--brand);outline:3px solid #FF4D2E2b}
+button:focus-visible,a:focus-visible{outline-color:var(--brand)}
+a{color:var(--brand-dark)}
+/* loja / ADM */
+.sidebar{background:linear-gradient(180deg,#0D1830,#14264A 70%,#3A1E33);padding:24px 16px 18px}
+.sidebar nav a{border-radius:14px;padding:13px 14px;font-weight:650}
+.sidebar nav a:hover{background:#ffffff14}
+.sidebar nav a.active{background:var(--brand-grad);color:#fff;border-left-color:transparent;box-shadow:0 8px 20px #FF4D2E40}
+.sidebar nav a.active span{color:#fff}
+.topbar{background:#ffffffd9;backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.content{gap:22px}
+.panel,.metric{border:1px solid var(--line);border-radius:22px;box-shadow:0 10px 30px #7A3B1E0d;padding:24px}
+.metric{position:relative;overflow:hidden}
+.metric:before{content:"";position:absolute;inset:0 auto 0 0;width:5px;background:var(--brand-grad)}
+.metric>strong{font-size:clamp(24px,3vw,34px)}
+.page-header h1{font-size:32px;letter-spacing:-.04em}
+.quick-action{border-radius:18px;border-color:var(--line);background:#fff;padding:18px}
+.quick-action:hover{border-color:#FFB59D;background:#FFF4EC}
+.quick-action.primary{background:linear-gradient(135deg,#FFF1E6,#FFE3D6);border-color:#FFC4AC}
+.status{border-radius:999px;padding:6px 11px;font-weight:750}
+.table-wrap th{background:#FFF4EC;color:#8A5A44}
+.notice{border-radius:16px;padding:15px 18px}
+.empty{border-radius:18px;background:#FFF9F3;border-color:#EBDCCB;padding:40px 16px}
+.avatar{background:var(--brand-grad);color:#fff}
+.login-hero{background:radial-gradient(ellipse at 85% 15%,#FF7A1855,transparent 55%),linear-gradient(160deg,#0D1830,#1B2C52 60%,#5C2418)}
+.login-hero h1{letter-spacing:-.045em}
+.eyebrow{color:var(--amber)}
+.login-form .btn{min-height:56px;font-size:1.05rem;border-radius:16px}
+/* vitrine do cliente */
+.home{background:var(--cream)}
+.home-hero{background:radial-gradient(ellipse at 90% 0%,#FF7A1866,transparent 55%),linear-gradient(135deg,#0D1830,#1B2C52 55%,#7A2A18 130%);padding:20px 16px 34px;border-radius:0 0 32px 32px}
+.home-login{background:#fff;color:var(--ink);border:0;font-weight:800;padding:11px 18px;box-shadow:0 8px 20px #0003}
+.home-hero h1{font-weight:900}
+.home-hero p{color:#FFE3D6}
+.home-search{border-radius:999px;padding:5px 8px 5px 20px;box-shadow:0 16px 36px #0005}
+.home-search input{min-height:52px}
+.home-cats{background:#FFF7F0f2;padding:14px 16px}
+.home-cats button{border:1.5px solid var(--line);border-radius:999px;padding:11px 18px;font-weight:750;box-shadow:0 3px 10px #7A3B1E0a}
+.home-cats button.selected{background:var(--brand-grad);border-color:transparent;color:#fff;box-shadow:0 8px 18px #FF4D2E40}
+.home-cities button.selected{background:var(--nav);border-color:var(--nav)}
+.store-card{border:0;border-radius:24px;box-shadow:0 12px 32px #7A3B1E14;transition:transform .15s,box-shadow .15s}
+.store-card:hover{transform:translateY(-3px);box-shadow:0 20px 42px #7A3B1E22}
+.store-cover{aspect-ratio:16/8}
+.store-body{padding:16px 18px}
+.store-logo{border-radius:16px}
+.store-logo-fallback{background:#FFF1E6;color:var(--brand-dark);font-weight:900}
+.store-go{color:var(--brand);font-size:1.9rem}
+.home-footer a{color:var(--brand-dark)}
+/* cardápio e checkout do cliente */
+.catalog{--catalog-accent:#FF4D2E;background:var(--cream)}
+.catalog-hero{min-height:300px}
+.catalog-logo{border-radius:26px}
+.catalog-meta,.catalog-offers{border:0;border-radius:22px;box-shadow:0 10px 28px #7A3B1E10}
+.catalog-offers{background:linear-gradient(135deg,#FFF1E6,#FFE0CF)}
+.catalog-tabs button{border:1.5px solid var(--line);font-weight:750;padding:11px 18px}
+.catalog-tabs button.selected{background:var(--brand-grad);border-color:transparent;box-shadow:0 8px 18px #FF4D2E38}
+.catalog-controls input{border-radius:999px;min-height:50px;border-color:var(--line);padding:12px 18px}
+.food-card{border:0;border-radius:22px;box-shadow:0 10px 28px #7A3B1E12;transition:transform .15s}
+.food-card:hover{transform:translateY(-2px)}
+.food-body{padding:16px}
+.food-prices strong{color:var(--ink);font-size:1.35rem}
+.food-badge{border-radius:999px;padding:5px 10px}
+.qty-controls button:not(.catalog-button){width:42px;height:42px;border-radius:999px;border:1.5px solid #FFD9C9;color:var(--brand-dark);font-weight:900;font-size:1.25rem;background:#FFF4EC}
+.catalog-button{background:var(--brand-grad);border-radius:999px;min-height:52px;padding:13px 26px;font-weight:850;box-shadow:0 10px 24px #FF4D2E3d}
+.catalog-button.compact{min-height:44px}
+.cart-fab{background:var(--brand-grad);border-radius:999px;min-height:64px;padding:16px 24px;box-shadow:0 18px 40px #E8321E55;font-size:1.05rem}
+.added-sheet{border-radius:28px 28px 0 0;padding:28px 22px calc(22px + env(safe-area-inset-bottom))}
+.added-ok{color:var(--green);font-size:1.05rem}
+.added-secondary{border:2px solid #FFD9C9;border-radius:999px;min-height:54px;color:var(--brand-dark)}
+/* checkout: etapas claras, pagamento em cartões, total em destaque */
+.catalog-registration{border:0;border-radius:26px;box-shadow:0 16px 42px #7A3B1E16;padding:30px;margin:38px 0 24px;gap:20px}
+.catalog-registration h2{font-size:1.8rem;font-weight:900}
+.catalog-registration label{font-size:.92rem;color:#4B4238}
+.catalog-registration input:not([type=checkbox]),.catalog-registration select,.catalog-registration textarea{border:1.5px solid #E8DDD2;border-radius:14px;min-height:52px;padding:13px 15px;font-size:1rem;background:#FFFCF8}
+.catalog-registration input:focus,.catalog-registration select:focus,.catalog-registration textarea:focus{border-color:var(--brand);outline:3px solid #FF4D2E2b;background:#fff}
+.catalog-registration .check{background:#FFF7F0;border:1.5px solid var(--line);border-radius:14px;padding:13px 15px;cursor:pointer}
+.catalog-registration .check:has(input:checked){border-color:var(--brand);background:#FFF1E6;box-shadow:0 0 0 3px #FF4D2E1f}
+.catalog-registration .check input{accent-color:var(--brand);width:20px;height:20px}
+.cart-list li{border-bottom:1px dashed #EBDCCB;padding:10px 0}
+.cart-totals{background:linear-gradient(135deg,#FFF4EC,#FFE9DA);border:1.5px solid #FFD9C9;border-radius:18px;padding:18px;font-size:1rem}
+.cart-totals span:last-child{font-size:1.25rem;font-weight:900;color:var(--ink);border-top:1px solid #FFC4AC;padding-top:10px;margin-top:4px}
+.catalog-registration .catalog-button{width:100%;min-height:60px;font-size:1.1rem}
+/* motoboy PWA */
+.moto{background:var(--cream);padding:14px 14px 104px}
+.moto-head{background:radial-gradient(ellipse at 95% 0%,#FF7A1855,transparent 60%),linear-gradient(135deg,#0D1830,#1B2C52);border-radius:24px;padding:18px;gap:12px;box-shadow:0 14px 34px #101D3338}
+.moto-head-text{flex:1;min-width:0}
+.moto-head strong{font-size:1.15rem;letter-spacing:-.02em}
+.moto-card{border:0;border-radius:22px;padding:20px;box-shadow:0 12px 30px #7A3B1E12}
+.moto-card h1{font-size:1.6rem;letter-spacing:-.03em}
+.moto-amount{font-size:2rem;font-weight:900;color:var(--green);letter-spacing:-.03em}
+.moto .btn{min-height:56px;border-radius:999px;font-size:1.02rem;width:100%}
+.moto-head .btn{width:auto;min-height:44px}
+.moto-msg{border-radius:16px;background:#FFF1E6;color:#8A3B12;padding:14px 16px;font-weight:650}
+.moto-tabs{border-top:1px solid var(--line);box-shadow:0 -10px 30px #7A3B1E14;background:#fffffffa;backdrop-filter:blur(10px)}
+.moto-tabs button{padding:14px 4px 12px;font-weight:700}
+.moto-tabs button.active{color:var(--brand-dark);border-top:3px solid var(--brand)}
+@media(max-width:560px){
+  .catalog-registration{padding:22px 18px;border-radius:22px}
+  .home-hero{border-radius:0 0 26px 26px}
+  .panel,.metric{padding:18px;border-radius:19px}
+  .logo-word{font-size:1.08rem}
+}
+@media(prefers-reduced-motion:reduce){.btn,.store-card,.food-card{transition:none}}
+.checkout-kicker{display:inline-block;background:#FFF1E6;color:var(--brand-dark);font-weight:850;font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;border-radius:999px;padding:6px 13px;margin-bottom:10px}
+.checkout-step{display:flex;align-items:center;gap:10px;font-size:1.08rem;font-weight:850;margin:8px 0 2px}
+.checkout-step span{display:grid;place-items:center;width:28px;height:28px;border-radius:999px;background:var(--brand-grad);color:#fff;font-size:.85rem;flex:0 0 28px}
+.choice-group{border:0;padding:0;margin:0;min-width:0}
+.choice-group legend{font-size:.92rem;font-weight:650;color:#4B4238;margin-bottom:8px}
+.choice-row{display:flex;flex-wrap:wrap;gap:9px}
+.choice-card{display:inline-flex!important;align-items:center;gap:8px;background:#FFFCF8;border:1.5px solid #E8DDD2;border-radius:999px;padding:12px 17px;cursor:pointer;font-weight:750;min-height:50px}
+.choice-card input{accent-color:var(--brand);width:19px;height:19px;min-height:19px}
+.choice-card.selected{border-color:var(--brand);background:#FFF1E6;box-shadow:0 0 0 3px #FF4D2E1f;color:var(--brand-dark)}

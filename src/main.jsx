@@ -16,6 +16,8 @@ import './styles.css';
 import './menu.css';
 import './home.css';
 import './motoboy.css';
+import './brand.css';
+import {Logo} from './components/Logo';
 
 class ErrorBoundary extends Component{
   state={failed:false};
@@ -28,7 +30,7 @@ const adminSections=[['Operação',[['/admin','Visão geral','▦'],['/admin/map
 const storeSections=[['Operação',[['/loja','Visão geral','▦'],['/loja/nova-entrega','Chamar motoboy','＋'],['/loja/pedidos','Pedidos','▤'],['/loja/entregas','Minhas entregas','▤']]],['Relacionamento',[['/loja/cardapio','Meu cardápio','▤'],['/loja/clientes','Meus clientes','◇']]],['Conta',[['/loja/financeiro','Financeiro','◈'],['/loja/perfil','Minha loja','▣']]]];
 function Shell({access,children}){
   const [open,setOpen]=useState(false),admin=access.papel==='adm',sections=admin?adminSections:storeSections;
-  return <div className="shell"><aside className={'sidebar '+(open?'open':'')}><Link className="brand" to={admin?'/admin':'/loja'}><span className="brandmark">TC</span><span>Tocou, Chegou<small>Gestão de entregas</small></span></Link><div className="nav-label">{admin?'ADMINISTRAÇÃO':'ESTABELECIMENTO'}</div><nav aria-label={admin?'Menu administrativo':'Menu do estabelecimento'}>{sections.map(([label,items])=><section className="nav-section" key={label}><span className="nav-section-label">{label}</span>{items.map(([to,name,icon])=><NavLink key={to} end={to===(admin?'/admin':'/loja')} to={to} onClick={()=>setOpen(false)}><span aria-hidden="true">{icon}</span>{name}</NavLink>)}</section>)}</nav><div className="sidebar-footer"><span className="avatar">{(access.nome||'U')[0]}</span><div><strong>{access.nome}</strong><small>{admin?'Administrador':'Estabelecimento'}</small></div></div></aside>
+  return <div className="shell"><aside className={'sidebar '+(open?'open':'')}><Link className="brand" to={admin?'/admin':'/loja'}><Logo sub={admin?'Administração':'Gestão de entregas'}/></Link><div className="nav-label">{admin?'ADMINISTRAÇÃO':'ESTABELECIMENTO'}</div><nav aria-label={admin?'Menu administrativo':'Menu do estabelecimento'}>{sections.map(([label,items])=><section className="nav-section" key={label}><span className="nav-section-label">{label}</span>{items.map(([to,name,icon])=><NavLink key={to} end={to===(admin?'/admin':'/loja')} to={to} onClick={()=>setOpen(false)}><span aria-hidden="true">{icon}</span>{name}</NavLink>)}</section>)}</nav><div className="sidebar-footer"><span className="avatar">{(access.nome||'U')[0]}</span><div><strong>{access.nome}</strong><small>{admin?'Administrador':'Estabelecimento'}</small></div></div></aside>
     {open&&<button className="scrim" aria-label="Fechar menu" onClick={()=>setOpen(false)}/>}<div className="workspace"><header className="topbar"><button className="mobile-toggle" aria-label="Abrir menu" aria-expanded={open} onClick={()=>setOpen(!open)}>☰</button><span className="top-label">Central {admin?'administrativa':'do estabelecimento'}</span><span className="top-spacer"/><span className="user-name">{access.nome}</span><button className="btn secondary" onClick={logout}>Sair</button></header><main className="content">{children}</main></div></div>
 }
 

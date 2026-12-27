@@ -1,10 +1,11 @@
 import React,{useState} from 'react';
 import {login,reset,useAction} from '../services';
 import {Notice,Field,Button} from '../components/UI';
+import {Logo} from '../components/Logo';
 export function Login({contexto=''}={}){
   const [identifier,setIdentifier]=useState(''),[password,setPassword]=useState(''),[forgot,setForgot]=useState(false);
   const action=useAction();
-  return <main className="login-screen"><section className="login-hero"><div className="brand"><span className="brandmark">TC</span> Tocou, Chegou</div><div><span className="eyebrow">LOGÍSTICA URBANA</span><h1>Entregas organizadas.<br/>Operação conectada.</h1><p>Gerencie solicitações e acompanhe sua operação em um único lugar.</p></div><span className="hero-footer">Portal de gestão • São Carlos, SP</span></section>
+  return <main className="login-screen"><section className="login-hero"><div className="brand"><Logo/></div><div><span className="eyebrow">LOGÍSTICA URBANA</span><h1>Entregas organizadas.<br/>Operação conectada.</h1><p>Gerencie solicitações e acompanhe sua operação em um único lugar.</p></div><span className="hero-footer">Portal de gestão • São Carlos, SP</span></section>
     <section className="login-pane"><form className="login-form" onSubmit={e=>{e.preventDefault();action.run(()=>forgot?reset(identifier):login(identifier,password),forgot?'Se a conta existir, enviaremos as instruções de recuperação.':'Sessão iniciada.')}}>
       <span className="eyebrow dark">ACESSO SEGURO</span><h2>{forgot?'Recuperar acesso':'Bem-vindo'}</h2><p>{forgot?'Para contas com login por e-mail. Se seu acesso é por CPF/CNPJ, solicite uma nova senha à administração.':contexto==='motoboy'?'Motoboy: entre com o e-mail cadastrado e sua senha.':'Estabelecimento: use seu CPF/CNPJ. Administração e motoboy: use o e-mail de acesso.'}</p>
       <Field label={forgot?"E-mail":"CPF, CNPJ ou e-mail"} required><input type={forgot?"email":"text"} value={identifier} autoComplete="username" required onChange={e=>setIdentifier(e.target.value)} placeholder={forgot?"voce@empresa.com":"000.000.000-00 ou e-mail"} autoCapitalize="none" spellCheck={false}/></Field>
