@@ -59,7 +59,7 @@ export function Home(){
   const shown=stores.filter(s=>(city==='Todas as cidades'||s.cidadeLoja===city)&&(cat==='Todas'||s.categoria===cat)&&(!q||norm([s.nome,s.categoria,s.cidadeLoja,s.descricao,...(s.produtos||[]).map(p=>p.nome+' '+p.categoria)].join(' ')).includes(q)));
   return <main className="home">
     <header className="home-hero">
-      <div className="home-top"><span className="home-brand"><span className="brandmark">TC</span> Tocou, Chegou</span><Link className="home-login" to="/entrar">Sou restaurante / ADM</Link></div>
+      <div className="home-top"><span className="home-brand"><span className="brandmark">TC</span> Tocou, Chegou</span><Link className="home-login" to="/entrar">Sou restaurante</Link></div>
       <h1>Pediu, tocou, chegou. 🛵</h1>
       <p>Cardápios com pedido direto no restaurante — sem mensalidade pra loja e pagamento direto pra ela.</p>
       <label className="home-search"><span aria-hidden="true">🔎</span><input type="search" aria-label="Buscar loja ou comida" placeholder="Buscar loja, pizza, açaí, lanche…" value={search} onChange={e=>setSearch(e.target.value)}/></label>
