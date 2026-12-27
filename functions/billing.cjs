@@ -1,12 +1,14 @@
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
-const {defineSecret}=require('firebase-functions/params');
 const D=require('./domain.cjs'),B=require('./billing-domain.cjs'),M=require('./menu-domain.cjs');
 // Asaas escolhido: cartão 2,99%+R$0,49 (mais barato que MP 3,98% e PagBank 3,99%+0,40),
 // split por walletId sem OAuth por loja. Pix fixo R$2,15 repassado por cima (gross-up).
 // Credenciais SOMENTE em Secrets: ASAAS_API_KEY, ASAAS_WEBHOOK_TOKEN.
-const asaasApiKey=defineSecret('ASAAS_API_KEY');
-const asaasWebhookToken=defineSecret('ASAAS_WEBHOOK_TOKEN');
+// Sem bind de Secret enquanto desligado (deploy nao exige segredo inexistente).
+// Para ativar: criar ASAAS_API_KEY/ASAAS_WEBHOOK_TOKEN no Secret Manager e
+// religar com defineSecret + secrets:[...] nas duas funcoes abaixo.
+const asaasApiKey={value:()=>process.env.ASAAS_API_KEY||''};
+const asaasWebhookToken={value:()=>process.env.ASAAS_WEBHOOK_TOKEN||''};
 module.exports=({db,ref,now,need,id,op,admin,audit})=>{
   const readGateway=async()=>{const s=await ref('config','pagamentoOnline').get();return {...B.defaultGateway,...(s.exists?s.data():{})}};
   const salvarPagamentoOnline=admin(async(a,d)=>{
@@ -69,7 +71,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     return data;
   }
   // Pagamento online do pedido: só funciona com o botão ADM ligado.
-  const criarPagamentoOnline=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10,secrets:[asaasApiKey]},async request=>{
+  const criarPagamentoOnline=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{},g=await readGateway();
     need(g.ativo===true,'Pagamento online desligado. Pague direto ao restaurante.','failed-precondition');
     need(['pix_online','cartao_online'].includes(d.metodo),'Método online inválido.');
@@ -94,7 +96,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     await pRef.update({pagamentoOnline:{metodo:d.metodo,status:'pendente',totalCentavos,taxaGatewayCentavos},atualizadoEm:now()});
     return {ok:true,invoiceUrl:payment.invoiceUrl||'',pixCopiaCola:pix?.payload||'',totalCentavos,taxaGatewayCentavos};
   });
-  const webhookAsaas=onRequest({region:'us-central1',invoker:'public',secrets:[asaasWebhookToken]},async(req,res)=>{
+  const webhookAsaas=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
     try{
       const token=asaasWebhookToken.value();
       if(!token||req.get('asaas-access-token')!==token)return res.status(401).json({erro:'nao autorizado'});
