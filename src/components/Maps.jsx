@@ -23,7 +23,7 @@ export function MapPanel({establishments=[],presence=[],draft,onClick,height=440
   useEffect(()=>onAuthFailure(()=>setError('Google Maps recusou a chave (autenticação). Confira sites liberados e APIs Places/Maps na chave.')),[]);
   useEffect(()=>{let alive=true;loadMaps().then(g=>{
     if(!alive||!el.current)return;
-    const m=new g.Map(el.current,{center:{lat:-22.0175,lng:-47.8908},zoom:13,mapTypeId:'roadmap',streetViewControl:false,mapTypeControl:true,fullscreenControl:true});
+    const dc=validPoint(draft)?mapPoint(draft):Array.isArray(draft?.pontos)&&validPoint(draft.pontos[0])?mapPoint(draft.pontos[0]):null;const m=new g.Map(el.current,{center:dc||{lat:-22.0175,lng:-47.8908},zoom:dc?15:13,mapTypeId:'roadmap',streetViewControl:false,mapTypeControl:true,fullscreenControl:true});
     mref.current=m;setMap(m);
   }).catch(e=>alive&&setError(e.message));return()=>{alive=false;if(mref.current&&window.google)window.google.maps.event.clearInstanceListeners(mref.current);mref.current=null}},[]);
   useEffect(()=>{if(!map||!onClick)return;const l=map.addListener('click',e=>onClick({lat:e.latLng.lat(),lng:e.latLng.lng()}));return()=>l.remove()},[map,onClick]);
@@ -71,8 +71,8 @@ export function AddressInput({value,onChange,onSelect,...props}){
       el.value=value||'';
       el.style.width='100%';
       onInput=()=>cb.current.onChange(el.value||'');
-      onSelectEv=async e=>{try{const place=e.placePrediction.toPlace();await place.fetchFields({fields:['formattedAddress','location','displayName']});
-        if(place.location){const endereco=place.formattedAddress||place.displayName||el.value;el.value=endereco;cb.current.onChange(endereco);cb.current.onSelect?.({endereco,lat:place.location.lat(),lng:place.location.lng()});}
+      onSelectEv=async e=>{try{const place=e.placePrediction.toPlace();await place.fetchFields({fields:['formattedAddress','location','displayName','addressComponents']});
+        if(place.location){const endereco=place.formattedAddress||place.displayName||el.value;el.value=endereco;cb.current.onChange(endereco);const comp=place.addressComponents||[],get=t=>comp.find(c=>c.types?.includes(t));const cidade=get('locality')?.longText||get('administrative_area_level_2')?.longText||'',uf=get('administrative_area_level_1')?.shortText||'';cb.current.onSelect?.({endereco,lat:place.location.lat(),lng:place.location.lng(),cidade,uf,cidadeUf:[cidade,uf].filter(Boolean).join('/')});}
       }catch{setHint('Não consegui ler o endereço selecionado — confira e digite o número.');}};
       el.addEventListener('input',onInput);el.addEventListener('gmp-select',onSelectEv);
       host.current.replaceChildren(el);
