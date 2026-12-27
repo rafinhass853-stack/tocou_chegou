@@ -72,6 +72,9 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     await db.runTransaction(async tx=>{
       const s=(await tx.get(ref('estabelecimentos',storeId))).data(),count=(await tx.get(cr)).data()?.total||0;
       activeStore(s);need(count<400,'Limite de 400 fotos. Remova imagens não utilizadas.','resource-exhausted');
+      const hourRef=ref('cardapioLimites',M.hash('foto:'+storeId+':'+Math.floor(Date.now()/3600000))),hour=(await tx.get(hourRef)).data();
+      need((hour?.total||0)<60,'Limite de envios de fotos. Tente mais tarde.','resource-exhausted');
+      tx.set(hourRef,{total:FieldValue.increment(1),expiraEm:Timestamp.fromMillis(Date.now()+86400000)},{merge:true});
       tx.set(cr,{total:FieldValue.increment(1)},{merge:true});tx.create(mr,{estado:'enviando',path,criadoEm:now()});
     });
     const file=bucket().file(path);

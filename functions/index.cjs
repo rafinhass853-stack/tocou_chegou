@@ -25,6 +25,7 @@ async function role(request,allowed){
   if(a.loginEmail)need(request.auth.token.email===a.loginEmail,'Credencial de acesso divergente. Procure a administração.','permission-denied');
   if(a.senhaRedefinidaEmSeg!=null)need(Number(request.auth.token.auth_time)>=a.senhaRedefinidaEmSeg,'Entre novamente com sua nova senha.','unauthenticated');
   if(a.papel==='adm')need(request.auth.token.admin===true,'Atualize sua sessão administrativa.','permission-denied');
+  else {const entity=(await ref(coll(a.papel),a.entidadeId).get()).data();need(entity?.ativo===true,'Cadastro suspenso. Procure a administração.','permission-denied')}
   return {...a,uid};
 }
 const op=(roles,fn)=>onCall({region:'us-central1',timeoutSeconds:60,maxInstances:20},async r=>fn(await role(r,roles),r.data||{}));
@@ -281,9 +282,16 @@ exports.solicitarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
     if(r.exists)return {id:rRef.id,status:r.data().status};
     need(store?.ativo===true&&store.endereco===e.endereco,'Endereço alterado; solicite novamente.','failed-precondition');
     need(store.financeiroRevisado===true&&D.available(store.saldoCentavos,rates.minimoCentavos),'Saldo não liberado ou insuficiente para abrir a solicitação. Solicite crédito ao ADM.','failed-precondition');
+    if(d.pedidoId!==undefined&&d.pedidoId!==''){
+      need(D.validId(d.pedidoId),'Pedido inválido.');
+      const pedido=(await tx.get(ref('pedidos',d.pedidoId))).data();
+      need(pedido&&pedido.estabelecimentoId===storeId&&['aceito','preparando','pronto'].includes(pedido.status),'Pedido não autorizado para chamar motoboy.','permission-denied');
+      const linked=await tx.get(db.collection('entregas').where('pedidoId','==',d.pedidoId));
+      need(!linked.docs.some(x=>x.id!==rRef.id&&x.data().status!=='cancelada'),'Este pedido já tem motoboy chamado.','already-exists');
+    }
     const q=meters===null?{}:D.quote(meters,stops.length,rates);const {taxaCentavos,repasseCentavos,...qPublico}=q;
     const status=meters===null?'cotacao_pendente':'cotada';
-    tx.create(rRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome,coleta:store.endereco,...(D.validId(d.pedidoId)?{pedidoId:d.pedidoId}:{}),cidade:store.cidade||'',destinos:destinosCompletos,detalhesDestinos,volumesPorDestino,totalVolumes,observacoes:D.clean(d.observacoes,500),...qPublico,status,origemCotacao:meters===null?'manual':'google_routes',eventos:[evento('solicitada'),...(meters===null?[]:[evento('cotada',{totalCentavos:q.totalCentavos})])],criadoEm:now(),atualizadoEm:now()});if(meters!==null)tx.create(ref('entregasFinanceiro',rRef.id),{estabelecimentoId:storeId,totalCentavos:q.totalCentavos,taxaCentavos,repasseCentavos,criadoEm:now()});
+    tx.create(rRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome,coleta:store.endereco,...(d.pedidoId?{pedidoId:d.pedidoId}:{}),cidade:store.cidade||'',destinos:destinosCompletos,detalhesDestinos,volumesPorDestino,totalVolumes,observacoes:D.clean(d.observacoes,500),...qPublico,status,origemCotacao:meters===null?'manual':'google_routes',eventos:[evento('solicitada'),...(meters===null?[]:[evento('cotada',{totalCentavos:q.totalCentavos})])],criadoEm:now(),atualizadoEm:now()});if(meters!==null)tx.create(ref('entregasFinanceiro',rRef.id),{estabelecimentoId:storeId,totalCentavos:q.totalCentavos,taxaCentavos,repasseCentavos,criadoEm:now()});
     return {id:rRef.id,status};
   });
 });
@@ -300,7 +308,7 @@ exports.confirmarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
   const rRef=ref('entregas',id(d.id)),eRef=ref('estabelecimentos',storeId);
   return db.runTransaction(async tx=>{
     const r=(await tx.get(rRef)).data(),e=(await tx.get(eRef)).data(),fin=(await tx.get(ref('entregasFinanceiro',rRef.id))).data()||r;
-    need(r&&r.estabelecimentoId===storeId&&e?.ativo===true,'Entrega não autorizada.','permission-denied');
+    need(r&&r.estabelecimentoId===storeId&&e?.ativo===true&&e?.pausadaCobranca!==true,'Entrega não autorizada.','permission-denied');
     if(r.status==='aguardando_motoboy')return {ok:true};
     need(r.status==='cotada'&&e.financeiroRevisado===true,'Cotação ou saldo não disponível.','failed-precondition');
     need(D.available(e.saldoCentavos,r.totalCentavos),'Saldo insuficiente.','failed-precondition');
@@ -385,7 +393,7 @@ function attachmentData(type,base64,mime){
   const value=base64.replace(/^data:[^;]+;base64,/,'');need(value.length>0&&value.length<=Math.ceil(rule.max*4/3)+16,'Arquivo excede o tamanho permitido.');
   let buffer;try{buffer=Buffer.from(value,'base64')}catch{err('Arquivo inválido.')}
   need(buffer.length>0&&buffer.length<=rule.max,'Arquivo excede o tamanho permitido.');
-  const signature=(buffer.subarray(0,8).toString('hex')||'').toLowerCase(),valid=mime==='application/pdf'?buffer.subarray(0,4).toString()==='%PDF':mime==='image/jpeg'?signature.startsWith('ffd8ff'):mime==='image/png'?signature.startsWith('89504e47'):signature.startsWith('52494646');
+  const signature=(buffer.subarray(0,8).toString('hex')||'').toLowerCase(),valid=mime==='application/pdf'?buffer.subarray(0,4).toString()==='%PDF':mime==='image/jpeg'?signature.startsWith('ffd8ff'):mime==='image/png'?signature.startsWith('89504e47'):signature.startsWith('52494646')&&buffer.subarray(8,12).toString()==='WEBP';
   need(valid,'O conteúdo do arquivo não corresponde ao tipo informado.');
   return {buffer,mime,ext:mime==='application/pdf'?'pdf':mime==='image/png'?'png':mime==='image/webp'?'webp':'jpg'};
 }
@@ -394,7 +402,7 @@ exports.enviarAnexoMotoboy=admin(async(a,d)=>{
   need(m,'Motoboy não encontrado.','not-found');
   const path='motoboys/'+entityId+'/documentos/'+typeName+'.'+file.ext;
   try{
-    await getStorage().bucket(process.env.GCLOUD_PROJECT==='demo-tocou-chegou'?'demo-tocou-chegou.appspot.com':'tocouchegou.firebasestorage.app').file(path).save(file.buffer,{resumable:false,metadata:{contentType:file.mime,metadata:{privado:'true',tipo:typeName}}});
+    await getStorage().bucket(process.env.GCLOUD_PROJECT==='demo-tocou-chegou'?'demo-tocou-chegou.appspot.com':'tocouchegou.firebasestorage.app').file(path).save(file.buffer,{resumable:false,metadata:{contentType:file.mime,contentDisposition:'attachment',cacheControl:'private,no-store',metadata:{privado:'true',tipo:typeName}}});
     await db.runTransaction(async tx=>{tx.set(mRef,{anexos:{[typeName]:{estado:'recebido',path,mime:file.mime,bytes:file.buffer.length,atualizadoEm:now()}},atualizadoEm:now()},{merge:true});audit(tx,a.uid,'anexar_documento_motoboy',entityId+':'+typeName)});
     return {ok:true,tipo:typeName};
   }catch(ex){try{await getStorage().bucket(process.env.GCLOUD_PROJECT==='demo-tocou-chegou'?'demo-tocou-chegou.appspot.com':'tocouchegou.firebasestorage.app').file(path).delete({ignoreNotFound:true})}catch{};throw new HttpsError('internal','Não foi possível salvar o anexo. Tente novamente.')}

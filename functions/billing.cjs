@@ -1,6 +1,7 @@
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
 const D=require('./domain.cjs'),B=require('./billing-domain.cjs'),M=require('./menu-domain.cjs');
+const {timingSafeEqual}=require('node:crypto');
 // Asaas escolhido: cartão 2,99%+R$0,49 (mais barato que MP 3,98% e PagBank 3,99%+0,40),
 // split por walletId sem OAuth por loja. Pix fixo R$2,15 repassado por cima (gross-up).
 // Credenciais SOMENTE em Secrets: ASAAS_API_KEY, ASAAS_WEBHOOK_TOKEN.
@@ -75,37 +76,55 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     const d=request.data||{},g=await readGateway();
     need(g.ativo===true,'Pagamento online desligado. Pague direto ao restaurante.','failed-precondition');
     need(['pix_online','cartao_online'].includes(d.metodo),'Método online inválido.');
-    const celular=M.normalizeContact('telefone',d.celular);
+    let celular;try{celular=M.normalizeContact('telefone',d.celular)}catch(e){throw new HttpsError('invalid-argument',e.message)}
+    const ip=String(request.rawRequest?.ip||'desconhecido').slice(0,100),hour=Math.floor(Date.now()/3600000);
+    const rateRefs=[ref('cardapioLimites',M.hash('pagamento:'+hour+':'+ip)),ref('cardapioLimites',M.hash('pagamento:'+hour+':'+celular))];
+    await db.runTransaction(async tx=>{const snaps=await tx.getAll(...rateRefs);snaps.forEach(s=>need((s.data()?.total||0)<10,'Limite de tentativas de pagamento. Tente mais tarde.','resource-exhausted'));rateRefs.forEach(r=>tx.set(r,{total:FieldValue.increment(1),expiraEm:Timestamp.fromMillis(Date.now()+86400000)},{merge:true}))});
     const pRef=ref('pedidos',id(d.pedidoId)),p=(await pRef.get()).data();
     need(p&&p.cliente?.celular===celular,'Pedido não encontrado para este celular.','not-found');
     need(!['cancelado','recusado'].includes(p.status),'Pedido cancelado.','failed-precondition');
+    need(p.pagamentoOnline?.status!=='pago','Este pedido já foi pago.','failed-precondition');
     const store=(await ref('estabelecimentos',p.estabelecimentoId).get()).data();
+    need(store?.ativo===true&&store?.pausadaCobranca!==true,'Restaurante indisponível.','failed-precondition');
     need(store?.asaasWalletId,'Loja ainda sem carteira de pagamento online.','failed-precondition');
     const fin=(await ref('pedidosFinanceiro',pRef.id).get()).data()||{};
     const taxaPlataforma=B.platformFeeCents(p.taxaPedidoCentavos||299,fin.taxaEntregaPlataformaCentavos||0);
     const parteLoja=p.totalCentavos-taxaPlataforma; // produtos + líquido motoboy
     const {totalCentavos,taxaGatewayCentavos}=B.grossUp(p.totalCentavos,d.metodo,g);
     const payRef=ref('pagamentosOnline',pRef.id+'_'+d.metodo);
-    const existing=(await payRef.get()).data();
-    if(existing?.invoiceUrl&&existing.status==='pendente')return {ok:true,invoiceUrl:existing.invoiceUrl,totalCentavos:existing.totalCentavos,taxaGatewayCentavos:existing.taxaGatewayCentavos};
-    const customer=await asaas('/customers',{name:p.cliente.nome,mobilePhone:celular,externalReference:p.clienteId||pRef.id});
-    const payment=await asaas('/payments',{customer:customer.id,billingType:d.metodo==='pix_online'?'PIX':'CREDIT_CARD',value:totalCentavos/100,dueDate:new Date(Date.now()+86400000).toISOString().slice(0,10),description:'Pedido Tocou, Chegou #'+pRef.id.slice(-8),externalReference:pRef.id,split:[{walletId:store.asaasWalletId,fixedValue:parteLoja/100}]});
-    let pix=null;
-    if(d.metodo==='pix_online'){try{pix=await asaas('/payments/'+payment.id+'/pixQrCode',{})}catch(_){pix=null}}
-    await payRef.set({pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,metodo:d.metodo,gateway:'asaas',gatewayId:payment.id,invoiceUrl:payment.invoiceUrl||'',totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'pendente',criadoEm:now(),atualizadoEm:now()});
-    await pRef.update({pagamentoOnline:{metodo:d.metodo,status:'pendente',totalCentavos,taxaGatewayCentavos},atualizadoEm:now()});
-    return {ok:true,invoiceUrl:payment.invoiceUrl||'',pixCopiaCola:pix?.payload||'',totalCentavos,taxaGatewayCentavos};
+    // Reserva atômica: cliques simultâneos não geram duas cobranças no gateway.
+    const claim=await db.runTransaction(async tx=>{
+      const existing=(await tx.get(payRef)).data();
+      if(existing?.status==='pago')err('Este pedido já foi pago.','failed-precondition');
+      if(existing?.invoiceUrl&&existing.status==='pendente')return {existing};
+      if(existing?.status==='criando'&&(existing.criadoEm?.toMillis?.()||0)>Date.now()-600000)err('Pagamento em criação. Aguarde alguns segundos.','aborted');
+      tx.set(payRef,{pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,metodo:d.metodo,gateway:'asaas',totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'criando',criadoEm:now(),atualizadoEm:now()});
+      return {};
+    });
+    if(claim.existing)return {ok:true,invoiceUrl:claim.existing.invoiceUrl,totalCentavos:claim.existing.totalCentavos,taxaGatewayCentavos:claim.existing.taxaGatewayCentavos};
+    try{
+      const customer=await asaas('/customers',{name:p.cliente.nome,mobilePhone:celular,externalReference:p.clienteId||pRef.id});
+      const payment=await asaas('/payments',{customer:customer.id,billingType:d.metodo==='pix_online'?'PIX':'CREDIT_CARD',value:totalCentavos/100,dueDate:new Date(Date.now()+86400000).toISOString().slice(0,10),description:'Pedido Tocou, Chegou #'+pRef.id.slice(-8),externalReference:pRef.id,split:[{walletId:store.asaasWalletId,fixedValue:parteLoja/100}]});
+      let pix=null;
+      if(d.metodo==='pix_online'){try{pix=await asaas('/payments/'+payment.id+'/pixQrCode',{})}catch(_){pix=null}}
+      await payRef.set({pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,metodo:d.metodo,gateway:'asaas',gatewayId:payment.id,invoiceUrl:payment.invoiceUrl||'',totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'pendente',criadoEm:now(),atualizadoEm:now()});
+      await pRef.update({pagamentoOnline:{metodo:d.metodo,status:'pendente',totalCentavos,taxaGatewayCentavos},atualizadoEm:now()});
+      return {ok:true,invoiceUrl:payment.invoiceUrl||'',pixCopiaCola:pix?.payload||'',totalCentavos,taxaGatewayCentavos};
+    }catch(ex){await payRef.set({status:'erro',atualizadoEm:now()},{merge:true}).catch(()=>{});throw ex}
   });
   const webhookAsaas=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
     try{
-      const token=asaasWebhookToken.value();
-      if(!token||req.get('asaas-access-token')!==token)return res.status(401).json({erro:'nao autorizado'});
+      const token=asaasWebhookToken.value(),given=String(req.get('asaas-access-token')||'');
+      if(!token||given.length!==token.length||!timingSafeEqual(Buffer.from(given),Buffer.from(token)))return res.status(401).json({erro:'nao autorizado'});
       const ev=req.body?.event,payment=req.body?.payment;
-      if(!['PAYMENT_RECEIVED','PAYMENT_CONFIRMED'].includes(ev)||!payment?.externalReference)return res.json({ok:true,ignorado:true});
+      if(!['PAYMENT_RECEIVED','PAYMENT_CONFIRMED'].includes(ev)||!D.validId(payment?.externalReference)||!payment?.id)return res.json({ok:true,ignorado:true});
       const pRef=ref('pedidos',payment.externalReference);
       await db.runTransaction(async tx=>{
         const p=(await tx.get(pRef)).data();if(!p)return;
         const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef.id));
+        // Só confirma se o pagamento do gateway é o que nós criamos, pelo valor exato.
+        const match=pays.docs.find(x=>x.data().gatewayId===payment.id&&Math.round(Number(payment.value)*100)===x.data().totalCentavos);
+        if(!match)return;
         const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),c=await tx.get(cRef);
         tx.update(pRef,{pagamentoOnline:{...(p.pagamentoOnline||{}),status:'pago',pagoEm:Timestamp.now()},atualizadoEm:now()});
         pays.docs.forEach(x=>tx.update(x.ref,{status:'pago',atualizadoEm:now()}));

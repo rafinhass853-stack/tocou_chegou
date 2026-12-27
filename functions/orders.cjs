@@ -64,12 +64,12 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
     need(!trocoParaCentavos||trocoParaCentavos>=totalCentavos,'O troco deve ser para um valor igual ou maior que o total.');
     const requestId=id(d.requestId),pRef=ref('pedidos',storeId+'_'+requestId);
     const existing=await pRef.get();
-    if(existing.exists)return {ok:true,id:pRef.id,status:existing.data().status,totalCentavos:existing.data().totalCentavos};
+    if(existing.exists){need(existing.data().cliente?.celular===celular&&existing.data().slug===slug,'Pedido não encontrado para este celular.','not-found');return {ok:true,id:pRef.id,status:existing.data().status,totalCentavos:existing.data().totalCentavos}}
     await rateLimit(storeId,String(request.rawRequest?.ip||'desconhecido').slice(0,100),[200,10]);
     const cliente={nome,tipoContato:'telefone',contato:celular,formaPagamento:d.formaPagamento};
     const cRef=ref('clientesCardapio',M.customerId(storeId,cliente));
     await db.runTransaction(async tx=>{
-      const again=await tx.get(pRef);if(again.exists)return;
+      const again=await tx.get(pRef);if(again.exists){need(again.data().cliente?.celular===celular,'Pedido não encontrado para este celular.','not-found');return}
       const old=(await tx.get(cRef)).data();
       const enderecos=old?.enderecos||[];
       if(q.endereco&&!enderecos.some(e=>e.completo===q.endereco.completo||e.texto===q.endereco.texto))
@@ -83,6 +83,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
   });
   const consultarPedidoPublico=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{},celular=checked(()=>M.normalizeContact('telefone',d.celular));
+    await rateLimit('consulta:'+checked(()=>M.slug(d.slug)),String(request.rawRequest?.ip||'desconhecido').slice(0,100),[120,20]);
     const p=(await ref('pedidos',id(d.id)).get()).data();
     need(p&&p.slug===checked(()=>M.slug(d.slug))&&p.cliente?.celular===celular,'Pedido não encontrado para este celular.','not-found');
     return {id:d.id,status:p.status,totalCentavos:p.totalCentavos,itens:p.itens,tipoEntrega:p.tipoEntrega,formaPagamento:p.formaPagamento,criadoEm:p.criadoEm?.toMillis?.()||null};
@@ -93,7 +94,10 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
     return db.runTransaction(async tx=>{
       const p=(await tx.get(pRef)).data();
       need(p&&p.estabelecimentoId===storeId,'Pedido não autorizado.','permission-denied');
-      if(d.entregaId)need(D.validId(d.entregaId),'Entrega inválida.');
+      const store=(await tx.get(ref('estabelecimentos',storeId))).data();
+      need(store?.ativo===true,'Restaurante indisponível.','permission-denied');
+      if(d.status==='aceito')need(store.pausadaCobranca!==true,'Loja pausada por cobrança. Regularize para aceitar pedidos.','permission-denied');
+      if(d.entregaId){need(D.validId(d.entregaId),'Entrega inválida.');const entrega=(await tx.get(ref('entregas',d.entregaId))).data();need(entrega&&entrega.estabelecimentoId===storeId&&entrega.pedidoId===pRef.id,'Entrega não pertence a este pedido.','permission-denied')}
       if(p.status===d.status&&!d.entregaId)return {ok:true,status:p.status};
       need(transitions[p.status]?.includes(d.status),'Transição não permitida para este pedido.','failed-precondition');
       const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),charge=await tx.get(cRef);
