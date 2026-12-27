@@ -71,10 +71,15 @@ function Form({type,initial={}}){
     e.preventDefault();if(initial.authUid&&password&&!window.confirm('Definir nova senha e encerrar as sessões anteriores?'))return;
     const keys=loja?['nome','documento','email','celular','endereco','responsavel','cidade','slug','cerca']:['nome','cpf','email','celular','cnh','cnhCategoria','cnhValidade','placa','modelo','pix','elegibilidadeVerificada'];
     const dados=Object.fromEntries(keys.filter(k=>data[k]!==undefined).map(k=>[k,data[k]]));
-    const r=await action.run(()=>call('salvarCadastro',{tipo:type,id:savedId,dados,...(password?{senha:password}:{}),convidar:!loja&&!initial.authUid&&!password&&e.nativeEvent.submitter?.value==='invite'}),'Cadastro salvo.');
+    // Motoboy: salva sem senha, envia anexos e só então define a senha (o servidor
+    // exige os 4 anexos recebidos); definir antes deixava o acesso pendente.
+    const senhaDepois=!loja&&!!password;
+    const r=await action.run(()=>call('salvarCadastro',{tipo:type,id:savedId,dados,...(password&&!senhaDepois?{senha:password}:{}),convidar:!loja&&!initial.authUid&&!password&&e.nativeEvent.submitter?.value==='invite'}),'Cadastro salvo.');
     if(r?.id)setSavedId(r.id);if(r?.invite)setInvite(r.invite);
-    let uploadsOk=true;if(r?.id&&!loja){for(const [tipo,file] of Object.entries(attachments)){try{const payload=await readAttachment(file,tipo);const uploaded=await action.run(()=>call('enviarAnexoMotoboy',{id:r.id,tipo,...payload}),'Anexo enviado.');if(!uploaded?.ok)uploadsOk=false}catch(error){uploadsOk=false;action.setMessage({error:true,text:error.message||'Não foi possível preparar o anexo.'})}}}
-    if(!uploadsOk)return;if(r?.pendente){action.setMessage({error:true,text:'Cadastro salvo e documentos enviados. Confira os anexos e repita a ação de acesso para concluir.'});return}if(r?.ok&&password){setPasswordDone(true);return}if(r?.id&&!r.invite&&!r.pendente)navigate(base(type));
+    let uploadsOk=true;if(r?.id&&!loja){for(const [tipo,file] of Object.entries(attachments)){if(!file)continue;try{const payload=await readAttachment(file,tipo);const uploaded=await action.run(()=>call('enviarAnexoMotoboy',{id:r.id,tipo,...payload}),'Anexo enviado.');if(!uploaded?.ok)uploadsOk=false}catch(error){uploadsOk=false;action.setMessage({error:true,text:error.message||'Não foi possível preparar o anexo.'})}}}
+    if(!uploadsOk)return;
+    if(senhaDepois&&r?.id){const acesso=await action.run(()=>call('definirSenha',{tipo:type,id:r.id,senha:password}));if(acesso?.ok){setPasswordDone(true);return}action.setMessage({error:true,text:'Cadastro salvo e documentos enviados, mas o acesso não foi concluído. Confira os 4 anexos e clique em salvar novamente.'});return}
+    if(r?.pendente){action.setMessage({error:true,text:'Cadastro salvo e documentos enviados. Confira os anexos e repita a ação de acesso para concluir.'});return}if(r?.ok&&password){setPasswordDone(true);return}if(r?.id&&!r.invite&&!r.pendente)navigate(base(type));
   };
   return <Page title={initial.id?'Editar cadastro':loja?'Novo estabelecimento':'Novo motoboy'} subtitle="Dados cadastrais e acesso individual." action={<Link className="btn secondary" to={base(type)}>Voltar</Link>}>
     <Notice message={action.message}/><Invite link={invite} onClose={()=>navigate(base(type))}/>

@@ -7,7 +7,7 @@ export function Motoboy(){
   const [tab,setTab]=useState('inicio'),[online,setOnline]=useState(false),[sharing,setSharing]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejected,setRejected]=useState([]),[proof,setProof]=useState(''),[install,setInstall]=useState(null);
   const pos=useRef(null),watch=useRef(null),beat=useRef(null);
   const proprio=access?.papel==='motoboy_proprio';
-  const offers=useRecords('ofertas','','criadoEm',50,online&&!proprio&&!!user);
+  const offers=useRecords('ofertas','','','criadoEm',50,online&&!proprio&&!!user);
   const deliveries=useRecords('entregasMotoboy','motoboyUid',user?.uid||'x','criadoEm',100,!!user);
   const ledger=useRecords('lancamentos','motoboyUid',user?.uid||'x','criadoEm',100,!!user&&!proprio);const repasses=useRecords('repassesMotoboy','motoboyUid',user?.uid||'x','criadoEm',100,!!user&&!proprio);
   const current=deliveries.items.find(x=>['aceita','coletada','em_transporte'].includes(x.status));
@@ -22,7 +22,7 @@ export function Motoboy(){
     watch.current=navigator.geolocation.watchPosition(p=>{pos.current={lat:p.coords.latitude,lng:p.coords.longitude}},()=>setMsg('Permissão de localização não concedida.'),{enableHighAccuracy:false,maximumAge:30000});
     setSharing(true)}
   if(loading)return <main className="moto"><p>Verificando acesso…</p></main>;
-  if(!user)return <Login/>;
+  if(!user)return <Login contexto="motoboy"/>;
   if(!access||access.ativo!==true||!['motoboy','motoboy_proprio'].includes(access.papel))return <main className="moto"><section className="moto-card"><h1>Acesso não habilitado</h1><p>Solicite o vínculo da sua conta.</p><button className="btn" onClick={logout}>Sair</button></section></main>;
   const next={aceita:'coletada',coletada:'em_transporte',em_transporte:'entregue'};
   const nextLabel={aceita:'Confirmar coleta',coletada:'Iniciar transporte',em_transporte:'Confirmar entrega'};
