@@ -11,9 +11,11 @@ import {Customers} from './pages/Customers';
 import {Orders} from './pages/Orders';
 import {PublicMenu} from './pages/PublicMenu';
 import {Home} from './pages/Home';
+import {Motoboy} from './pages/Motoboy';
 import './styles.css';
 import './menu.css';
 import './home.css';
+import './motoboy.css';
 
 class ErrorBoundary extends Component{
   state={failed:false};
@@ -55,9 +57,10 @@ function App(){
   const {loading,user,access,error}=useSession();
   if(loading)return <main className="center"><div className="spinner"/><p>Verificando acesso…</p></main>;
   if(!user)return <Login/>;
-  if(!access||access.ativo!==true||!['adm','estabelecimento','motoboy'].includes(access.papel))return <main className="center"><div className="panel blocked"><h1>Acesso não habilitado</h1><p>{error==='Sua senha foi redefinida. Entre novamente.'?error:error?'Não foi possível verificar as permissões.':'Seu cadastro precisa ser vinculado ou reativado pela administração. Solicite a habilitação do seu acesso.'}</p><button className="btn" onClick={logout}>Sair</button></div></main>;
-  if(access.papel==='motoboy')return <main className="center"><div className="panel blocked"><h1>Olá, {access.nome}</h1><p>Utilize o aplicativo Tocou, Chegou para gerenciar sua disponibilidade e entregas.</p><button className="btn" onClick={logout}>Sair</button></div></main>;
+  if(!access||access.ativo!==true||!['adm','estabelecimento','motoboy','motoboy_proprio'].includes(access.papel))return <main className="center"><div className="panel blocked"><h1>Acesso não habilitado</h1><p>{error==='Sua senha foi redefinida. Entre novamente.'?error:error?'Não foi possível verificar as permissões.':'Seu cadastro precisa ser vinculado ou reativado pela administração. Solicite a habilitação do seu acesso.'}</p><button className="btn" onClick={logout}>Sair</button></div></main>;
+  if(['motoboy','motoboy_proprio'].includes(access.papel))return <Navigate replace to="/motoboy"/>;
   const admin=access.papel==='adm';
   return <Shell access={access}><Routes>{admin?<><Route path="/admin" element={<Dashboard access={access}/>}/><Route path="/admin/mapa" element={<Monitoring/>}/><Route path="/admin/estabelecimentos" element={<Registry key="est" type="estabelecimento"/>}/><Route path="/admin/estabelecimentos/novo" element={<RegistryForm key="est-new" type="estabelecimento" create/>}/><Route path="/admin/estabelecimentos/:id/tela/:tab?" element={<AdminStoreView/>}/><Route path="/admin/estabelecimentos/:id" element={<RegistryForm key="est-edit" type="estabelecimento"/>}/><Route path="/admin/motoboys" element={<Registry key="moto" type="motoboy"/>}/><Route path="/admin/motoboys/novo" element={<RegistryForm key="moto-new" type="motoboy" create/>}/><Route path="/admin/motoboys/:id" element={<RegistryForm key="moto-edit" type="motoboy"/>}/><Route path="/admin/entregas" element={<Deliveries access={access}/>}/><Route path="/admin/pedidos" element={<Orders access={access}/>}/><Route path="/admin/financeiro" element={<Finance access={access}/>}/><Route path="/admin/planos-cardapio" element={<AdminMenuPlans/>}/><Route path="/admin/clientes" element={<Customers key="admin-clientes" access={access}/>}/><Route path="/admin/configuracoes" element={<Rates/>}/><Route path="/admin/legado" element={<Legacy/>}/></>:<><Route path="/loja" element={<Dashboard access={access}/>}/><Route path="/loja/nova-entrega" element={<NewDelivery access={access}/>}/><Route path="/loja/pedidos" element={<Orders access={access}/>}/><Route path="/loja/entregas" element={<Deliveries access={access}/>}/><Route path="/loja/financeiro" element={<Finance access={access}/>}/><Route path="/loja/cardapio" element={<MenuManager access={access}/>}/><Route path="/loja/clientes" element={<Customers key="loja-clientes" access={access}/>}/><Route path="/loja/perfil" element={<StoreProfile access={access}/>}/></>}<Route path="*" element={<Navigate replace to={admin?'/admin':'/loja'}/>}/></Routes></Shell>
 }
-ReactDOM.createRoot(document.getElementById('root')).render(<ErrorBoundary><BrowserRouter><Routes><Route path="/" element={<Home/>}/><Route path="/cardapio/:slug" element={<PublicMenu/>}/><Route path="*" element={<App/>}/></Routes></BrowserRouter></ErrorBoundary>);
+if('serviceWorker'in navigator&&location.pathname.startsWith('/motoboy'))navigator.serviceWorker.register('/sw.js').catch(()=>{});
+ReactDOM.createRoot(document.getElementById('root')).render(<ErrorBoundary><BrowserRouter><Routes><Route path="/" element={<Home/>}/><Route path="/cardapio/:slug" element={<PublicMenu/>}/><Route path="/motoboy" element={<Motoboy/>}/><Route path="*" element={<App/>}/></Routes></BrowserRouter></ErrorBoundary>);

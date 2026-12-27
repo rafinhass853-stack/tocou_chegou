@@ -1,0 +1,11 @@
+.moto{max-width:560px;margin:0 auto;padding:16px 16px 96px;font-family:system-ui,sans-serif;color:#182339;background:#F5F7FA;min-height:100dvh;box-sizing:border-box}
+.moto-head{display:flex;justify-content:space-between;align-items:center;background:#101D33;color:#fff;border-radius:14px;padding:16px;margin-bottom:14px}
+.moto-head small{display:block;color:#BAC8DB;margin-top:4px}
+.moto-card{background:#fff;border:1px solid #E1E6ED;border-radius:14px;padding:18px;margin-bottom:14px;display:flex;flex-direction:column;gap:12px}
+.moto-amount{font-size:26px;color:#14734C}
+.moto-msg{background:#FFF2E1;color:#874900;border-radius:9px;padding:12px}
+.moto-install{width:100%;margin-bottom:14px}
+.moto input{border:1px solid #E1E6ED;border-radius:9px;padding:12px;font-size:16px}
+.moto-tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:#fff;border-top:1px solid #E1E6ED;padding-bottom:env(safe-area-inset-bottom)}
+.moto-tabs button{flex:1;background:none;border:0;padding:16px 4px;font-size:14px;color:#607089}
+.moto-tabs button.active{color:#182339;font-weight:800;border-top:3px solid #F5C400}

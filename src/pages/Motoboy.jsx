@@ -1,0 +1,52 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {useSession,logout,call,useRecords,brl,statusLabel} from '../services';
+import {Login} from './Auth';
+
+export function Motoboy(){
+  const {loading,user,access}=useSession();
+  const [tab,setTab]=useState('inicio'),[online,setOnline]=useState(false),[sharing,setSharing]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejected,setRejected]=useState([]),[proof,setProof]=useState(''),[install,setInstall]=useState(null);
+  const pos=useRef(null),watch=useRef(null),beat=useRef(null);
+  const proprio=access?.papel==='motoboy_proprio';
+  const offers=useRecords('ofertas','','criadoEm',50,online&&!proprio&&!!user);
+  const deliveries=useRecords('entregasMotoboy','motoboyUid',user?.uid||'x','criadoEm',100,!!user);
+  const ledger=useRecords('lancamentos','motoboyUid',user?.uid||'x','criadoEm',100,!!user&&!proprio);
+  const current=deliveries.items.find(x=>['aceita','coletada','em_transporte'].includes(x.status));
+  useEffect(()=>{const h=e=>{e.preventDefault();setInstall(e)};window.addEventListener('beforeinstallprompt',h);return()=>window.removeEventListener('beforeinstallprompt',h)},[]);
+  useEffect(()=>()=>{clearInterval(beat.current);if(watch.current!=null)navigator.geolocation?.clearWatch(watch.current)},[]);
+  async function run(fn){if(busy)return;setBusy(true);setMsg('');try{return await fn()}catch(e){setMsg(e.message)}finally{setBusy(false)}}
+  async function publish(){await call('atualizarPresenca',{online:true,compartilhar:sharing&&!!pos.current,...(pos.current||{})})}
+  async function goOnline(){await run(async()=>{await call('atualizarPresenca',{online:true,compartilhar:false});setOnline(true);beat.current=setInterval(()=>publish().catch(()=>{}),35000);if('Notification'in window&&Notification.permission==='default')Notification.requestPermission().catch(()=>{})})}
+  async function goOffline(){clearInterval(beat.current);if(watch.current!=null)navigator.geolocation?.clearWatch(watch.current);watch.current=null;pos.current=null;setSharing(false);setOnline(false);try{await call('atualizarPresenca',{online:false})}catch{}}
+  function share(){if(sharing){if(watch.current!=null)navigator.geolocation.clearWatch(watch.current);watch.current=null;pos.current=null;setSharing(false);run(()=>call('atualizarPresenca',{online:true,compartilhar:false}));return}
+    if(!navigator.geolocation){setMsg('GPS não disponível neste aparelho.');return}
+    watch.current=navigator.geolocation.watchPosition(p=>{pos.current={lat:p.coords.latitude,lng:p.coords.longitude}},()=>setMsg('Permissão de localização não concedida.'),{enableHighAccuracy:false,maximumAge:30000});
+    setSharing(true)}
+  if(loading)return <main className="moto"><p>Verificando acesso…</p></main>;
+  if(!user)return <Login/>;
+  if(!access||access.ativo!==true||!['motoboy','motoboy_proprio'].includes(access.papel))return <main className="moto"><section className="moto-card"><h1>Acesso não habilitado</h1><p>Solicite o vínculo da sua conta.</p><button className="btn" onClick={logout}>Sair</button></section></main>;
+  const next={aceita:'coletada',coletada:'em_transporte',em_transporte:'entregue'};
+  const nextLabel={aceita:'Confirmar coleta',coletada:'Iniciar transporte',em_transporte:'Confirmar entrega'};
+  return <main className="moto">
+    <header className="moto-head"><div><strong>Tocou, Chegou</strong><small>{access.nome}{proprio?' · entrega própria':''}</small></div><button className="btn secondary" onClick={async()=>{await goOffline();logout()}}>Sair</button></header>
+    {msg&&<p className="moto-msg" role="alert">{msg}</p>}
+    {install&&<button className="btn moto-install" onClick={async()=>{install.prompt();await install.userChoice;setInstall(null)}}>Instalar app na tela inicial</button>}
+    {tab==='inicio'&&<section className="moto-card"><h1>{online?'Disponível':'Indisponível'}</h1><p>{proprio?'Fique online para a loja acompanhar sua entrega.':'Fique online para receber ofertas.'}</p>
+      <button className="btn" disabled={busy} onClick={online?goOffline:goOnline}>{online?'Ficar offline':'Ficar online'}</button>
+      {online&&<button className="btn secondary" onClick={share}>{sharing?'Parar de compartilhar posição':'Compartilhar posição (GPS)'}</button>}
+      <p>{current?'Entrega em andamento: '+statusLabel[current.status]:'Sem entrega em andamento.'}</p>
+      <button className="btn secondary" onClick={()=>setTab(current?'entrega':'ofertas')}>{current?'Abrir entrega':'Ver ofertas'}</button></section>}
+    {tab==='ofertas'&&<section><h1>Ofertas</h1>{proprio?<p>Entrega própria: as entregas chegam direto da sua loja, sem ofertas.</p>:!online?<p>Ative a disponibilidade na tela Início.</p>:offers.items.filter(o=>!rejected.includes(o.id)).map(o=><article className="moto-card" key={o.id}><h2>{o.estabelecimentoNome}</h2><p>{o.cidade} · {o.distanciaMetros?(o.distanciaMetros/1000).toFixed(1)+' km · ':''}{o.paradas} parada(s)</p><p>Você recebe</p><strong className="moto-amount">{brl(o.repasseCentavos)}</strong>
+      <button className="btn" disabled={busy||!!current} onClick={()=>run(async()=>{await call('aceitarEntrega',{id:o.id});setTab('entrega')})}>Aceitar oferta</button>
+      <button className="btn secondary" onClick={()=>setRejected(x=>[...x,o.id])}>Recusar</button></article>)}
+      {online&&!proprio&&!offers.loading&&!offers.items.filter(o=>!rejected.includes(o.id)).length&&<p>Nenhuma oferta disponível.</p>}</section>}
+    {tab==='entrega'&&<section><h1>Entrega atual</h1>{!current?<p>Nenhuma entrega em andamento.</p>:<article className="moto-card"><h2>{statusLabel[current.status]}</h2><p><strong>Coleta:</strong> {current.coleta}</p>
+      {current.destinos?.map((x,i)=><p key={i}><strong>Destino {i+1}:</strong> {x}</p>)}
+      {current.observacoes&&<p>{current.observacoes}</p>}
+      {!proprio&&current.repasseCentavos!=null&&<><p>Você recebe</p><strong className="moto-amount">{brl(current.repasseCentavos)}</strong></>}
+      {current.status==='em_transporte'&&<input value={proof} onChange={e=>setProof(e.target.value)} placeholder="Confirmação da entrega" maxLength={250}/>}
+      <button className="btn" disabled={busy||(current.status==='em_transporte'&&proof.trim().length<3)} onClick={()=>run(async()=>{await call('avancarEntrega',{id:current.id,status:next[current.status],comprovacao:proof});setProof('')})}>{nextLabel[current.status]}</button></article>}</section>}
+    {tab==='historico'&&<section><h1>Histórico</h1>{!proprio&&<p>Repasses registrados: <strong>{brl(ledger.items.filter(x=>x.tipo==='repasse_a_pagar').reduce((s,x)=>s+(x.valorCentavos||0),0))}</strong></p>}
+      {deliveries.items.filter(x=>['entregue','cancelada'].includes(x.status)).map(r=><article className="moto-card" key={r.id}><h2>{r.estabelecimentoNome}</h2><p>{statusLabel[r.status]}</p>{!proprio&&r.repasseCentavos!=null&&<p>Você recebe: {brl(r.repasseCentavos)}</p>}</article>)}</section>}
+    <nav className="moto-tabs">{[['inicio','Início'],['ofertas','Ofertas'],['entrega','Entrega'],['historico','Histórico']].map(([k,l])=><button key={k} className={tab===k?'active':''} onClick={()=>setTab(k)}>{l}</button>)}</nav>
+  </main>;
+}
