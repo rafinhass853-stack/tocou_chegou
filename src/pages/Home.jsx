@@ -60,7 +60,7 @@ export function Home(){
   const shown=stores.filter(s=>(city==='Todas as cidades'||s.cidadeLoja===city)&&(cat==='Todas'||s.categoria===cat)&&(!q||norm([s.nome,s.categoria,s.cidadeLoja,s.descricao,...(s.produtos||[]).map(p=>p.nome+' '+p.categoria)].join(' ')).includes(q)));
   return <main className="home">
     <header className="home-hero">
-      <div className="home-top"><span className="home-brand"><Logo/></span></div>
+      <div className="home-top"><span className="home-brand"><Logo/></span><Link className="catalog-button compact" to="/cliente">Minha conta</Link></div>
       <h1>Pediu, tocou, chegou. 🛵</h1>
       <p>Cardápios com pedido direto no restaurante — sem mensalidade pra loja e pagamento direto pra ela.</p>
       <label className="home-search"><span aria-hidden="true">🔎</span><input type="search" aria-label="Buscar loja ou comida" placeholder="Buscar loja, pizza, açaí, lanche…" value={search} onChange={e=>setSearch(e.target.value)}/></label>
@@ -81,7 +81,7 @@ export function Home(){
           {s.capaUrl?<img className="store-cover" loading="lazy" decoding="async" alt="" src={s.capaUrl}/>:<div className="store-cover store-cover-fallback" aria-hidden="true">{iconFor(s.categoria)}</div>}
           <div className="store-body">
             {s.logoUrl?<img className="store-logo" loading="lazy" alt="" src={s.logoUrl}/>:<span className="store-logo store-logo-fallback" aria-hidden="true">{(s.nome||'L').trim().slice(0,2).toUpperCase()}</span>}
-            <div className="store-text"><h3>{s.nome}</h3><p>{iconFor(s.categoria)} {s.categoria} · {s.cidadeLoja}{s.total?<> · {s.total} itens</>:null}</p>{s.descricao&&<small>{s.descricao}</small>}</div>
+            <div className="store-text"><h3>{s.nome}</h3><p>{iconFor(s.categoria)} {s.categoria} · {s.cidadeLoja}{s.total?<> · {s.total} itens</>:null}{s.avaliacaoTotal>0?<> · ★ {s.avaliacaoMedia} ({s.avaliacaoTotal})</>:null}</p>{s.descricao&&<small>{s.descricao}</small>}</div>
             <span className="store-go" aria-hidden="true">›</span>
           </div>
         </Link>)}

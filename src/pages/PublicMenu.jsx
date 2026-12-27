@@ -3,7 +3,7 @@ import {useParams} from 'react-router-dom';
 import {call,brl,useAction,useDoc} from '../services';
 import {Button,Notice} from '../components/UI';
 import {AddressFields,ContactFields} from '../components/CustomerFields';
-import {AddressInput} from '../components/Maps';
+import {AddressInput,MapPanel} from '../components/Maps';
 import {paymentLabels,promotionActive,promotionFor,promotionTerms} from '../menuUtils';
 
 export function useMenuClock(){
@@ -45,14 +45,14 @@ function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
     [endereco,setEndereco]=useState(saved?.endereco||{texto:'',numero:'',complemento:'',lat:null,lng:null}),
     [formaPagamento,setFormaPagamento]=useState((menu.pagamentos||[])[0]||'pix'),[troco,setTroco]=useState(''),[observacoes,setObservacoes]=useState(''),
     [aceite,setAceite]=useState(false),[website,setWebsite]=useState(''),[quote,setQuote]=useState(null),[done,setDone]=useState(null),
-    [history,setHistory]=useState(()=>{try{return JSON.parse(localStorage.getItem('tc-pedidos-'+menu.slug)||'[]')}catch{return []}}),action=useAction();
+    [cupomCodigo,setCupomCodigo]=useState(''),[cupom,setCupom]=useState(null),[nota,setNota]=useState(5),[notaEntrega,setNotaEntrega]=useState(5),[comentario,setComentario]=useState(''),[history,setHistory]=useState(()=>{try{return JSON.parse(localStorage.getItem('tc-pedidos-'+menu.slug)||'[]')}catch{return []}}),action=useAction();
   const priceOf=x=>{const item=(x.tipo==='produto'?menu.produtos:menu.combos).find(i=>i.id===x.id);if(!item)return 0;return (promotionFor(promos,x.tipo,x.id,ms)?.precoCentavos||item.precoCentavos)+(item.adicionais||[]).filter(a=>(x.adicionais||[]).includes(a.id)).reduce((n,a)=>n+a.precoCentavos,0)};
   const subtotal=cartItems.reduce((n,x)=>n+priceOf(x)*x.quantidade,0);
   const taxaPedido=quote?.taxaPedidoCentavos??299,taxaEntrega=tipoEntrega==='retirada'?0:(quote?.taxaEntregaCentavos??null);
-  const total=taxaEntrega===null?null:subtotal+taxaEntrega+taxaPedido;
+  const desconto=cupom?.descontoCentavos||0;const total=taxaEntrega===null?null:subtotal-desconto+taxaEntrega+taxaPedido;
   const cotar=async()=>{const r=await action.run(()=>call('cotarPedidoPublico',{slug:menu.slug,tipoEntrega,endereco}),'Entrega calculada.');if(r)setQuote(r);return r};
   const submit=async e=>{e.preventDefault();
-    const r=await action.run(()=>call('criarPedidoPublico',{slug:menu.slug,requestId:crypto.randomUUID(),itens:cartItems,tipoEntrega,endereco,cliente:{nome,celular},formaPagamento,trocoParaCentavos:formaPagamento==='dinheiro'&&troco?Math.round(Number(troco.replace(',','.'))*100):0,observacoes,aceite,website}),'Pedido enviado ao restaurante!');
+    const r=await action.run(()=>call('criarPedidoPublico',{slug:menu.slug,requestId:crypto.randomUUID(),itens:cartItems,tipoEntrega,endereco,cliente:{nome,celular},formaPagamento,trocoParaCentavos:formaPagamento==='dinheiro'&&troco?Math.round(Number(troco.replace(',','.'))*100):0,observacoes,aceite,website,cupomCodigo:cupom?cupomCodigo.trim():''}),'Pedido enviado ao restaurante!');
     if(r?.ok){try{localStorage.setItem('tc-cliente-'+menu.slug,JSON.stringify({nome,celular,endereco}));const h=[{id:r.id,totalCentavos:r.totalCentavos,em:Date.now()},...history].slice(0,10);localStorage.setItem('tc-pedidos-'+menu.slug,JSON.stringify(h));setHistory(h)}catch{}
       if(['pix_online','debito_online','cartao_online'].includes(formaPagamento)){const pay=await action.run(()=>call('criarPagamentoOnline',{pedidoId:r.id,celular,metodo:formaPagamento}),'Pagamento gerado.');setDone({...r,pagamento:pay||null})}else setDone(r);
       clearCart()}
@@ -77,13 +77,23 @@ function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
       <label>Observações do pedido<textarea maxLength={300} value={observacoes} onChange={e=>setObservacoes(e.target.value)}/></label>
       <div className="honeypot" aria-hidden="true"><label>Site<input value={website} onChange={e=>setWebsite(e.target.value)} tabIndex={-1} autoComplete="off"/></label></div>
       <label className="check"><input type="checkbox" required checked={aceite} onChange={e=>setAceite(e.target.checked)}/> Autorizo salvar meu nome, celular e endereço para atendimento e próximas compras neste restaurante.</label>
-      <h3 className="checkout-step"><span>{tipoEntrega==='entrega'?4:3}</span> Resumo</h3><div className="cart-totals"><span>Produtos <strong>{brl(subtotal)}</strong></span><span>Entrega <strong>{taxaEntrega===null?'calcular':brl(taxaEntrega)}</strong></span><span>Taxa do pedido <strong>{brl(taxaPedido)}</strong></span><span>Total <strong>{total===null?'—':brl(total)}</strong></span></div>
+      <h3 className="checkout-step"><span>{tipoEntrega==='entrega'?4:3}</span> Resumo</h3><div className="form-grid"><label>Cupom de desconto (opcional)<input value={cupomCodigo} onChange={e=>{setCupomCodigo(e.target.value.toUpperCase());setCupom(null)}} placeholder="BEMVINDO10"/></label>
+      <button type="button" className="catalog-button compact" disabled={action.busy||!cupomCodigo.trim()} onClick={async()=>{const r=await action.run(()=>call('validarCupomPublico',{slug:menu.slug,codigo:cupomCodigo,subtotalCentavos:subtotal}));if(r?.ok){setCupom(r);action.setMessage({text:'Cupom aplicado: −'+brl(r.descontoCentavos)+' nos produtos.'})}}}>Aplicar cupom</button></div>
+      <div className="cart-totals"><span>Produtos <strong>{brl(subtotal)}</strong></span>{desconto>0&&<span>Cupom {cupom.codigo} <strong>−{brl(desconto)}</strong></span>}<span>Entrega <strong>{taxaEntrega===null?'calcular':brl(taxaEntrega)}</strong></span><span>Taxa do pedido <strong>{brl(taxaPedido)}</strong></span><span>Total <strong>{total===null?'—':brl(total)}</strong></span></div>
       <Notice message={action.message}/>
       <div className="toolbar">{tipoEntrega==='entrega'&&taxaEntrega===null&&<button type="button" className="catalog-button" disabled={action.busy} onClick={cotar}>Calcular entrega</button>}
       <button className="catalog-button" disabled={action.busy||!aceite||total===null}>{action.busy?'Enviando…':'Enviar pedido'}</button></div>
       <small>Pagamento direto ao restaurante. Não informe dados de cartão.</small>
     </form>}
-    {history.length>0&&<div><h3>Meus pedidos neste restaurante</h3><h3 className="checkout-step"><span>1</span> Seus itens</h3><ul className="cart-list">{history.map(h=><li key={h.id}><span>#{h.id.slice(-8)} · {brl(h.totalCentavos)}</span><button type="button" className="catalog-button compact" disabled={action.busy||!celular} onClick={()=>checkStatus(h)}>Ver status</button></li>)}</ul>{!celular&&<small>Informe seu celular acima para consultar o status.</small>}{track&&<div className="order-timeline"><h3>Acompanhamento</h3>{track.timeline?.map(e=><p key={e.status} className={e.concluida?'done':''}>{e.concluida?'✓':'○'} {{novo:'Pedido recebido',aceito:'Aceito pela loja',preparando:'Em preparo',pronto:'Pronto',saiu_para_entrega:'Saiu para entrega',entregue:'Entregue'}[e.status]}{e.em?' · '+new Date(e.em).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):''}</p>)}{track.codigoEntrega&&<p><strong>PIN de entrega: {track.codigoEntrega}</strong> — informe só ao receber.</p>}</div>}</div>}
+    {history.length>0&&<div><h3>Meus pedidos neste restaurante</h3><h3 className="checkout-step"><span>1</span> Seus itens</h3><ul className="cart-list">{history.map(h=><li key={h.id}><span>#{h.id.slice(-8)} · {brl(h.totalCentavos)}</span><button type="button" className="catalog-button compact" disabled={action.busy||!celular} onClick={()=>checkStatus(h)}>Ver status</button></li>)}</ul>{!celular&&<small>Informe seu celular acima para consultar o status.</small>}{track&&<div className="order-timeline"><h3>Acompanhamento</h3>{track.timeline?.map(e=><p key={e.status} className={e.concluida?'done':''}>{e.concluida?'✓':'○'} {{novo:'Pedido recebido',aceito:'Aceito pela loja',preparando:'Em preparo',pronto:'Pronto',saiu_para_entrega:'Saiu para entrega',entregue:'Entregue'}[e.status]}{e.em?' · '+new Date(e.em).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):''}</p>)}{track.codigoEntrega&&<p><strong>PIN de entrega: {track.codigoEntrega}</strong> — informe só ao receber.</p>}
+      {track.motoboyLocal&&<><h4>Motoboy a caminho (posição aproximada)</h4><MapPanel height={260} presence={[track.motoboyLocal]} establishments={track.lojaLocal?[{nome:menu.nome,cerca:{...track.lojaLocal,raio:80}}]:[]} draft={track.destinoLocal?{...track.destinoLocal,raio:60}:null}/><small>Posição atualizada há instantes; some quando ficar antiga.</small></>}
+      {track.temFotoEntrega&&track.entregaId&&<button type="button" className="catalog-button compact" disabled={action.busy} onClick={async()=>{const r=await action.run(()=>call('obterFotoEntrega',{id:track.entregaId,celular}));if(r?.url)window.open(r.url,'_blank')}}>Ver foto da entrega</button>}
+      {track.status==='entregue'&&!track.avaliado&&<div><h4>Avalie seu pedido</h4>
+        <label>Loja <select value={nota} onChange={e=>setNota(Number(e.target.value))}>{[5,4,3,2,1].map(n=><option key={n} value={n}>{'★'.repeat(n)} ({n})</option>)}</select></label>
+        <label>Entrega <select value={notaEntrega} onChange={e=>setNotaEntrega(Number(e.target.value))}>{[5,4,3,2,1].map(n=><option key={n} value={n}>{'★'.repeat(n)} ({n})</option>)}</select></label>
+        <label>Comentário (opcional)<input maxLength={300} value={comentario} onChange={e=>setComentario(e.target.value)}/></label>
+        <button type="button" className="catalog-button compact" disabled={action.busy} onClick={async()=>{const r=await action.run(()=>call('avaliarPedidoPublico',{id:track.id,celular,nota,notaEntrega,comentario}));if(r?.ok)setTrack({...track,avaliado:true})}}>Enviar avaliação</button></div>}
+      {track.avaliado&&<p>✓ Avaliação registrada. Obrigado!</p>}</div>}</div>}
   </section>;
 }
 export function CatalogView({menu,preview=false}){
@@ -105,7 +115,7 @@ export function CatalogView({menu,preview=false}){
   return <main className="catalog" style={{'--catalog-accent':accent,'--catalog-on-accent':accentText(accent)}}>
     <header className="catalog-hero">
       {menu.capaUrl&&<img className="catalog-cover" src={menu.capaUrl} alt="" fetchPriority="high"/>}
-      <div className="catalog-hero-shade"/><div className="catalog-brand"><div className="catalog-logo">{menu.logoUrl?<img src={menu.logoUrl} alt=""/>:<Initial name={menu.nome}/>}</div><div><span className="catalog-kicker">Cardápio digital</span><h1>{menu.nome}</h1>{menu.descricao&&<p>{menu.descricao}</p>}</div></div>
+      <div className="catalog-hero-shade"/><div className="catalog-brand"><div className="catalog-logo">{menu.logoUrl?<img src={menu.logoUrl} alt=""/>:<Initial name={menu.nome}/>}</div><div><span className="catalog-kicker">Cardápio digital</span><h1>{menu.nome}</h1>{menu.descricao&&<p>{menu.descricao}</p>}{menu.avaliacaoTotal>0&&<p>★ {menu.avaliacaoMedia} · {menu.avaliacaoTotal} avaliação(ões)</p>}</div></div>
     </header>
     <div className="catalog-inner">
       <div className="catalog-meta">{(menu.pagamentos||[]).length>0&&<div><strong>Formas de pagamento</strong><div className="payment-chips">{menu.pagamentos.map(p=><span key={p}>{paymentLabels[p]}</span>)}</div></div>}{menu.contato&&<a className="catalog-contact" href={preview?undefined:'tel:+'+menu.contato}>Contato do restaurante</a>}{menu.cadastroClientes&&!preview&&<a className="catalog-button compact" href="#cadastro">Fazer cadastro</a>}</div>

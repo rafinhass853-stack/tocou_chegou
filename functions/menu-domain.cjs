@@ -134,3 +134,27 @@ module.exports.localNow=localNow;module.exports.promotionActive=promotionActive;
 
 function openNow(horario,ms=Date.now()){if(!horario)return{aberto:true};if(horario.pausado===true)return{aberto:false,motivo:horario.mensagemPausa||'Loja pausada no momento.'};const dias=horario.dias||[];if(!dias.length)return{aberto:true};const n=localNow(ms),d=dias.find(x=>x.dia===n.day);if(!d||!d.abre)return{aberto:false,motivo:'Fechado hoje.'};const dentro=d.abre<d.fecha?(n.time>=d.abre&&n.time<d.fecha):(n.time>=d.abre||n.time<d.fecha);return{aberto:dentro,motivo:dentro?'':'Fora do horário de funcionamento ('+d.abre+'–'+d.fecha+').'}}
 module.exports.openNow=openNow;
+
+// Cupom: quem cria define o escopo (loja = só aquela loja; plataforma = ADM, todas).
+function coupon(raw){
+  check(raw&&typeof raw==='object','Cupom inválido.');
+  const codigo=str(raw.codigo,24,'Código do cupom',true).toUpperCase().replace(/\s+/g,'');
+  check(/^[A-Z0-9][A-Z0-9-]{2,23}$/.test(codigo),'Código de 3 a 24 letras, números e hífens.');
+  check(['loja','plataforma'].includes(raw.escopo),'Escopo do cupom inválido.');
+  check(['percentual','fixo'].includes(raw.tipo),'Tipo de desconto inválido.');
+  const valor=raw.tipo==='percentual'?Number(raw.valor):raw.valorCentavos;
+  check(raw.tipo==='percentual'?(Number.isInteger(valor)&&valor>=1&&valor<=90):(Number.isSafeInteger(valor)&&valor>0&&valor<=1000000),'Valor do desconto inválido.');
+  const minimoCentavos=raw.minimoCentavos||0;check(Number.isSafeInteger(minimoCentavos)&&minimoCentavos>=0&&minimoCentavos<=10000000,'Pedido mínimo inválido.');
+  const limiteUso=raw.limiteUso||0;check(Number.isSafeInteger(limiteUso)&&limiteUso>=0&&limiteUso<=100000,'Limite de uso inválido.');
+  const inicio=validDate(raw.inicio),fim=validDate(raw.fim);check(!inicio||!fim||inicio<=fim,'Validade do cupom inválida.');
+  return {codigo,escopo:raw.escopo,tipo:raw.tipo,valor,minimoCentavos,limiteUso,inicio,fim,ativo:raw.ativo!==false,descricao:str(raw.descricao,160,'Descrição do cupom')};
+}
+function couponDiscount(c,subtotalCentavos,ms=Date.now()){
+  check(c&&c.ativo===true,'Cupom indisponível.');
+  const n=localNow(ms);check((!c.inicio||n.date>=c.inicio)&&(!c.fim||n.date<=c.fim),'Cupom fora da validade.');
+  check(subtotalCentavos>=(c.minimoCentavos||0),'Pedido mínimo do cupom não atingido.');
+  check(!c.limiteUso||(c.usos||0)<c.limiteUso,'Cupom esgotado.');
+  const desconto=c.tipo==='percentual'?Math.floor(subtotalCentavos*c.valor/100):Math.min(c.valor,subtotalCentavos);
+  return Math.min(desconto,subtotalCentavos);
+}
+module.exports.coupon=coupon;module.exports.couponDiscount=couponDiscount;

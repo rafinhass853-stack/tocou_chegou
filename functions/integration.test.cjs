@@ -230,3 +230,28 @@ test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1
   assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'entregue');
   assert.equal((await db.doc('lancamentos/repasse_'+atrib.id).get()).exists,false);
 });
+
+test('cupons loja/plataforma, conta cliente e avaliação',async()=>{
+  const prefix='fase-'+Date.now(),store=prefix+'-store',shopUid=prefix+'-shop',adminUid=prefix+'-admin';
+  const set=(c,i,d)=>db.collection(c).doc(i).set(d);
+  await set('acessos',shopUid,{papel:'estabelecimento',ativo:true,entidadeId:store});
+  await set('acessos',adminUid,{papel:'adm',ativo:true});
+  await set('estabelecimentos',store,{nome:'Loja Fase',endereco:'Rua Teste, 1',cidade:'São Carlos/SP',ativo:true,slug:'loja-fase-'+prefix.slice(-6)});
+  const slug='loja-fase-'+prefix.slice(-6);
+  await set('cardapiosPublicos',slug,{publicado:true,vitrine:true,estabelecimentoId:store,nome:'Loja Fase',slug,pagamentos:['pix'],produtos:[{id:'prod1234',nome:'Bolo',categoria:'Doces',precoCentavos:1000}],combos:[],promocoes:[]});
+  // loja não cria cupom plataforma; cria o dela. ADM cria plataforma.
+  await assert.rejects(f.salvarCupom.run(req(shopUid,{cupom:{codigo:'GERAL10',escopo:'plataforma',tipo:'percentual',valor:10}})),/própria loja/);
+  await f.salvarCupom.run(req(shopUid,{cupom:{codigo:'LOJA10',escopo:'loja',tipo:'percentual',valor:10,limiteUso:1}}));
+  await f.salvarCupom.run(req(adminUid,{cupom:{codigo:'GERAL5',escopo:'plataforma',tipo:'fixo',valorCentavos:500}},true));
+  const v=await f.validarCupomPublico.run({data:{slug,codigo:'LOJA10',subtotalCentavos:2000}});
+  assert.equal(v.descontoCentavos,200);
+  const order=await f.criarPedidoPublico.run({data:{slug,requestId:'fase-pedido-01',aceite:true,tipoEntrega:'retirada',formaPagamento:'pix',cliente:{nome:'Cliente Teste',celular:'(16) 99999-0001'},itens:[{tipo:'produto',id:'prod1234',quantidade:2}],cupomCodigo:'GERAL5'}});
+  assert.equal(order.descontoCentavos,500);assert.equal(order.totalCentavos,2000-500+299);
+  await db.doc('pedidos/'+order.id).update({status:'entregue'});
+  await f.avaliarPedidoPublico.run({data:{id:order.id,celular:'(16) 99999-0001',nota:5,notaEntrega:4,comentario:'Ótimo'}});
+  await assert.rejects(f.avaliarPedidoPublico.run({data:{id:order.id,celular:'(16) 99999-0001',nota:5}}),/já foi avaliado/);
+  assert.equal((await db.doc('cardapiosPublicos/'+slug).get()).data().avaliacaoMedia,5);
+  const email='cliente-'+prefix+'@example.com';
+  await f.cadastrarContaCliente.run({data:{nome:'Cliente Conta',email,celular:'(16) 99999-0002',senha:'Senha-Cliente-123',aceite:true}});
+  await assert.rejects(f.cadastrarContaCliente.run({data:{nome:'Cliente Conta',email,celular:'(16) 99999-0002',senha:'Senha-Cliente-123',aceite:true}}),/já tem conta/);
+});

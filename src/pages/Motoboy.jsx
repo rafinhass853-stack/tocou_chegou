@@ -5,7 +5,7 @@ import {LogoMark} from '../components/Logo';
 
 export function Motoboy(){
   const {loading,user,access}=useSession();
-  const [tab,setTab]=useState('inicio'),[online,setOnline]=useState(false),[sharing,setSharing]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejected,setRejected]=useState([]),[proof,setProof]=useState(''),[install,setInstall]=useState(null);
+  const [tab,setTab]=useState('inicio'),[online,setOnline]=useState(false),[sharing,setSharing]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejected,setRejected]=useState([]),[proof,setProof]=useState(''),[foto,setFoto]=useState(null),[install,setInstall]=useState(null);
   const pos=useRef(null),watch=useRef(null),beat=useRef(null);
   const proprio=access?.papel==='motoboy_proprio';
   const offers=useRecords('ofertas','','','criadoEm',50,online&&!proprio&&!!user);
@@ -45,8 +45,9 @@ export function Motoboy(){
       {current.destinos?.map((x,i)=><div className="moto-stop" key={i}><p><strong>Destino {i+1}:</strong> {x}</p><a className="btn secondary" href={mapsUrl(x)} target="_blank" rel="noreferrer">Abrir destino {i+1} no mapa</a></div>)}
       {current.observacoes&&<p>{current.observacoes}</p>}
       {!proprio&&current.repasseCentavos!=null&&<><p>Você recebe</p><strong className="moto-amount">{brl(current.repasseCentavos)}</strong></>}
-      {current.status==='em_transporte'&&<input value={proof} onChange={e=>setProof(e.target.value)} placeholder="PIN do cliente ou confirmação da entrega" maxLength={250}/>}
-      <button className="btn" disabled={busy||(current.status==='em_transporte'&&proof.trim().length<3)} onClick={()=>run(async()=>{await call('avancarEntrega',{id:current.id,status:next[current.status],comprovacao:proof,codigoEntrega:/^\d{4}$/.test(proof.trim())?proof.trim():''});setProof('')})}>{nextLabel[current.status]}</button></article>}</section>}
+      {current.status==='em_transporte'&&<><input value={proof} onChange={e=>setProof(e.target.value)} placeholder="PIN do cliente ou confirmação da entrega" maxLength={250}/>
+      <label>Foto de comprovação da entrega (opcional)<input type="file" accept="image/jpeg,image/webp" capture="environment" onChange={e=>{const f=e.target.files?.[0];if(!f){setFoto(null);return}const r=new FileReader();r.onload=()=>setFoto({base64:String(r.result),mime:f.type});r.readAsDataURL(f)}}/></label>{foto&&<small>Foto pronta para enviar com a confirmação.</small>}</>}
+      <button className="btn" disabled={busy||(current.status==='em_transporte'&&proof.trim().length<3)} onClick={()=>run(async()=>{await call('avancarEntrega',{id:current.id,status:next[current.status],comprovacao:proof,codigoEntrega:/^\d{4}$/.test(proof.trim())?proof.trim():'',...(foto&&next[current.status]==='entregue'?{fotoBase64:foto.base64,fotoMime:foto.mime}:{})});setProof('');setFoto(null)})}>{nextLabel[current.status]}</button></article>}</section>}
     {tab==='historico'&&<section><h1>Histórico</h1>{!proprio&&<p>Repasses: <strong>{brl(repasses.items.reduce((s,x)=>s+(x.valorCentavos||0),0))}</strong> · pendentes {brl(repasses.items.filter(x=>x.status==='pendente').reduce((s,x)=>s+(x.valorCentavos||0),0))} · enviados {brl(repasses.items.filter(x=>['enviado','pago'].includes(x.status)).reduce((s,x)=>s+(x.valorCentavos||0),0))} (Pix na sua chave cadastrada)</p>}
       {deliveries.items.filter(x=>['entregue','cancelada'].includes(x.status)).map(r=><article className="moto-card" key={r.id}><h2>{r.estabelecimentoNome}</h2><p>{statusLabel[r.status]}</p>{!proprio&&r.repasseCentavos!=null&&<p>Você recebe: {brl(r.repasseCentavos)}</p>}</article>)}</section>}
     <nav className="moto-tabs">{[['inicio','Início'],['ofertas','Ofertas'],['entrega','Entrega'],['historico','Histórico']].map(([k,l])=><button key={k} className={tab===k?'active':''} onClick={()=>setTab(k)}>{l}</button>)}</nav>

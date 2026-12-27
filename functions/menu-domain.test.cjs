@@ -41,3 +41,11 @@ test('pedido usa preço do servidor e promoção ativa',()=>{
 });
 
 test('esgotado, adicionais e horário',()=>{const m=M.menu({nome:'Loja',slug:'loja-teste',cor:'#123456',pagamentos:['pix'],produtos:[{id:'prod1234',nome:'Pizza',categoria:'Pizzas',precoCentavos:5000,ativo:true,esgotado:false,adicionais:[{id:'adic1234',nome:'Queijo',precoCentavos:800,ativo:true}]}],combos:[],promocoes:[],horario:{pausado:true,mensagemPausa:'Volto já',dias:[]}});a.equal(M.openNow(m.horario).aberto,false);const pub=M.projection(m,new Map());const o=M.orderItems(pub,[{tipo:'produto',id:'prod1234',quantidade:2,adicionais:['adic1234']}]);a.equal(o.subtotalCentavos,11600);pub.produtos[0].esgotado=true;a.throws(()=>M.orderItems(pub,[{tipo:'produto',id:'prod1234',quantidade:1}]),/esgotado/i)});
+
+test('cupom valida escopo, validade, mínimo, limite e desconto no servidor',()=>{
+ const c=M.coupon({codigo:' bem10 ',escopo:'loja',tipo:'percentual',valor:10,minimoCentavos:3000,limiteUso:5});
+ a.equal(c.codigo,'BEM10');a.equal(M.couponDiscount(c,5000),500);
+ a.throws(()=>M.couponDiscount(c,2000),/mínimo/);a.throws(()=>M.couponDiscount({...c,usos:5},5000),/esgotado/);
+ a.equal(M.couponDiscount(M.coupon({codigo:'FIXO5',escopo:'plataforma',tipo:'fixo',valorCentavos:500}),300),300);
+ a.throws(()=>M.coupon({codigo:'X',escopo:'loja',tipo:'percentual',valor:10}));
+});

@@ -25,6 +25,7 @@ async function role(request,allowed){
   if(a.loginEmail)need(request.auth.token.email===a.loginEmail,'Credencial de acesso divergente. Procure a administração.','permission-denied');
   if(a.senhaRedefinidaEmSeg!=null)need(Number(request.auth.token.auth_time)>=a.senhaRedefinidaEmSeg,'Entre novamente com sua nova senha.','unauthenticated');
   if(a.papel==='adm')need(request.auth.token.admin===true,'Atualize sua sessão administrativa.','permission-denied');
+  else if(a.papel==='cliente'){const entity=(await ref('clientesConta',uid).get()).data();need(entity?.ativo===true,'Conta suspensa.','permission-denied')}
   else {const entity=(await ref(coll(a.papel),a.entidadeId).get()).data();need(entity?.ativo===true,'Cadastro suspenso. Procure a administração.','permission-denied')}
   return {...a,uid};
 }
@@ -338,6 +339,14 @@ exports.aceitarEntrega=op(['motoboy'],async(a,d)=>{
 });
 exports.avancarEntrega=op(['motoboy','motoboy_proprio'],async(a,d)=>{
   const rRef=ref('entregas',id(d.id)),mRef=ref(coll(a.papel),a.entidadeId);
+  let fotoEntrega=null;
+  if(d.status==='entregue'&&d.fotoBase64){
+    const before=(await rRef.get()).data();need(before?.motoboyUid===a.uid,'Entrega não autorizada.','permission-denied');
+    let img;try{img=M.imageData(String(d.fotoBase64).replace(/^data:[^;]+;base64,/,''),d.fotoMime||'image/jpeg')}catch(e){err(e.message)}
+    const path='entregas/'+rRef.id+'/comprovacao.'+img.ext;
+    await getStorage().bucket(process.env.GCLOUD_PROJECT==='demo-tocou-chegou'?'demo-tocou-chegou.appspot.com':'tocouchegou.firebasestorage.app').file(path).save(img.buffer,{resumable:false,metadata:{contentType:img.mime,contentDisposition:'attachment',cacheControl:'private,no-store'}});
+    fotoEntrega={path,mime:img.mime,bytes:img.buffer.length,em:Timestamp.now()};
+  }
   return db.runTransaction(async tx=>{
     const r=(await tx.get(rRef)).data(),m=(await tx.get(mRef)).data(),fin=(await tx.get(ref('entregasFinanceiro',rRef.id))).data()||r;
     need(r?.motoboyUid===a.uid&&m?.ativo===true,'Entrega não autorizada.','permission-denied');
@@ -346,7 +355,7 @@ exports.avancarEntrega=op(['motoboy','motoboy_proprio'],async(a,d)=>{
     const update={status:d.status,eventos:FieldValue.arrayUnion(evento(d.status)),atualizadoEm:now()};
     if(d.status==='entregue'){
       const comprovacao=D.clean(d.comprovacao,250);need(comprovacao.length>=3,'Registre a confirmação de entrega.');if(r.pedidoId){const ped=(await tx.get(ref('pedidos',r.pedidoId))).data();if(ped?.codigoEntrega&&d.codigoEntrega)need(String(d.codigoEntrega)===String(ped.codigoEntrega),'PIN de entrega incorreto.','permission-denied');update.pinConfirmado=!!(ped?.codigoEntrega&&String(d.codigoEntrega)===String(ped.codigoEntrega))}
-      update.entregueEm=now();update.comprovacao=comprovacao;
+      update.entregueEm=now();update.comprovacao=comprovacao;if(fotoEntrega)update.fotoEntrega=fotoEntrega;
       tx.update(mRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
       if(r.tipo!=='propria'){tx.create(ref('lancamentos','repasse_'+rRef.id),{tipo:'repasse_a_pagar',estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,criadoEm:now()});tx.create(ref('repassesMotoboy',rRef.id),{estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,motoboyId:a.entidadeId,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,status:'pendente',criadoEm:now(),atualizadoEm:now()});
       tx.create(ref('lancamentos','taxa_'+rRef.id),{tipo:'taxa_plataforma',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:fin.taxaCentavos,criadoEm:now()});if(!r.pedidoId){const B=require('./billing-domain.cjs');tx.set(ref('cobrancasPlataforma','entrega_'+rRef.id),{estabelecimentoId:r.estabelecimentoId,estabelecimentoNome:r.estabelecimentoNome||'',entregaId:rRef.id,tipo:'entrega',taxaPedidoCentavos:0,taxaEntregaPlataformaCentavos:fin.taxaCentavos,totalCentavos:fin.taxaCentavos,periodo:B.periodKey(),status:'aberta',criadoEm:now(),atualizadoEm:now()})}}
@@ -487,8 +496,36 @@ exports.atribuirMotoboyProprio=op(['estabelecimento','adm'],async(a,d)=>{
   });
 });
 
+
+// Push real: FCM web (loja/cliente/motoboy PWA) e Expo (app). Sem token, nada quebra.
+async function pushTo(uids,title,body,url='/'){
+  try{
+    const list=[...new Set((uids||[]).filter(Boolean))];if(!list.length)return;
+    const toks=await Promise.all(list.map(u=>ref('pushTokens',u).get()));
+    const fcm=toks.filter(t=>t.exists&&t.data().tipo!=='expo').map(t=>t.data().token);
+    const expo=toks.filter(t=>t.exists&&t.data().tipo==='expo').map(t=>({to:t.data().token,title,body,sound:'default'}));
+    if(fcm.length){const {getMessaging}=require('firebase-admin/messaging');await getMessaging().sendEachForMulticast({tokens:fcm,notification:{title,body},webpush:{fcmOptions:{link:url}}}).catch(()=>{})}
+    if(expo.length)await fetch('https://exp.host/--/api/v2/push/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(expo),signal:AbortSignal.timeout(8000)}).catch(()=>{});
+  }catch(_){}
+}
+// Foto de comprovação da entrega: motoboy envia, arquivo privado no Storage.
+const M=require('./menu-domain.cjs');
+exports.obterFotoEntrega=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
+  const d=request.data||{},r=(await ref('entregas',id(d.id)).get()).data();
+  need(r?.fotoEntrega?.path,'Foto de entrega não disponível.','not-found');
+  let allowed=false;
+  if(request.auth){const a=(await ref('acessos',request.auth.uid).get()).data();
+    allowed=a?.ativo===true&&(a.papel==='adm'&&request.auth.token.admin===true||a.papel==='estabelecimento'&&a.entidadeId===r.estabelecimentoId||r.motoboyUid===request.auth.uid||(r.pedidoId&&a.papel==='cliente'));}
+  if(!allowed&&r.pedidoId&&d.celular){const M2=M;const cel=(()=>{try{return M2.normalizeContact('telefone',d.celular)}catch{return ''}})();const ped=(await ref('pedidos',r.pedidoId).get()).data();allowed=!!cel&&ped?.cliente?.celular===cel;}
+  need(allowed,'Foto não autorizada.','permission-denied');
+  const bucket=getStorage().bucket(process.env.GCLOUD_PROJECT==='demo-tocou-chegou'?'demo-tocou-chegou.appspot.com':'tocouchegou.firebasestorage.app');
+  const [url]=await bucket.file(r.fotoEntrega.path).getSignedUrl({action:'read',version:'v4',expires:Date.now()+10*60*1000});
+  return {url,expiraEm:Date.now()+10*60*1000};
+});
+
 Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit}));
-Object.assign(exports,require("./orders.cjs")({db,ref,now,need,id,op,audit,readRates,routeMeters}));
+Object.assign(exports,require("./orders.cjs")({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo}));
+Object.assign(exports,require("./customer.cjs")({db,ref,now,need,id,op,audit,auth}));
 Object.assign(exports,require("./billing.cjs")({db,ref,now,need,id,op,admin,audit}));
 // Porta temporária encerrada: responde 404 (excluir a função exige --force no deploy).
 exports.diagMotoboyTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
