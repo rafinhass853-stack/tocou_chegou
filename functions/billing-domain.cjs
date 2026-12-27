@@ -16,4 +16,17 @@ function grossUp(baseCentavos,metodo,g=defaultGateway){
   return {totalCentavos:total,taxaGatewayCentavos:total-baseCentavos};
 }
 function periodKey(ms=Date.now()){const d=new Date(ms-3*3600000);return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')}
-module.exports={defaultGateway,gatewayValid,platformFeeCents,grossUp,periodKey};
+const money=c=>(c/100).toFixed(2);
+// API de Orders (Checkout Pro): Preferences descontinuada. Split via
+// marketplace_fee com token OAuth da loja; retorno em config.online.
+function mpOrderBody({pedidoId,totalCentavos,marketplaceFeeCentavos,metodo,email,baseUrl='https://tocouchegou.web.app'}){
+  const excl={pix_online:['credit_card','debit_card','ticket','atm','prepaid_card','account_money','wallet'],debito_online:['credit_card','bank_transfer','ticket','atm','prepaid_card','account_money','wallet'],cartao_online:['debit_card','bank_transfer','ticket','atm','prepaid_card','account_money','wallet']}[metodo];
+  if(!excl)throw Error('Método online inválido.');
+  return {type:'online',processing_mode:'manual',capture_mode:'automatic_async',total_amount:money(totalCentavos),external_reference:pedidoId,marketplace_fee:money(marketplaceFeeCentavos),expiration_time:'P1D',description:'Pedido Tocou, Chegou',payer:{email},items:[{title:'Pedido Tocou, Chegou #'+String(pedidoId).slice(-8),quantity:1,unit_price:money(totalCentavos)}],config:{online:{success_url:baseUrl+'/',failure_url:baseUrl+'/',pending_url:baseUrl+'/',auto_return:'approved'},payment_method:{not_allowed_types:excl,max_installments:1}}};
+}
+function mpOrderPaid(order,totalCentavos){
+  if(!order)return false;
+  const paid=Math.round(Number(order.total_paid_amount||0)*100);
+  return (order.status==='processed'||order.status_detail==='accredited')&&paid>=totalCentavos&&Math.round(Number(order.total_amount||0)*100)===totalCentavos;
+}
+module.exports={defaultGateway,gatewayValid,platformFeeCents,grossUp,periodKey,mpOrderBody,mpOrderPaid};

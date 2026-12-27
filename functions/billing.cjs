@@ -2,8 +2,10 @@ const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
 const D=require('./domain.cjs'),B=require('./billing-domain.cjs'),M=require('./menu-domain.cjs');
 const {timingSafeEqual,createHmac,randomBytes,createHash}=require('node:crypto');
-// Mercado Pago (escolhido por Rafael): OAuth por loja, Checkout Pro com
-// marketplace_fee = taxa plataforma + taxa gateway repassada (gross-up).
+// Mercado Pago (escolhido por Rafael): OAuth por loja, API de Orders
+// (Checkout Pro; Preferences descontinuada) com marketplace_fee =
+// taxa plataforma + taxa gateway repassada (gross-up). Webhook: evento
+// Order configurado no painel MP apontando para webhookMercadoPago.
 // Pix/débito/crédito, sem dinheiro/boleto. Asaas mantido como opção.
 // Credenciais SOMENTE em Secrets/env: MP_ACCESS_TOKEN (plataforma),
 // MP_CLIENT_ID, MP_CLIENT_SECRET, MP_WEBHOOK_SECRET, MP_REDIRECT_URI.
@@ -110,11 +112,12 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       if(g.gateway==='mercadopago'){
         const cred=(await ref('pagamentosCredenciaisLoja',p.estabelecimentoId).get()).data();
         need(cred?.mpAccessToken,'Loja ainda não conectou o Mercado Pago.','failed-precondition');
-        const excl={pix_online:['credit_card','debit_card','ticket','atm','prepaid_card','account_money'],debito_online:['credit_card','bank_transfer','ticket','atm','prepaid_card','account_money'],cartao_online:['debit_card','bank_transfer','ticket','atm','prepaid_card','account_money']}[d.metodo];
-        const pref=await mp('/checkout/preferences',{items:[{title:'Pedido Tocou, Chegou #'+pRef.id.slice(-8),quantity:1,currency_id:'BRL',unit_price:totalCentavos/100}],external_reference:pRef.id,marketplace_fee:(taxaPlataforma+taxaGatewayCentavos)/100,payment_methods:{excluded_payment_types:excl.map(id=>({id})),installments:1},notification_url:process.env.MP_WEBHOOK_URL||undefined,back_urls:{success:'https://tocouchegou.web.app/',failure:'https://tocouchegou.web.app/',pending:'https://tocouchegou.web.app/'},auto_return:'approved'},cred.mpAccessToken);
-        await payRef.set({pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,metodo:d.metodo,gateway:'mercadopago',gatewayId:String(pref.id),invoiceUrl:pref.init_point||pref.sandbox_init_point||'',totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'pendente',criadoEm:now(),atualizadoEm:now()});
+        const email=D.emailValid(D.clean(d.email,254).toLowerCase())?D.clean(d.email,254).toLowerCase():'cliente'+celular+'@tocouchegou.com';
+        const order=await mp('/v1/orders',B.mpOrderBody({pedidoId:pRef.id,totalCentavos,marketplaceFeeCentavos:taxaPlataforma+taxaGatewayCentavos,metodo:d.metodo,email}),cred.mpAccessToken,payRef.id);
+        need(order.id&&order.checkout_url,'Mercado Pago não gerou o checkout.','failed-precondition');
+        await payRef.set({pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,metodo:d.metodo,gateway:'mercadopago',api:'orders',gatewayId:String(order.id),invoiceUrl:order.checkout_url,totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'pendente',criadoEm:now(),atualizadoEm:now()});
         await pRef.update({pagamentoOnline:{metodo:d.metodo,status:'pendente',totalCentavos,taxaGatewayCentavos},atualizadoEm:now()});
-        return {ok:true,invoiceUrl:pref.init_point||pref.sandbox_init_point||'',totalCentavos,taxaGatewayCentavos};
+        return {ok:true,invoiceUrl:order.checkout_url,totalCentavos,taxaGatewayCentavos};
       }
       const customer=await asaas('/customers',{name:p.cliente.nome,mobilePhone:celular,externalReference:p.clienteId||pRef.id});
       const payment=await asaas('/payments',{customer:customer.id,billingType:d.metodo==='pix_online'?'PIX':'CREDIT_CARD',value:totalCentavos/100,dueDate:new Date(Date.now()+86400000).toISOString().slice(0,10),description:'Pedido Tocou, Chegou #'+pRef.id.slice(-8),externalReference:pRef.id,split:[{walletId:store.asaasWalletId,fixedValue:parteLoja/100}]});
@@ -147,20 +150,21 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     }catch(_){return res.status(500).json({erro:'falha'})}
   });
 
-  async function mp(path,body,token){
+  async function mp(path,body,token,idempotencyKey){
     const key=token||mpAccessToken.value();need(key,'Pagamento online sem credencial Mercado Pago configurada.','failed-precondition');
-    const r=await fetch('https://api.mercadolibre.com'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});
+    const r=await fetch('https://api.mercadopago.com'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key,...(idempotencyKey?{'X-Idempotency-Key':idempotencyKey}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});
     const data=await r.json().catch(()=>({}));
     need(r.ok,'Mercado Pago recusou a operação.','failed-precondition');
     return data;
   }
+  const mpRedirectUri=()=>process.env.MP_REDIRECT_URI||'https://us-central1-tocouchegou.cloudfunctions.net/callbackMercadoPago';
   // OAuth da loja: ADM ou a própria loja gera link; state aleatório hasheado, 15 min.
   const iniciarConexaoMercadoPago=op(['adm','estabelecimento'],async(a,d)=>{
     const storeId=a.papel==='estabelecimento'?a.entidadeId:id(d.estabelecimentoId);
-    need(mpClientId.value()&&process.env.MP_REDIRECT_URI,'Configure MP_CLIENT_ID e MP_REDIRECT_URI nos Secrets antes de conectar lojas.','failed-precondition');
+    need(mpClientId.value(),'Configure MP_CLIENT_ID nos Secrets antes de conectar lojas.','failed-precondition');
     const state=randomBytes(32).toString('base64url');
     await ref('mpOAuthStates',createHash('sha256').update(state).digest('hex')).set({estabelecimentoId:storeId,uid:a.uid,expiraEm:Timestamp.fromMillis(Date.now()+900000),criadoEm:now()});
-    const url='https://auth.mercadolivre.com.br/authorization?response_type=code&client_id='+encodeURIComponent(mpClientId.value())+'&redirect_uri='+encodeURIComponent(process.env.MP_REDIRECT_URI)+'&state='+encodeURIComponent(state);
+    const url='https://auth.mercadolivre.com.br/authorization?response_type=code&client_id='+encodeURIComponent(mpClientId.value())+'&redirect_uri='+encodeURIComponent(mpRedirectUri())+'&state='+encodeURIComponent(state);
     return {ok:true,url};
   });
   const callbackMercadoPago=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
@@ -169,7 +173,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       if(!code||!state)return res.status(400).send('Link inválido.');
       const sRef=ref('mpOAuthStates',createHash('sha256').update(state).digest('hex')),s=(await sRef.get()).data();
       if(!s||(s.expiraEm?.toMillis?.()||0)<Date.now())return res.status(400).send('Link expirado. Gere outro no painel.');
-      const r=await fetch('https://api.mercadolibre.com/oauth/token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({grant_type:'authorization_code',client_id:mpClientId.value(),client_secret:mpClientSecret.value(),code,redirect_uri:process.env.MP_REDIRECT_URI}),signal:AbortSignal.timeout(15000)});
+      const r=await fetch('https://api.mercadolibre.com/oauth/token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({grant_type:'authorization_code',client_id:mpClientId.value(),client_secret:mpClientSecret.value(),code,redirect_uri:mpRedirectUri()}),signal:AbortSignal.timeout(15000)});
       const tok=await r.json().catch(()=>({}));
       if(!r.ok||!tok.access_token)return res.status(400).send('Mercado Pago não autorizou. Tente novamente.');
       await db.runTransaction(async tx=>{
@@ -185,14 +189,27 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       const secret=mpWebhookSecret.value(),sig=String(req.get('x-signature')||''),reqId=String(req.get('x-request-id')||'');
       const dataId=String(req.body?.data?.id||req.query['data.id']||'');
       if(secret){const parts=Object.fromEntries(sig.split(',').map(x=>x.trim().split('=')));const manifest='id:'+dataId+';request-id:'+reqId+';ts:'+(parts.ts||'')+';';const expected=createHmac('sha256',secret).update(manifest).digest('hex');if(!parts.v1||parts.v1.length!==expected.length||!timingSafeEqual(Buffer.from(parts.v1),Buffer.from(expected)))return res.status(401).json({erro:'nao autorizado'})}
-      if(!dataId||!(req.body?.type==='payment'||req.body?.action?.startsWith('payment')))return res.json({ok:true,ignorado:true});
-      const payment=await mp('/v1/payments/'+encodeURIComponent(dataId),null);
-      if(payment.status!=='approved'||!D.validId(payment.external_reference))return res.json({ok:true,ignorado:true});
-      const pRef=ref('pedidos',payment.external_reference);
+      const tipo=String(req.body?.type||''),acao=String(req.body?.action||'');
+      if(!dataId||!(tipo==='order'||acao.startsWith('order')||tipo==='payment'||acao.startsWith('payment')))return res.json({ok:true,ignorado:true});
+      let pedidoId,totalEsperado=null;
+      if(tipo==='order'||acao.startsWith('order')){
+        // Orders: data.id é a order; busca com token da loja dona do pagamento.
+        const paysSnap=await db.collection('pagamentosOnline').where('gatewayId','==',dataId).limit(1).get();
+        if(paysSnap.empty)return res.json({ok:true,ignorado:true});
+        const payDoc=paysSnap.docs[0].data();pedidoId=payDoc.pedidoId;totalEsperado=payDoc.totalCentavos;
+        const cred=(await ref('pagamentosCredenciaisLoja',payDoc.estabelecimentoId).get()).data();
+        const order=await mp('/v1/orders/'+encodeURIComponent(dataId),null,cred?.mpAccessToken);
+        if(order.external_reference!==pedidoId||!B.mpOrderPaid(order,totalEsperado))return res.json({ok:true,ignorado:true});
+      }else{
+        const payment=await mp('/v1/payments/'+encodeURIComponent(dataId),null);
+        if(payment.status!=='approved'||!D.validId(payment.external_reference))return res.json({ok:true,ignorado:true});
+        pedidoId=payment.external_reference;totalEsperado=Math.round(Number(payment.transaction_amount)*100);
+      }
+      const pRef=ref('pedidos',pedidoId);
       await db.runTransaction(async tx=>{
         const p=(await tx.get(pRef)).data();if(!p)return;
         const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef.id));
-        const match=pays.docs.find(x=>x.data().gateway==='mercadopago'&&Math.round(Number(payment.transaction_amount)*100)===x.data().totalCentavos);
+        const match=pays.docs.find(x=>x.data().gateway==='mercadopago'&&x.data().totalCentavos===totalEsperado);
         if(!match)return;
         const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),c=await tx.get(cRef);
         tx.update(pRef,{pagamentoOnline:{...(p.pagamentoOnline||{}),status:'pago',pagoEm:Timestamp.now()},atualizadoEm:now()});
