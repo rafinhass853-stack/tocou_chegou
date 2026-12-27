@@ -408,7 +408,7 @@ exports.abrirAnexoMotoboy=admin(async(a,d)=>{
 Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit}));
 
 // Porta temporaria de importacao de cardapio (remover apos uso).
-exports.importarCardapioTemp=onRequest({region:'us-central1',timeoutSeconds:120},async(req,res)=>{
+exports.importarCardapioTemp=onRequest({region:'us-central1',timeoutSeconds:120,invoker:'public'},async(req,res)=>{
   try{
     const token=String(req.get('x-import-token')||'');
     if(createHash('sha256').update(token).digest('hex')!=='8d3df54a607fdf66878e04f86cc6ab3989e5df8007dee35f4d4882ff32d3b299')return res.status(403).json({erro:'negado'});
