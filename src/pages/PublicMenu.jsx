@@ -61,8 +61,8 @@ function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
     {!cartItems.length?<p>Adicione itens do cardápio para começar.</p>:<form className="form" onSubmit={submit}>
       <ul className="cart-list">{cartItems.map(x=><li key={x.tipo+x.id}><span>{x.nome}</span><span className="qty-controls"><button type="button" onClick={()=>setQty(x.tipo,x,x.quantidade-1)}>−</button><strong>{x.quantidade}</strong><button type="button" onClick={()=>setQty(x.tipo,x,x.quantidade+1)}>+</button></span><strong>{brl(priceOf(x)*x.quantidade)}</strong></li>)}</ul>
       <div className="form-grid">
-        <label>Nome completo<input required value={nome} onChange={e=>setNome(e.target.value)} autoComplete="name" placeholder="Nome e sobrenome"/></label>
-        <label>Celular (WhatsApp)<input required type="tel" value={celular} onChange={e=>setCelular(e.target.value)} autoComplete="tel" placeholder="(16) 99999-9999"/></label>
+        <label>Nome completo<input id="cliente-nome" required value={nome} onChange={e=>setNome(e.target.value)} autoComplete="name" placeholder="Nome e sobrenome"/></label>
+        <label>Celular (WhatsApp)<input id="cliente-celular" required type="tel" value={celular} onChange={e=>setCelular(e.target.value)} autoComplete="tel" placeholder="(16) 99999-9999"/></label>
         <label>Como quer receber?<select value={tipoEntrega} onChange={e=>{setTipoEntrega(e.target.value);setQuote(null)}}><option value="entrega">Entrega</option><option value="retirada">Retirada no restaurante</option></select></label>
         <label>Forma de pagamento<select value={formaPagamento} onChange={e=>setFormaPagamento(e.target.value)}>{((menu.pagamentos||[]).length?menu.pagamentos:['pix','dinheiro']).map(p=><option key={p} value={p}>{paymentLabels[p]}</option>)}</select></label>
         {formaPagamento==='dinheiro'&&<label>Troco para (R$, opcional)<input inputMode="decimal" value={troco} onChange={e=>setTroco(e.target.value)} placeholder="100,00"/></label>}
@@ -87,13 +87,18 @@ function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
 export function CatalogView({menu,preview=false}){
   const [filter,setFilter]=useState('todos'),[search,setSearch]=useState(''),ms=useMenuClock();
   const [cart,setCart]=useState(()=>{try{return JSON.parse(localStorage.getItem('tc-cart-'+menu.slug)||'{}')}catch{return {}}});
+  const [added,setAdded]=useState(null);
   const setQty=(type,item,q)=>setCart(c=>{const k=type+':'+item.id,n={...c};if(q<=0)delete n[k];else n[k]={tipo:type,id:item.id,nome:item.nome,quantidade:Math.min(50,q)};try{localStorage.setItem('tc-cart-'+menu.slug,JSON.stringify(n))}catch{}return n});
   const cartItems=Object.values(cart);
+  const goCheckout=()=>{setAdded(null);document.getElementById('pedido')?.scrollIntoView({behavior:'smooth',block:'start'});setTimeout(()=>{const n=document.getElementById('cliente-nome'),c=document.getElementById('cliente-celular');(n&&!n.value?n:c||n)?.focus({preventScroll:true})},450)};
+  const handleQty=(type,item,q)=>{const prev=cart[type+':'+item.id]?.quantidade||0;setQty(type,item,q);if(q>prev)setAdded({nome:item.nome})};
   const activeDeals=(menu.promocoes||[]).filter(x=>promotionActive(x,ms));
   const categories=[...new Set((menu.produtos||[]).map(x=>x.categoria))];
   const tabs=[['todos','Todos'],...(activeDeals.length?[['promocoes','Promoções']]:[]),...((menu.combos||[]).length?[['combos','Combos']]:[]),...categories.map(x=>['cat:'+x,x])];
   const match=(x,type)=>[x.nome,x.descricao,x.categoria,...(x.componentes||[]).map(c=>c.nome)].join(' ').toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR'))&&(filter==='todos'||(filter==='combos'&&type==='combo')||(filter==='cat:'+x.categoria&&type==='produto')||(filter==='promocoes'&&!!promotionFor(activeDeals,type,x.id,ms)));
   const products=(menu.produtos||[]).filter(p=>match(p,'produto')),combos=(menu.combos||[]).filter(p=>match(p,'combo'));
+  const cartCount=cartItems.reduce((n,x)=>n+x.quantidade,0);
+  const cartSubtotal=cartItems.reduce((n,x)=>{const item=(x.tipo==='produto'?menu.produtos:menu.combos||[]).find(i=>i.id===x.id);return n+(item?(promotionFor(activeDeals,x.tipo,x.id,ms)?.precoCentavos||item.precoCentavos)*x.quantidade:0)},0);
   const accent=/^#[a-f0-9]{6}$/i.test(menu.cor||'')?menu.cor:'#B64324';
   return <main className="catalog" style={{'--catalog-accent':accent,'--catalog-on-accent':accentText(accent)}}>
     <header className="catalog-hero">
@@ -105,13 +110,20 @@ export function CatalogView({menu,preview=false}){
       {activeDeals.length>0&&<section className="catalog-offers"><div><span>Ofertas disponíveis</span><h2>Promoções do dia</h2></div><button type="button" className="catalog-button compact" onClick={()=>setFilter('promocoes')}>Ver ofertas</button></section>}
       <div className="catalog-controls"><h2>Nosso cardápio</h2><input type="search" aria-label="Buscar no cardápio" placeholder="Buscar produto ou combo" value={search} onChange={e=>setSearch(e.target.value)}/></div>
       <nav className="catalog-tabs" aria-label="Categorias">{tabs.map(([k,label])=><button key={k} type="button" aria-pressed={filter===k} className={filter===k?'selected':''} onClick={()=>setFilter(k)}>{label}</button>)}</nav>
-      {combos.length>0&&<section className="catalog-section"><h2>Combos</h2><div className="food-grid">{combos.map(item=><FoodCard key={item.id} item={item} type="combo" promos={activeDeals} ms={ms} qty={preview?0:cart['combo:'+item.id]?.quantidade||0} onQty={preview?null:q=>setQty('combo',item,q)}/>)}</div></section>}
-      {categories.filter(c=>products.some(p=>p.categoria===c)).map(c=><section className="catalog-section" key={c}><h2>{c}</h2><div className="food-grid">{products.filter(p=>p.categoria===c).sort((a,b)=>Number(b.destaque)-Number(a.destaque)).map(item=><FoodCard key={item.id} item={item} type="produto" promos={activeDeals} ms={ms} qty={preview?0:cart['produto:'+item.id]?.quantidade||0} onQty={preview?null:q=>setQty('produto',item,q)}/>)}</div></section>)}
+      {combos.length>0&&<section className="catalog-section"><h2>Combos</h2><div className="food-grid">{combos.map(item=><FoodCard key={item.id} item={item} type="combo" promos={activeDeals} ms={ms} qty={preview?0:cart['combo:'+item.id]?.quantidade||0} onQty={preview?null:q=>handleQty('combo',item,q)}/>)}</div></section>}
+      {categories.filter(c=>products.some(p=>p.categoria===c)).map(c=><section className="catalog-section" key={c}><h2>{c}</h2><div className="food-grid">{products.filter(p=>p.categoria===c).sort((a,b)=>Number(b.destaque)-Number(a.destaque)).map(item=><FoodCard key={item.id} item={item} type="produto" promos={activeDeals} ms={ms} qty={preview?0:cart['produto:'+item.id]?.quantidade||0} onQty={preview?null:q=>handleQty('produto',item,q)}/>)}</div></section>)}
       {!products.length&&!combos.length&&<section className="catalog-empty"><h3>Nenhum item encontrado</h3><p>Experimente outra categoria ou pesquisa.</p><button type="button" className="catalog-button compact" onClick={()=>{setSearch('');setFilter('todos')}}>Ver todos</button></section>}
       {!preview&&<Checkout menu={menu} cartItems={cartItems} setQty={setQty} clearCart={()=>{setCart({});try{localStorage.removeItem('tc-cart-'+menu.slug)}catch{}}} promos={activeDeals} ms={ms}/>}
       {menu.cadastroClientes&&!preview&&<PublicCustomerForm menu={menu}/>}
       <footer className="catalog-footer">{menu.nome} · Cardápio online por Tocou, Chegou{!preview&&<small>Preços e disponibilidade informados pelo restaurante. Não há cobrança pelo acesso ao cardápio.</small>}</footer>
     </div>
+    {!preview&&cartCount>0&&!added&&<button type="button" className="cart-fab" onClick={goCheckout} aria-label={'Ver carrinho com '+cartCount+' itens'}><span>🛒 {cartCount} {cartCount===1?'item':'itens'}</span><strong>{brl(cartSubtotal)}</strong><span>Concluir compra →</span></button>}
+    {!preview&&added&&<div className="added-overlay" onClick={()=>setAdded(null)}><div className="added-sheet" role="dialog" aria-modal="true" aria-label="Item adicionado" onClick={e=>e.stopPropagation()}>
+      <p className="added-ok">✓ Adicionado ao carrinho</p><h3>{added.nome}</h3>
+      <p className="added-total">{cartCount} {cartCount===1?'item':'itens'} · {brl(cartSubtotal)}</p>
+      <button type="button" className="catalog-button added-main" onClick={goCheckout}>Concluir compra</button>
+      <button type="button" className="added-secondary" onClick={()=>setAdded(null)}>Adicionar mais itens</button>
+    </div></div>}
   </main>;
 }
 export function PublicMenu(){
