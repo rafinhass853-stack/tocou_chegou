@@ -132,5 +132,5 @@ function orderItems(menu,raw,ms=Date.now()){
 }
 module.exports.localNow=localNow;module.exports.promotionActive=promotionActive;module.exports.orderItems=orderItems;
 
-function openNow(horario,ms=Date.now()){if(!horario||horario.pausado===true)return{aberto:false,motivo:horario?.mensagemPausa||'Loja pausada no momento.'};const dias=horario.dias||[];if(!dias.length)return{aberto:true};const n=localNow(ms),d=dias.find(x=>x.dia===n.day);if(!d||!d.abre)return{aberto:false,motivo:'Fechado hoje.'};const dentro=d.abre<d.fecha?(n.time>=d.abre&&n.time<d.fecha):(n.time>=d.abre||n.time<d.fecha);return{aberto:dentro,motivo:dentro?'':'Fora do horário de funcionamento ('+d.abre+'–'+d.fecha+').'}}
+function openNow(horario,ms=Date.now()){if(!horario)return{aberto:true};if(horario.pausado===true)return{aberto:false,motivo:horario.mensagemPausa||'Loja pausada no momento.'};const dias=horario.dias||[];if(!dias.length)return{aberto:true};const n=localNow(ms),d=dias.find(x=>x.dia===n.day);if(!d||!d.abre)return{aberto:false,motivo:'Fechado hoje.'};const dentro=d.abre<d.fecha?(n.time>=d.abre&&n.time<d.fecha):(n.time>=d.abre||n.time<d.fecha);return{aberto:dentro,motivo:dentro?'':'Fora do horário de funcionamento ('+d.abre+'–'+d.fecha+').'}}
 module.exports.openNow=openNow;
