@@ -43,7 +43,7 @@ function menu(raw){
   check(!cadastroClientes||publicContact,'Informe um telefone público de contato para habilitar o cadastro de clientes.');
   const produtos=distinct(list(raw.produtos,400,'produtos').map(p=>({
     id:uid(p.id),nome:str(p.nome,90,'Nome do produto',true),descricao:str(p.descricao,300,'Descrição do produto'),categoria:str(p.categoria,40,'Categoria',true),
-    precoCentavos:cents(p.precoCentavos),imagem:img(p.imagem),ativo:flag(p.ativo),destaque:flag(p.destaque)
+    precoCentavos:cents(p.precoCentavos),imagem:img(p.imagem),ativo:flag(p.ativo),destaque:flag(p.destaque),esgotado:flag(p.esgotado),adicionais:distinct(list(p.adicionais||[],20,'adicionais').map(a=>({id:uid(a.id),nome:str(a.nome,60,'Nome do adicional',true),precoCentavos:cents(a.precoCentavos),ativo:a.ativo!==false})),'adicionais')
   })),'produtos');
   const productMap=new Map(produtos.map(p=>[p.id,p]));
   const combos=distinct(list(raw.combos,20,'combos').map(c=>{
@@ -67,17 +67,17 @@ function menu(raw){
     const dias=list(p.dias,7,'dias da semana');check(dias.every(n=>Number.isInteger(n)&&n>=0&&n<=6)&&new Set(dias).size===dias.length,'Dias da semana inválidos.');
     return {id:uid(p.id),nome:str(p.nome,90,'Nome da promoção',true),descricao:str(p.descricao,220,'Condições'),tipo:p.tipo,alvoId:p.alvoId,precoCentavos,inicio,fim,horaInicio,horaFim,dias:[...dias].sort(),ativo:flag(p.ativo)};
   }),'promoções');
-  return {nome,slug:link,descricao:str(raw.descricao,260,'Descrição'),cor,logo:img(raw.logo),capa:img(raw.capa),contato:publicContact,cadastroClientes,pagamentos,produtos,combos,promocoes};
+  const horarioRaw=raw.horario||{};const horario={pausado:flag(horarioRaw.pausado),mensagemPausa:str(horarioRaw.mensagemPausa,120,'Mensagem de pausa'),dias:list(horarioRaw.dias||[],7,'dias de funcionamento').map(d=>{check(Number.isInteger(d?.dia)&&d.dia>=0&&d.dia<=6,'Dia inválido.');const abre=validTime(d.abre),fecha=validTime(d.fecha);check((!abre&&!fecha)||(abre&&fecha&&abre!==fecha),'Horário inválido.');return{dia:d.dia,abre,fecha}})};return {nome,slug:link,descricao:str(raw.descricao,260,'Descrição'),cor,logo:img(raw.logo),capa:img(raw.capa),contato:publicContact,cadastroClientes,pagamentos,produtos,combos,promocoes,horario,tempoPreparoMinutos:Math.min(180,Math.max(5,Number(raw.tempoPreparoMinutos)||30))};
 }
 const mediaIds=m=>[...new Set([m?.logo,m?.capa,...(m?.produtos||[]).map(x=>x.imagem),...(m?.combos||[]).map(x=>x.imagem)].filter(Boolean))];
 function projection(m,urls){
   const image=i=>i?urls.get(i)||'':'';
-  const produtos=m.produtos.filter(p=>p.ativo).map(({imagem,ativo,...p})=>({...p,imagemUrl:image(imagem)}));
+  const produtos=m.produtos.filter(p=>p.ativo).map(({imagem,ativo,...p})=>({...p,adicionais:(p.adicionais||[]).filter(a=>a.ativo),imagemUrl:image(imagem)}));
   const productMap=new Map(produtos.map(x=>[x.id,x]));
   const combos=m.combos.filter(c=>c.ativo&&c.componentes.every(x=>productMap.has(x.produtoId))).map(({imagem,ativo,componentes,...c})=>({...c,imagemUrl:image(imagem),componentes:componentes.map(x=>({nome:productMap.get(x.produtoId).nome,quantidade:x.quantidade}))}));
   const comboIds=new Set(combos.map(c=>c.id));
   const promocoes=m.promocoes.filter(p=>p.ativo&&(p.tipo==='produto'?productMap.has(p.alvoId):comboIds.has(p.alvoId))).map(({ativo,...p})=>p);
-  return {nome:m.nome,slug:m.slug,descricao:m.descricao,cor:m.cor,logoUrl:image(m.logo),capaUrl:image(m.capa),contato:m.contato,cadastroClientes:m.cadastroClientes,pagamentos:m.pagamentos,produtos,combos,promocoes};
+  return {nome:m.nome,slug:m.slug,descricao:m.descricao,cor:m.cor,logoUrl:image(m.logo),capaUrl:image(m.capa),contato:m.contato,cadastroClientes:m.cadastroClientes,pagamentos:m.pagamentos,produtos,combos,promocoes,horario:m.horario||{pausado:false,dias:[]},tempoPreparoMinutos:m.tempoPreparoMinutos||30};
 }
 function address(a){
   const uf=str(a.uf,2,'UF',true).toUpperCase();check(/^(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)$/.test(uf),'UF inválida.');
@@ -121,13 +121,16 @@ function orderItems(menu,raw,ms=Date.now()){
     const key=r.tipo+':'+r.id;check(!seen.has(key),'Item duplicado no carrinho.');seen.add(key);
     check(Number.isSafeInteger(r.quantidade)&&r.quantidade>=1&&r.quantidade<=50,'Quantidade inválida.');
     const item=(r.tipo==='produto'?menu.produtos:menu.combos).find(x=>x.id===r.id);
-    check(item,'Item não está mais disponível: '+(r.id||''));
+    check(item&&item.esgotado!==true,'Item esgotado: '+(item?.nome||r.id||''));const adicionais=list(r.adicionais||[],20,'adicionais do item').map(id=>{const a=(item.adicionais||[]).find(x=>x.id===id&&x.ativo!==false);check(a,'Adicional indisponível.');return{id:a.id,nome:a.nome,precoCentavos:a.precoCentavos}});check(new Set(adicionais.map(a=>a.id)).size===adicionais.length,'Adicional duplicado.');
     const promo=(menu.promocoes||[]).filter(p=>p.tipo===r.tipo&&p.alvoId===r.id&&promotionActive(p,ms)).sort((a,b)=>a.precoCentavos-b.precoCentavos)[0];
-    const precoCentavos=promo?promo.precoCentavos:item.precoCentavos;
+    const precoCentavos=(promo?promo.precoCentavos:item.precoCentavos)+adicionais.reduce((n,a)=>n+a.precoCentavos,0);
     subtotalCentavos+=precoCentavos*r.quantidade;
-    return {tipo:r.tipo,id:item.id,nome:item.nome,quantidade:r.quantidade,precoCentavos,subtotalCentavos:precoCentavos*r.quantidade,observacao:str(r.observacao,180,'Observação do item')};
+    return {tipo:r.tipo,id:item.id,nome:item.nome,quantidade:r.quantidade,precoCentavos,subtotalCentavos:precoCentavos*r.quantidade,observacao:str(r.observacao,180,'Observação do item'),adicionais};
   });
   check(subtotalCentavos>0&&subtotalCentavos<=10000000,'Total do pedido inválido.');
   return {itens,subtotalCentavos};
 }
 module.exports.localNow=localNow;module.exports.promotionActive=promotionActive;module.exports.orderItems=orderItems;
+
+function openNow(horario,ms=Date.now()){if(!horario||horario.pausado===true)return{aberto:false,motivo:horario?.mensagemPausa||'Loja pausada no momento.'};const dias=horario.dias||[];if(!dias.length)return{aberto:true};const n=localNow(ms),d=dias.find(x=>x.dia===n.day);if(!d||!d.abre)return{aberto:false,motivo:'Fechado hoje.'};const dentro=d.abre<d.fecha?(n.time>=d.abre&&n.time<d.fecha):(n.time>=d.abre||n.time<d.fecha);return{aberto:dentro,motivo:dentro?'':'Fora do horário de funcionamento ('+d.abre+'–'+d.fecha+').'}}
+module.exports.openNow=openNow;

@@ -39,3 +39,5 @@ test('pedido usa preço do servidor e promoção ativa',()=>{
  const r=M.orderItems(menu,[{tipo:'produto',id:'produto-01',quantidade:2,precoCentavos:1}]);
  a.equal(r.subtotalCentavos,3000);a.throws(()=>M.orderItems(menu,[{tipo:'produto',id:'x',quantidade:1}]));
 });
+
+test('esgotado, adicionais e horário',()=>{const m=M.menu({nome:'Loja',slug:'loja-teste',cor:'#123456',pagamentos:['pix'],produtos:[{id:'prod1234',nome:'Pizza',categoria:'Pizzas',precoCentavos:5000,ativo:true,esgotado:false,adicionais:[{id:'adic1234',nome:'Queijo',precoCentavos:800,ativo:true}]}],combos:[],promocoes:[],horario:{pausado:true,mensagemPausa:'Volto já',dias:[]}});a.equal(M.openNow(m.horario).aberto,false);const pub=M.projection(m,new Map());const o=M.orderItems(pub,[{tipo:'produto',id:'prod1234',quantidade:2,adicionais:['adic1234']}]);a.equal(o.subtotalCentavos,11600);pub.produtos[0].esgotado=true;a.throws(()=>M.orderItems(pub,[{tipo:'produto',id:'prod1234',quantidade:1}]),/esgotado/i)});

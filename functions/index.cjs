@@ -345,13 +345,13 @@ exports.avancarEntrega=op(['motoboy','motoboy_proprio'],async(a,d)=>{
     need(D.canTransition(r.status,d.status),'Transição não permitida.','failed-precondition');
     const update={status:d.status,eventos:FieldValue.arrayUnion(evento(d.status)),atualizadoEm:now()};
     if(d.status==='entregue'){
-      const comprovacao=D.clean(d.comprovacao,250);need(comprovacao.length>=3,'Registre a confirmação de entrega.');
+      const comprovacao=D.clean(d.comprovacao,250);need(comprovacao.length>=3,'Registre a confirmação de entrega.');if(r.pedidoId){const ped=(await tx.get(ref('pedidos',r.pedidoId))).data();if(ped?.codigoEntrega&&d.codigoEntrega)need(String(d.codigoEntrega)===String(ped.codigoEntrega),'PIN de entrega incorreto.','permission-denied');update.pinConfirmado=!!(ped?.codigoEntrega&&String(d.codigoEntrega)===String(ped.codigoEntrega))}
       update.entregueEm=now();update.comprovacao=comprovacao;
       tx.update(mRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
       if(r.tipo!=='propria'){tx.create(ref('lancamentos','repasse_'+rRef.id),{tipo:'repasse_a_pagar',estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,criadoEm:now()});tx.create(ref('repassesMotoboy',rRef.id),{estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,motoboyId:a.entidadeId,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,status:'pendente',criadoEm:now(),atualizadoEm:now()});
       tx.create(ref('lancamentos','taxa_'+rRef.id),{tipo:'taxa_plataforma',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:fin.taxaCentavos,criadoEm:now()});if(!r.pedidoId){const B=require('./billing-domain.cjs');tx.set(ref('cobrancasPlataforma','entrega_'+rRef.id),{estabelecimentoId:r.estabelecimentoId,estabelecimentoNome:r.estabelecimentoNome||'',entregaId:rRef.id,tipo:'entrega',taxaPedidoCentavos:0,taxaEntregaPlataformaCentavos:fin.taxaCentavos,totalCentavos:fin.taxaCentavos,periodo:B.periodKey(),status:'aberta',criadoEm:now(),atualizadoEm:now()})}}
     }
-    if(r.pedidoId&&(d.status==='em_transporte'||d.status==='entregue'))tx.update(ref('pedidos',r.pedidoId),{status:d.status==='entregue'?'entregue':'saiu_para_entrega',atualizadoEm:now()});
+    if(r.pedidoId&&(d.status==='em_transporte'||d.status==='entregue'))tx.update(ref('pedidos',r.pedidoId),{status:d.status==='entregue'?'entregue':'saiu_para_entrega',statusEm:now(),eventos:FieldValue.arrayUnion(evento(d.status==='entregue'?'entregue':'saiu_para_entrega')),atualizadoEm:now()});
     tx.update(rRef,update);courierView(tx,rRef,r,d.status,{repasseCentavos:fin.repasseCentavos,comprovacao:update.comprovacao});return {ok:true};
   });
 });

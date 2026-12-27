@@ -5,10 +5,11 @@ export const orderColumns=[
   {key:'pronto',label:'Prontos',limitMinutes:20},
   {key:'saiu_para_entrega',label:'Em entrega',limitMinutes:60},
   {key:'entregue',label:'Concluídos'},
+  {key:'encerrados',label:'Recusados/Cancelados',statuses:['recusado','cancelado']},
 ];
 
 export function orderAgeMinutes(order,now=Date.now()){
-  const created=order?.criadoEm?.toMillis?.()??(typeof order?.criadoEm==='number'?order.criadoEm:Date.parse(order?.criadoEm||''));
+  const raw=order?.statusEm||order?.atualizadoEm||order?.criadoEm;const created=raw?.toMillis?.()??(typeof raw==='number'?raw:Date.parse(raw||''));
   return Number.isFinite(created)&&created>0?Math.max(0,Math.floor((now-created)/60000)):null;
 }
 

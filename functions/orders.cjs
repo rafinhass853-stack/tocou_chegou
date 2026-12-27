@@ -32,7 +32,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
     const slug=checked(()=>M.slug(slugRaw)),menu=(await ref('cardapiosPublicos',slug).get()).data();
     need(menu?.publicado===true,'Cardápio indisponível.','failed-precondition');
     const store=(await ref('estabelecimentos',menu.estabelecimentoId).get()).data();
-    need(store?.ativo===true&&store?.pausadaCobranca!==true,'Restaurante indisponível no momento.','failed-precondition');
+    need(store?.ativo===true&&store?.pausadaCobranca!==true,'Restaurante indisponível no momento.','failed-precondition');const aberto=M.openNow(menu.horario);need(aberto.aberto,aberto.motivo||'Restaurante fechado no momento.','failed-precondition');
     return {slug,menu,store,storeId:menu.estabelecimentoId};
   }
   const rateLimit=async(storeId,ip,limites)=>{
@@ -82,17 +82,17 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
         enderecos.unshift({rotulo:'Entrega',logradouro:q.endereco.texto,numero:q.endereco.numero,bairro:'',cidade:store.cidade||'',uf:'SP',cep:'',complemento:q.endereco.complemento,texto:q.endereco.texto,completo:q.endereco.completo,...(q.endereco.lat!=null?{lat:q.endereco.lat,lng:q.endereco.lng}:{})});
       const record={...cliente,estabelecimentoId:storeId,nomeEstabelecimento:store.nome,enderecos:enderecos.slice(0,5),status:old?.status==='inativo'?'pendente':(old?.status||'confirmado'),origem:old?.origem||'cardapio',aceiteVersao:1,aceiteEm:old?.aceiteEm||now(),marketingSolicitado:old?.marketingSolicitado||false,marketingAutorizado:old?.marketingAutorizado||false,ultimoPedidoEm:now(),atualizadoEm:now(),...(old?{}:{criadoEm:now()})};
       tx.set(cRef,record,{merge:true});
-      tx.create(pRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome,slug,clienteId:cRef.id,cliente:{nome,celular},itens,tipoEntrega,modoEntrega:q.modoEntrega,endereco:q.endereco,distanciaMetros:q.distanciaMetros,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,totalCentavos,formaPagamento:d.formaPagamento,pagamentoDiretoRestaurante:true,trocoParaCentavos,observacoes:D.clean(d.observacoes,300),status:'novo',eventos:[evento('novo')],criadoEm:now(),atualizadoEm:now()});
+      tx.create(pRef,{codigoEntrega:String(Math.floor(1000+Math.random()*9000)),statusEm:now(),estabelecimentoId:storeId,estabelecimentoNome:store.nome,slug,clienteId:cRef.id,cliente:{nome,celular},itens,tipoEntrega,modoEntrega:q.modoEntrega,endereco:q.endereco,distanciaMetros:q.distanciaMetros,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,totalCentavos,formaPagamento:d.formaPagamento,pagamentoDiretoRestaurante:true,trocoParaCentavos,observacoes:D.clean(d.observacoes,300),status:'novo',eventos:[evento('novo')],criadoEm:now(),atualizadoEm:now()});
       tx.create(ref('pedidosFinanceiro',pRef.id),{estabelecimentoId:storeId,modoEntrega:q.modoEntrega,taxaEntregaLojaCentavos:q.taxaEntregaLojaCentavos||0,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,taxaEntregaPlataformaCentavos:q.taxaEntregaPlataformaCentavos,repasseMotoboyCentavos:q.repasseMotoboyCentavos,totalCentavos,formaPagamento:d.formaPagamento,criadoEm:now()});
     });
-    return {ok:true,id:pRef.id,status:'novo',totalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,subtotalCentavos};
+    const criado=(await pRef.get()).data();return {ok:true,id:pRef.id,status:'novo',totalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,subtotalCentavos,codigoEntrega:criado?.codigoEntrega||'',tempoPreparoMinutos:menu.tempoPreparoMinutos||30};
   });
   const consultarPedidoPublico=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{},celular=checked(()=>M.normalizeContact('telefone',d.celular));
     await rateLimit('consulta:'+checked(()=>M.slug(d.slug)),String(request.rawRequest?.ip||'desconhecido').slice(0,100),[120,20]);
     const p=(await ref('pedidos',id(d.id)).get()).data();
     need(p&&p.slug===checked(()=>M.slug(d.slug))&&p.cliente?.celular===celular,'Pedido não encontrado para este celular.','not-found');
-    return {id:d.id,status:p.status,totalCentavos:p.totalCentavos,itens:p.itens,tipoEntrega:p.tipoEntrega,formaPagamento:p.formaPagamento,criadoEm:p.criadoEm?.toMillis?.()||null};
+    const etapas=['novo','aceito','preparando','pronto','saiu_para_entrega','entregue'];return {id:d.id,status:p.status,totalCentavos:p.totalCentavos,itens:p.itens,tipoEntrega:p.tipoEntrega,formaPagamento:p.formaPagamento,criadoEm:p.criadoEm?.toMillis?.()||null,codigoEntrega:p.codigoEntrega||'',timeline:etapas.map(e=>({status:e,em:(p.eventos||[]).find(x=>x.tipo===e)?.em?.toMillis?.()||null,concluida:etapas.indexOf(p.status)>=etapas.indexOf(e)&&!['recusado','cancelado'].includes(p.status)})),eventos:(p.eventos||[]).map(x=>({tipo:x.tipo,em:x.em?.toMillis?.()||null}))};
   });
   const transitions={novo:['aceito','recusado','cancelado'],aceito:['preparando','cancelado'],preparando:['pronto','cancelado'],pronto:['saiu_para_entrega','entregue'],saiu_para_entrega:['entregue']};
   const atualizarPedido=op(['estabelecimento','adm'],async(a,d)=>{
@@ -109,7 +109,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
       const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),charge=await tx.get(cRef);
       if(d.status==='aceito'&&!charge.exists){const fin=(await tx.get(ref('pedidosFinanceiro',pRef.id))).data()||{};const taxaPedido=p.taxaPedidoCentavos||299,taxaEntrega=fin.taxaEntregaPlataformaCentavos||0;tx.create(cRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome||'',pedidoId:pRef.id,tipo:'pedido',taxaPedidoCentavos:taxaPedido,taxaEntregaPlataformaCentavos:taxaEntrega,totalCentavos:B.platformFeeCents(taxaPedido,taxaEntrega),periodo:B.periodKey(),status:p.pagamentoOnline?.status==='pago'?'paga_gateway':'aberta',criadoEm:now(),atualizadoEm:now()})}
       if(['cancelado','recusado'].includes(d.status)&&charge.exists&&charge.data().status==='aberta')tx.update(cRef,{status:'cancelada',atualizadoEm:now()});
-      tx.update(pRef,{status:d.status,...(d.entregaId?{entregaId:d.entregaId}:{}),eventos:FieldValue.arrayUnion(evento(d.status)),atualizadoEm:now()});
+      if(d.status==='entregue'&&p.codigoEntrega&&d.codigoEntrega&&String(d.codigoEntrega)!==String(p.codigoEntrega))need(false,'PIN de entrega incorreto.','permission-denied');tx.update(pRef,{status:d.status,statusEm:now(),...(d.entregaId?{entregaId:d.entregaId}:{}),eventos:FieldValue.arrayUnion(evento(d.status)),atualizadoEm:now()});
       audit(tx,a.uid,'pedido_'+d.status,pRef.id);return {ok:true,status:d.status};
     });
   });
