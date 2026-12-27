@@ -97,6 +97,18 @@ test('courier retains email invitations and supports admin password reset',async
   assert.equal((await auth.getUser(e.authUid)).email,data.email);
 });
 
+test('motoboy de teste: ADM libera acesso sem anexos, regra geral continua exigindo',async()=>{
+  const uid='courier-test-flag-'+Date.now(),adminReq=d=>req(uid,d,true);
+  await db.doc('acessos/'+uid).set({papel:'adm',ativo:true});
+  const base={nome:'Motoboy teste sem anexos',cpf:'111.444.777-35',email:'courier-sem-anexos-'+Date.now()+'@example.com',celular:'11999999999',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23',pix:'teste@example.com',elegibilidadeVerificada:true};
+  const saved=await f.salvarCadastro.run(adminReq({tipo:'motoboy',dados:base}));
+  await assert.rejects(f.definirSenha.run(adminReq({tipo:'motoboy',id:saved.id,senha:'Senha-Exemplo-123'})),/Anexe/);
+  const flagged=await f.salvarCadastro.run(adminReq({tipo:'motoboy',id:saved.id,dados:{...base,testeSemAnexos:true}}));
+  assert.equal((await db.doc('motoboys/'+flagged.id).get()).data().testeSemAnexos,true);
+  const out=await f.definirSenha.run(adminReq({tipo:'motoboy',id:saved.id,senha:'Senha-Exemplo-123'}));
+  assert.ok(out.ok);
+  assert.ok((await db.doc('motoboys/'+saved.id).get()).data().authUid);
+});
 test('cardápio grátis: restaurante publica sem plano, clientes isolados e saldo de entregas independente',async()=>{
   const M=require('./menu-domain.cjs'),key='menu-'+Date.now(),storeId=key+'-store',otherId=key+'-other',storeUid=key+'-user',otherUid=key+'-other-user',adminUid=key+'-admin';
   const ar=d=>req(adminUid,d,true),sr=d=>req(storeUid,d),other=d=>req(otherUid,d);

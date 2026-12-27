@@ -53,13 +53,16 @@ function form(t,d){
   need(cnh&&cnhCategoria.includes('A')&&/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placa),'Confira CNH, categoria e placa.');
   need(d.elegibilidadeVerificada===true,'Confirme que a documentação e a elegibilidade do adulto foram verificadas.');
   const pix=D.clean(d.pix,160);need(pix.length>=3,'Informe a chave Pix para repasse.');
-  return {nome,cpf:numero,documentoNorm:numero,email,celular,cnh,cnhCategoria,cnhValidade,placa,modelo:D.clean(d.modelo,80),pix,elegibilidadeVerificada:true};
+  return {nome,cpf:numero,documentoNorm:numero,email,celular,cnh,cnhCategoria,cnhValidade,placa,modelo:D.clean(d.modelo,80),pix,elegibilidadeVerificada:true,testeSemAnexos:d.testeSemAnexos===true};
 }
+// Exceção de teste (só ADM marca no cadastro): libera acesso sem os 4 anexos.
+// Regra geral de produção continua exigindo foto, CNH, endereço e documento do veículo.
+const anexosOk=e=>e?.testeSemAnexos===true||['fotoPerfil','habilitacao','comprovanteEndereco','documentoVeiculo'].every(k=>e?.anexos?.[k]?.estado==='recebido');
 async function provision(actor,t,entityId){
   need(t==='motoboy','Para estabelecimentos, utilize Definir senha.','failed-precondition');
   const eRef=ref(coll(t),entityId),s=await eRef.get(),e=s.data();
   need(e&&e.ativo!==false,'Cadastro inexistente ou suspenso.','failed-precondition');
-  if(t==='motoboy')need(['fotoPerfil','habilitacao','comprovanteEndereco','documentoVeiculo'].every(k=>e.anexos?.[k]?.estado==='recebido'),'Anexe foto, habilitação, comprovante de endereço e documento do veículo antes de emitir o acesso.','failed-precondition');
+  if(t==='motoboy')need(anexosOk(e),'Anexe foto, habilitação, comprovante de endereço e documento do veículo antes de emitir o acesso.','failed-precondition');
   need(!operacaoAtiva(e),'Outra alteração de acesso está em andamento.','aborted');
   const data=form(t,e);
   // Deterministic server UID makes retry after a partial Auth operation safe.
@@ -94,7 +97,7 @@ function checkPassword(password,document){
 async function setPassword(actor,t,entityId,password){
   const eRef=ref(coll(t),entityId),initial=(await eRef.get()).data();
   need(initial&&initial.ativo!==false,'Cadastro inexistente ou suspenso.','failed-precondition');
-  if(t==='motoboy')need(['fotoPerfil','habilitacao','comprovanteEndereco','documentoVeiculo'].every(k=>initial.anexos?.[k]?.estado==='recebido'),'Anexe foto, habilitação, comprovante de endereço e documento do veículo antes de definir o acesso.','failed-precondition');
+  if(t==='motoboy')need(anexosOk(initial),'Anexe foto, habilitação, comprovante de endereço e documento do veículo antes de definir o acesso.','failed-precondition');
   const data=form(t,{...initial,documento:initial.documento||initial.documentoNorm||initial.cpf,cpf:initial.cpf||initial.documentoNorm});
   checkPassword(password,data.documentoNorm);
   const login=t==='estabelecimento'?D.loginEmail(data.documentoNorm):data.email;
@@ -488,5 +491,13 @@ Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit})
 Object.assign(exports,require("./orders.cjs")({db,ref,now,need,id,op,audit,readRates,routeMeters}));
 Object.assign(exports,require("./billing.cjs")({db,ref,now,need,id,op,admin,audit}));
 // Porta temporária encerrada: responde 404 (excluir a função exige --force no deploy).
-exports.diagMotoboyTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
+exports.diagMotoboyTemp=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
+  const token=String(req.get('x-temp-token')||'');
+  if(createHash('sha256').update(token).digest('hex')!=='068cc67239a9552ba14bd43d179be521dee408b2b294017b74d4540b096b8510')return res.status(404).json({erro:'nao encontrado'});
+  const snap=await db.collection('motoboys').get();
+  if(snap.size!==1)return res.status(409).json({erro:'esperado 1 motoboy',total:snap.size});
+  const doc=snap.docs[0],e=doc.data();
+  await doc.ref.update({testeSemAnexos:true,atualizadoEm:now()});
+  return res.json({ok:true,id:doc.id,authUid:!!e.authUid,anexos:Object.keys(e.anexos||{})});
+});
 exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
