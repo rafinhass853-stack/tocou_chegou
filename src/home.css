@@ -36,3 +36,5 @@
 .home a:focus-visible,.home button:focus-visible,.home input:focus-visible{outline:3px solid #4a87b8;outline-offset:2px}
 @media(min-width:640px){.store-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.home-hero{padding:22px 28px 34px}.home-cats{padding:14px 28px}.home-inner{padding:6px 28px 48px}}
 @media(min-width:1024px){.store-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.home-cities{position:static;padding-bottom:0}
+.home-cities button.selected{background:#182b48;border-color:#182b48}
