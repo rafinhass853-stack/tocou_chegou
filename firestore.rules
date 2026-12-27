@@ -44,8 +44,7 @@ service cloud.firestore {
     function publicMenuActive(data) {
       return data.publicado == true
         && exists(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId))
-        && get(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId)).data.ativo == true
-        && get(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId)).data.get('pausadaCobranca', false) != true;
+        && get(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId)).data.ativo == true;
     }
     match /cardapiosPublicos/{slug} {
       // Vitrine pública (página inicial): listar só publicados (query precisa provar);

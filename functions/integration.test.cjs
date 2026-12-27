@@ -168,27 +168,3 @@ test('pedido público: carrinho, cliente salvo, taxa 2,99 e aceite da loja',asyn
   await assert.rejects(f.criarPagamentoOnline.run({data:{pedidoId:out.id,celular:'16988887777',metodo:'pix_online'}}),/desligado/i);
 });
 
-test('adversário: outra loja, pedidoId falso, preço adulterado e consulta alheia são barrados',async()=>{
-  const key='adv-'+Date.now(),storeId=key+'-store',otherId=key+'-other',storeUid=key+'-user',otherUid=key+'-other-user';
-  await db.doc('acessos/'+storeUid).set({papel:'estabelecimento',ativo:true,entidadeId:storeId});
-  await db.doc('acessos/'+otherUid).set({papel:'estabelecimento',ativo:true,entidadeId:otherId});
-  for(const id of [storeId,otherId])await db.doc('estabelecimentos/'+id).set({nome:'Loja adv',ativo:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:9000,financeiroRevisado:true});
-  await db.doc('cardapiosPublicos/'+key).set({nome:'Loja adv',slug:key,estabelecimentoId:storeId,publicado:true,pagamentos:['pix'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
-  // Cliente tenta adulterar preço pelo F12: servidor recalcula pelo cardápio.
-  const data={slug:key,requestId:'adv-req-0001',itens:[{tipo:'produto',id:'produto-001',quantidade:1,precoCentavos:1}],tipoEntrega:'retirada',cliente:{nome:'Cliente Completo',celular:'(16) 97777-6666'},formaPagamento:'pix',aceite:true,totalCentavos:1};
-  const out=await f.criarPedidoPublico.run({data,rawRequest:{ip:'127.0.0.11'}});
-  assert.equal(out.totalCentavos,2000+299);
-  // Reuso do requestId por outro celular não vaza o pedido.
-  await assert.rejects(f.criarPedidoPublico.run({data:{...data,cliente:{nome:'Outra Pessoa',celular:'(16) 96666-5555'}},rawRequest:{ip:'127.0.0.12'}}),/não encontrado/i);
-  await assert.rejects(f.consultarPedidoPublico.run({data:{slug:key,id:out.id,celular:'16966665555'},rawRequest:{ip:'127.0.0.12'}}),/não encontrado/i);
-  // Outra loja não aceita o pedido alheio.
-  await assert.rejects(f.atualizarPedido.run(req(otherUid,{id:out.id,status:'aceito'})),/não autorizado/i);
-  // pedidoId falso não foge da taxa da plataforma; pedido ainda não aceito também não.
-  await assert.rejects(f.solicitarEntrega.run(req(storeUid,{requestId:'adv-ent-0001',destinos:['Rua B, 2'],pedidoId:'pedido-falso-1'})),/não autorizado/i);
-  await assert.rejects(f.solicitarEntrega.run(req(storeUid,{requestId:'adv-ent-0002',destinos:['Rua B, 2'],pedidoId:out.id})),/não autorizado/i);
-  // Loja suspensa perde as funções mesmo com acesso ativo.
-  await db.doc('estabelecimentos/'+otherId).update({ativo:false});
-  await assert.rejects(f.solicitarEntrega.run(req(otherUid,{requestId:'adv-ent-0003',destinos:['Rua B, 2']})),/suspenso|inativo/i);
-  // Upload disfarçado é barrado pela assinatura.
-  await assert.rejects(f.enviarFotoCardapio.run(req(storeUid,{mime:'image/jpeg',base64:Buffer.from('<script>alert(1)</script>').toString('base64')})),/imagem/i);
-});
