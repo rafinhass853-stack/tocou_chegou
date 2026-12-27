@@ -47,8 +47,9 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId)).data.ativo == true;
     }
     match /cardapiosPublicos/{slug} {
-      allow get: if publicMenuActive(resource.data) || admin();
-      allow list, write: if false;
+      // Vitrine pública (página inicial): listar só cardápios publicados de loja ativa.
+      allow get, list: if publicMenuActive(resource.data) || admin();
+      allow write: if false;
     }
     match /cardapios/{storeId} { allow read: if admin() || ownStore(storeId); allow write: if false; }
     match /planosCardapio/{storeId} { allow read: if admin() || ownStore(storeId); allow write: if false; }

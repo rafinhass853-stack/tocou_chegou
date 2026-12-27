@@ -76,13 +76,16 @@ test('cardápio público grátis exige só publicação e loja ativa; clientes e
     await setDoc(doc(d,'planosCardapio/store-0001'),{ativo:true,venceEm:future});
     await setDoc(doc(d,'cardapiosPublicos/loja-a'),{publicado:true,estabelecimentoId:'store-0001',planoAtivo:true,planoVenceEm:future,nome:'Loja A',produtos:[]});
     await setDoc(doc(d,'cardapiosPublicos/loja-expirada'),{publicado:true,estabelecimentoId:'store-0001',planoAtivo:true,planoVenceEm:past,nome:'Loja A'});
+    await setDoc(doc(d,'cardapiosPublicos/loja-oculta'),{publicado:false,estabelecimentoId:'store-0001',nome:'Oculta'});
     await setDoc(doc(d,'cardapios/store-0001'),{dados:{nome:'Rascunho privado'}});
     await setDoc(doc(d,'clientesCardapio/cliente-teste'),{estabelecimentoId:'store-0001',nome:'Fictício',contato:'teste@example.com',enderecos:[],criadoEm:future});
   });
   const anon=env.unauthenticatedContext().firestore(),own=db('loja-1'),other=db('loja-2'),admin=db('admin-test',{admin:true});
   await assertSucceeds(getDoc(doc(anon,'cardapiosPublicos/loja-a')));
   await assertSucceeds(getDoc(doc(anon,'cardapiosPublicos/loja-expirada'))); // sem trava de plano/vencimento
-  await assertFails(getDocs(collection(anon,'cardapiosPublicos')));
+  await assertSucceeds(getDocs(query(collection(anon,'cardapiosPublicos'),where('publicado','==',true)))); // vitrine da página inicial
+  await assertFails(getDocs(collection(anon,'cardapiosPublicos'))); // sem filtro alcançaria não publicados
+  await assertFails(getDoc(doc(anon,'cardapiosPublicos/loja-oculta')));
   await assertFails(getDoc(doc(anon,'cardapios/store-0001')));
   await assertFails(getDoc(doc(anon,'clientesCardapio/cliente-teste')));
   await assertFails(getDoc(doc(other,'clientesCardapio/cliente-teste')));
