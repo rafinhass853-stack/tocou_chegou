@@ -57,9 +57,9 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
       need(p&&p.cliente?.celular===celular,'Pedido não encontrado para este celular.','not-found');
       need(p.status==='entregue','Avalie depois que o pedido for entregue.','failed-precondition');
       need(!(await tx.get(aRef)).exists,'Este pedido já foi avaliado.','already-exists');
+      const menuRef=ref('cardapiosPublicos',p.slug),menu=(await tx.get(menuRef)).data()||{};
       tx.create(aRef,{pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,slug:p.slug,nota,notaEntrega,comentario:D.clean(d.comentario,300),clienteNome:p.cliente.nome,criadoEm:now()});
       tx.update(pRef,{avaliadoEm:now()});
-      const menuRef=ref('cardapiosPublicos',p.slug),menu=(await tx.get(menuRef)).data()||{};
       const total=(menu.avaliacaoTotal||0)+1,soma=(menu.avaliacaoSoma||0)+nota;
       if(menu.publicado!==undefined)tx.update(menuRef,{avaliacaoTotal:total,avaliacaoSoma:soma,avaliacaoMedia:Math.round(soma/total*10)/10});
     });
