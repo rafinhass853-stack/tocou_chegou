@@ -487,20 +487,5 @@ exports.atribuirMotoboyProprio=op(['estabelecimento','adm'],async(a,d)=>{
 Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit}));
 Object.assign(exports,require("./orders.cjs")({db,ref,now,need,id,op,audit,readRates,routeMeters}));
 Object.assign(exports,require("./billing.cjs")({db,ref,now,need,id,op,admin,audit}));
-
-// Diagnóstico temporário protegido (hash de token) do acesso de motoboys.
-exports.diagMotoboyTemp=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
-  const token=String(req.get('x-diag-token')||'');
-  if(createHash('sha256').update(token).digest('hex')!=='1512786caf3deb4274083dbbc0d45bd6284492b0e67e468e8c1586f639443e8f')return res.status(404).json({erro:'nao encontrado'});
-  const mask=e=>{const [u,d]=String(e||'').split('@');return u?u.slice(0,2)+'***@'+(d||''):''};
-  const out={motoboys:[],proprios:[]};
-  for(const [collName,key] of [['motoboys','motoboys'],['motoboysProprios','proprios']]){
-    const snap=await db.collection(collName).get();
-    for(const doc of snap.docs){const m=doc.data();let acesso=null,authUser=null;
-      if(m.authUid){acesso=(await ref('acessos',m.authUid).get()).data()||null;
-        try{const u=await auth.getUser(m.authUid);authUser={existe:true,desativado:u.disabled,emailConfere:u.email===String(m.email||'').toLowerCase()}}catch(e){authUser={existe:false,codigo:e.code}}}
-      out[key].push({id:doc.id,nome:m.nome,emailMascarado:mask(m.email),ativo:m.ativo!==false,authUidPresente:!!m.authUid,acessoStatus:m.acessoStatus||null,elegibilidade:m.elegibilidadeVerificada===true,anexos:Object.fromEntries(Object.entries(m.anexos||{}).map(([k,v])=>[k,v?.estado||null])),acesso:acesso?{papel:acesso.papel,ativo:acesso.ativo===true,entidadeConfere:acesso.entidadeId===doc.id}:null,authUser});}}
-  return res.json(out);
-});
 // Porta temporária encerrada: responde 404 (excluir a função exige --force no deploy).
 exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
