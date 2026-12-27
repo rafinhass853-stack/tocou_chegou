@@ -1,5 +1,6 @@
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
-const {onCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
+const {onCall:rawOnCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
+const onCall=require('./observability.cjs').guardedOnCall(rawOnCall);
 const D=require('./domain.cjs'),B=require('./billing-domain.cjs'),M=require('./menu-domain.cjs');
 const {timingSafeEqual,createHmac,randomBytes,createHash}=require('node:crypto');
 // Mercado Pago (escolhido por Rafael): OAuth por loja, API de Orders
@@ -151,7 +152,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       });
       if(confirmado)await logWebhook('asaas',ev,payment.id,payment.externalReference,'confirmado',confirmado.estabelecimentoId);
       return res.json({ok:true});
-    }catch(_){return res.status(500).json({erro:'falha'})}
+    }catch(ex){require('./observability.cjs').log('ERROR',{event:'webhook_erro',code:ex?.code||ex?.name||'desconhecido'});return res.status(500).json({erro:'falha'})}
   });
 
   async function mp(path,body,token,idempotencyKey){
@@ -186,7 +187,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
         tx.delete(sRef);audit(tx,s.uid,'conectar_mercado_pago',s.estabelecimentoId);
       });
       return res.send('Mercado Pago conectado! Pode fechar esta página e voltar ao Tocou, Chegou.');
-    }catch(_){return res.status(500).send('Falha ao conectar. Tente novamente.')}
+    }catch(ex){require('./observability.cjs').log('ERROR',{event:'webhook_erro',code:ex?.code||ex?.name||'desconhecido'});return res.status(500).send('Falha ao conectar. Tente novamente.')}
   });
   const webhookMercadoPago=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
     try{
@@ -243,7 +244,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       });
       await logWebhook('mercadopago',tipo||acao,dataId,pedidoId,confirmado?'confirmado':'ignorado',confirmado?.estabelecimentoId);
       return res.json({ok:true});
-    }catch(_){return res.status(500).json({erro:'falha'})}
+    }catch(ex){require('./observability.cjs').log('ERROR',{event:'webhook_erro',code:ex?.code||ex?.name||'desconhecido'});return res.status(500).json({erro:'falha'})}
   });
   const registrarTokenPush=op(['motoboy','motoboy_proprio'],async(a,d)=>{
     const token=D.clean(d.token,300);need(/^ExponentPushToken\[.+\]$/.test(token)||/^ExpoPushToken\[.+\]$/.test(token),'Token de notificação inválido.');

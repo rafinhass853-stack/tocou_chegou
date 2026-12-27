@@ -2,7 +2,8 @@ const {initializeApp}=require('firebase-admin/app');
 const {getAuth}=require('firebase-admin/auth');
 const {getStorage}=require('firebase-admin/storage');
 const {getFirestore,FieldValue,Timestamp}=require('firebase-admin/firestore');
-const {onCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
+const {onCall:rawOnCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
+const onCall=require('./observability.cjs').guardedOnCall(rawOnCall);
 const {randomBytes,createHash}=require('node:crypto');
 const D=require('./domain.cjs');
 initializeApp();
@@ -536,6 +537,8 @@ Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit})
 Object.assign(exports,require("./orders.cjs")({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo}));
 Object.assign(exports,require("./customer.cjs")({db,ref,now,need,id,op,audit,auth}));
 Object.assign(exports,require("./billing.cjs")({db,ref,now,need,id,op,admin,audit}));
+// Saúde pública sem dados: prova que as Functions respondem (monitoramento).
+exports.saude=onRequest({region:'us-central1',invoker:'public',maxInstances:2},(req,res)=>{res.set('Cache-Control','no-store');res.status(200).json({ok:true,servico:'tocou-chegou',em:new Date().toISOString()})});
 // Porta temporária encerrada: responde 404 (excluir a função exige --force no deploy).
 exports.diagMotoboyTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
 exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));

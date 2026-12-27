@@ -1,20 +1,22 @@
-import React,{Component,useEffect,useState} from 'react';
+import React,{Component,Suspense,lazy,useEffect,useState} from 'react';
 import ReactDOM from 'react-dom/client';
 import {BrowserRouter,Routes,Route,Navigate,NavLink,Link,useParams,useLocation} from 'react-router-dom';
 import {loginContextForPath,canUseLoginContext} from './accessRoutes';
 import {useSession,logout,useDoc,setAdmStoreId} from './services';
 import {Login} from './pages/Auth';
-import {Registry,RegistryForm} from './pages/Registry';
-import {Dashboard,Monitoring,Finance,Rates,StoreProfile} from './pages/Dashboard';
-import {Deliveries,NewDelivery,Legacy} from './pages/Deliveries';
-import {MenuManager,AdminMenuPlans} from './pages/MenuManager';
-import {Customers} from './pages/Customers';
-import {Orders} from './pages/Orders';
+// Telas internas sob demanda: vitrine/cardápio/motoboy abrem sem baixar o painel inteiro.
+const lazyPage=(load,name)=>lazy(()=>load().then(m=>({default:m[name]})));
+const Registry=lazyPage(()=>import('./pages/Registry'),'Registry'),RegistryForm=lazyPage(()=>import('./pages/Registry'),'RegistryForm');
+const Dashboard=lazyPage(()=>import('./pages/Dashboard'),'Dashboard'),Monitoring=lazyPage(()=>import('./pages/Dashboard'),'Monitoring'),Finance=lazyPage(()=>import('./pages/Dashboard'),'Finance'),Rates=lazyPage(()=>import('./pages/Dashboard'),'Rates'),StoreProfile=lazyPage(()=>import('./pages/Dashboard'),'StoreProfile');
+const Deliveries=lazyPage(()=>import('./pages/Deliveries'),'Deliveries'),NewDelivery=lazyPage(()=>import('./pages/Deliveries'),'NewDelivery'),Legacy=lazyPage(()=>import('./pages/Deliveries'),'Legacy');
+const MenuManager=lazyPage(()=>import('./pages/MenuManager'),'MenuManager'),AdminMenuPlans=lazyPage(()=>import('./pages/MenuManager'),'AdminMenuPlans');
+const Customers=lazyPage(()=>import('./pages/Customers'),'Customers');
+const Orders=lazyPage(()=>import('./pages/Orders'),'Orders');
 import {PublicMenu} from './pages/PublicMenu';
 import {Home} from './pages/Home';
 import {Motoboy} from './pages/Motoboy';
-import {Cliente} from './pages/Cliente';
-import {Cupons} from './pages/Cupons';
+const Cliente=lazyPage(()=>import('./pages/Cliente'),'Cliente');
+const Cupons=lazyPage(()=>import('./pages/Cupons'),'Cupons');
 import './styles.css';
 import './menu.css';
 import './home.css';
@@ -34,7 +36,7 @@ const storeSections=[['Operação',[['/loja','Visão geral','▦'],['/loja/nova-
 function Shell({access,children}){
   const [open,setOpen]=useState(false),admin=access.papel==='adm',sections=admin?adminSections:storeSections;
   return <div className="shell"><aside className={'sidebar '+(open?'open':'')}><Link className="brand" to={admin?'/admin':'/loja'}><Logo sub={admin?'Administração':'Gestão de entregas'}/></Link><div className="nav-label">{admin?'ADMINISTRAÇÃO':'ESTABELECIMENTO'}</div><nav aria-label={admin?'Menu administrativo':'Menu do estabelecimento'}>{sections.map(([label,items])=><section className="nav-section" key={label}><span className="nav-section-label">{label}</span>{items.map(([to,name,icon])=><NavLink key={to} end={to===(admin?'/admin':'/loja')} to={to} onClick={()=>setOpen(false)}><span aria-hidden="true">{icon}</span>{name}</NavLink>)}</section>)}</nav><div className="sidebar-footer"><span className="avatar">{(access.nome||'U')[0]}</span><div><strong>{access.nome}</strong><small>{admin?'Administrador':'Estabelecimento'}</small></div></div></aside>
-    {open&&<button className="scrim" aria-label="Fechar menu" onClick={()=>setOpen(false)}/>}<div className="workspace"><header className="topbar"><button className="mobile-toggle" aria-label="Abrir menu" aria-expanded={open} onClick={()=>setOpen(!open)}>☰</button><span className="top-label">Central {admin?'administrativa':'do estabelecimento'}</span><span className="top-spacer"/><span className="user-name">{access.nome}</span><button className="btn secondary" onClick={logout}>Sair</button></header><main className="content">{children}</main></div></div>
+    {open&&<button className="scrim" aria-label="Fechar menu" onClick={()=>setOpen(false)}/>}<div className="workspace"><header className="topbar"><button className="mobile-toggle" aria-label="Abrir menu" aria-expanded={open} onClick={()=>setOpen(!open)}>☰</button><span className="top-label">Central {admin?'administrativa':'do estabelecimento'}</span><span className="top-spacer"/><span className="user-name">{access.nome}</span><button className="btn secondary" onClick={logout}>Sair</button></header><main className="content"><Suspense fallback={<p>Carregando…</p>}>{children}</Suspense></main></div></div>
 }
 
 // ADM opens the store exactly as the client sees it, reusing store pages with a synthetic access.
@@ -72,5 +74,7 @@ function App(){
   const admin=access.papel==='adm';
   return <Shell access={access}><Routes>{admin?<><Route path="/admin" element={<Dashboard access={access}/>}/><Route path="/admin/mapa" element={<Monitoring/>}/><Route path="/admin/estabelecimentos" element={<Registry key="est" type="estabelecimento"/>}/><Route path="/admin/estabelecimentos/novo" element={<RegistryForm key="est-new" type="estabelecimento" create/>}/><Route path="/admin/estabelecimentos/:id/tela/:tab?" element={<AdminStoreView/>}/><Route path="/admin/estabelecimentos/:id" element={<RegistryForm key="est-edit" type="estabelecimento"/>}/><Route path="/admin/motoboys" element={<Registry key="moto" type="motoboy"/>}/><Route path="/admin/motoboys/novo" element={<RegistryForm key="moto-new" type="motoboy" create/>}/><Route path="/admin/motoboys/:id" element={<RegistryForm key="moto-edit" type="motoboy"/>}/><Route path="/admin/entregas" element={<Deliveries access={access}/>}/><Route path="/admin/pedidos" element={<Orders access={access}/>}/><Route path="/admin/financeiro" element={<Finance access={access}/>}/><Route path="/admin/cupons" element={<Cupons access={access}/>}/><Route path="/admin/planos-cardapio" element={<AdminMenuPlans/>}/><Route path="/admin/clientes" element={<Customers key="admin-clientes" access={access}/>}/><Route path="/admin/configuracoes" element={<Rates/>}/><Route path="/admin/legado" element={<Legacy/>}/></>:<><Route path="/loja" element={<Dashboard access={access}/>}/><Route path="/loja/nova-entrega" element={<NewDelivery access={access}/>}/><Route path="/loja/pedidos" element={<Orders access={access}/>}/><Route path="/loja/entregas" element={<Deliveries access={access}/>}/><Route path="/loja/financeiro" element={<Finance access={access}/>}/><Route path="/loja/cupons" element={<Cupons access={access}/>}/><Route path="/loja/cardapio" element={<MenuManager access={access}/>}/><Route path="/loja/clientes" element={<Customers key="loja-clientes" access={access}/>}/><Route path="/loja/perfil" element={<StoreProfile access={access}/>}/></>}<Route path="*" element={<Navigate replace to={admin?'/admin':'/loja'}/>}/></Routes></Shell>
 }
+window.addEventListener('error',e=>console.error('Erro global',e.message));
+window.addEventListener('unhandledrejection',e=>console.error('Promessa rejeitada',e.reason?.message||'desconhecido'));
 if('serviceWorker'in navigator&&location.pathname.startsWith('/motoboy'))navigator.serviceWorker.register('/firebase-messaging-sw.js').catch(()=>{});
-ReactDOM.createRoot(document.getElementById('root')).render(<ErrorBoundary><BrowserRouter><Routes><Route path="/" element={<Home/>}/><Route path="/cardapio/:slug" element={<PublicMenu/>}/><Route path="/motoboy" element={<Motoboy/>}/><Route path="/cliente" element={<Cliente/>}/><Route path="*" element={<App/>}/></Routes></BrowserRouter></ErrorBoundary>);
+ReactDOM.createRoot(document.getElementById('root')).render(<ErrorBoundary><BrowserRouter><Routes><Route path="/" element={<Home/>}/><Route path="/cardapio/:slug" element={<PublicMenu/>}/><Route path="/motoboy" element={<Motoboy/>}/><Route path="/cliente" element={<Suspense fallback={<main className="center"><div className="spinner"/></main>}><Cliente/></Suspense>}/><Route path="*" element={<App/>}/></Routes></BrowserRouter></ErrorBoundary>);

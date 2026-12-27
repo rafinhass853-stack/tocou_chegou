@@ -1,5 +1,6 @@
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
-const {onCall,HttpsError}=require('firebase-functions/v2/https');
+const {onCall:rawOnCall,HttpsError}=require('firebase-functions/v2/https');
+const onCall=require('./observability.cjs').guardedOnCall(rawOnCall);
 const D=require('./domain.cjs'),M=require('./menu-domain.cjs'),B=require('./billing-domain.cjs');
 // Pedidos do cardápio: pagamento direto ao restaurante (Pix/dinheiro/cartão na entrega/vale).
 // A plataforma nunca custodia o dinheiro do pedido; só contabiliza taxa do pedido e entrega.

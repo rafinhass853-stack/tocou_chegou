@@ -1,5 +1,6 @@
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
-const {onCall,HttpsError}=require('firebase-functions/v2/https');
+const {onCall:rawOnCall,HttpsError}=require('firebase-functions/v2/https');
+const onCall=require('./observability.cjs').guardedOnCall(rawOnCall);
 const D=require('./domain.cjs'),M=require('./menu-domain.cjs');
 // Fase cliente: conta, cupons (loja ou ADM define escopo), avaliações e push web.
 module.exports=({db,ref,now,need,id,op,audit,auth})=>{

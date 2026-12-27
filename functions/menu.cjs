@@ -1,6 +1,7 @@
 const {getStorage}=require('firebase-admin/storage');
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
-const {onCall,HttpsError}=require('firebase-functions/v2/https');
+const {onCall:rawOnCall,HttpsError}=require('firebase-functions/v2/https');
+const onCall=require('./observability.cjs').guardedOnCall(rawOnCall);
 const {randomUUID}=require('node:crypto');
 const M=require('./menu-domain.cjs');
 module.exports=({db,ref,now,need,id,op,admin,audit})=>{
