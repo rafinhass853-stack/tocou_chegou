@@ -17,7 +17,7 @@ test('server enforces quotation, reserve, concurrent acceptance, transition and 
   await f.cotarManual.run(req(adminUid,{id:created.id,distanciaMetros:3000},true));
   await Promise.all([f.confirmarEntrega.run(req(shopUid,{id:created.id})),f.confirmarEntrega.run(req(shopUid,{id:created.id}))]);
   const orderRef=db.doc('entregas/'+created.id);const order=(await orderRef.get()).data();
-  assert.equal((await db.doc('estabelecimentos/'+store).get()).data().saldoCentavos,5000-order.totalCentavos);
+  assert.equal((await db.doc('estabelecimentos/'+store).get()).data().saldoCentavos,5000-(order.totalCentavos-100));
   const attempts=await Promise.allSettled(couriers.map(uid=>f.aceitarEntrega.run(req(uid,{id:created.id}))));
   assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
   const winner=(await orderRef.get()).data().motoboyUid,loser=couriers.find(u=>u!==winner);
@@ -32,7 +32,7 @@ test('server enforces quotation, reserve, concurrent acceptance, transition and 
   const second=await f.solicitarEntrega.run(req(shopUid,{requestId:'test-request-02',destinos:['Rua Teste, 999']}));
   await f.cotarManual.run(req(adminUid,{id:second.id,distanciaMetros:2000},true));await f.confirmarEntrega.run(req(shopUid,{id:second.id}));
   await Promise.all([f.cancelarEntrega.run(req(shopUid,{id:second.id,motivo:'cancelamento teste'})),f.cancelarEntrega.run(req(shopUid,{id:second.id,motivo:'cancelamento teste'}))]);
-  assert.equal((await db.doc('estabelecimentos/'+store).get()).data().saldoCentavos,5000-order.totalCentavos);
+  assert.equal((await db.doc('estabelecimentos/'+store).get()).data().saldoCentavos,5000-(order.totalCentavos-100));
 });
 test('admin creates store with CPF/CNPJ login without contact email, rotates password and revokes previous session',async()=>{
   const {getAuth}=require('firebase-admin/auth'),auth=getAuth(),uid='test-admin-'+Date.now(),D=require('./domain.cjs');

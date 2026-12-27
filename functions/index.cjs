@@ -317,10 +317,10 @@ exports.confirmarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
     need(r&&r.estabelecimentoId===storeId&&e?.ativo===true&&e?.pausadaCobranca!==true,'Entrega não autorizada.','permission-denied');
     if(r.status==='aguardando_motoboy')return {ok:true};
     need(r.status==='cotada'&&e.financeiroRevisado===true,'Cotação ou saldo não disponível.','failed-precondition');
-    need(D.available(e.saldoCentavos,r.totalCentavos),'Saldo insuficiente.','failed-precondition');
-    tx.update(eRef,{saldoCentavos:e.saldoCentavos-r.totalCentavos,atualizadoEm:now()});
-    tx.update(rRef,{status:'aguardando_motoboy',eventos:FieldValue.arrayUnion(evento('confirmada',{totalCentavos:r.totalCentavos,saldoAposCentavos:e.saldoCentavos-r.totalCentavos})),atualizadoEm:now()});
-    tx.create(ref('lancamentos','reserva_'+rRef.id),{tipo:'debito_reserva',estabelecimentoId:storeId,entregaId:rRef.id,valorCentavos:-r.totalCentavos,criadoEm:now()});
+    const reservaCentavos=fin.repasseCentavos;need(D.safeMoney(reservaCentavos)&&D.available(e.saldoCentavos,reservaCentavos),'Saldo insuficiente para o repasse do motoboy.','failed-precondition');
+    tx.update(eRef,{saldoCentavos:e.saldoCentavos-reservaCentavos,atualizadoEm:now()});
+    tx.update(rRef,{status:'aguardando_motoboy',saldoReservadoCentavos:reservaCentavos,eventos:FieldValue.arrayUnion(evento('confirmada',{totalCentavos:r.totalCentavos,reservaCentavos,saldoAposCentavos:e.saldoCentavos-reservaCentavos})),atualizadoEm:now()});
+    tx.create(ref('lancamentos','reserva_'+rRef.id),{tipo:'debito_reserva',estabelecimentoId:storeId,entregaId:rRef.id,valorCentavos:-reservaCentavos,criadoEm:now()});
     tx.create(ref('ofertas',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade,distanciaMetros:r.distanciaMetros,repasseCentavos:fin.repasseCentavos,paradas:r.destinos.length,totalVolumes:r.totalVolumes||r.destinos.length,criadoEm:now()});
     return {ok:true,notify:{nome:r.estabelecimentoNome,repasseCentavos:fin.repasseCentavos}};
   }).then(async result=>{if(result.notify){try{const pres=await db.collection('presencas').where('online','==',true).get();const fresh=pres.docs.filter(x=>D.presenceFresh(x.data()));await pushTo(fresh.map(x=>x.id),'Nova entrega Tocou, Chegou',result.notify.nome+' · você recebe R$ '+(result.notify.repasseCentavos/100).toFixed(2).replace('.',','),'/motoboy')}catch(_){}}return {ok:true}});
@@ -373,13 +373,13 @@ exports.cancelarEntrega=op(['adm','estabelecimento'],async(a,d)=>{
     const refund=r.tipo!=='propria'&&['aguardando_motoboy','aceita'].includes(r.status);
     if(refund){
       const eRef=ref('estabelecimentos',r.estabelecimentoId),e=(await tx.get(eRef)).data();
-      need(D.safeMoney(e?.saldoCentavos)&&D.safeMoney(e.saldoCentavos+r.totalCentavos),'Saldo inválido.','failed-precondition');
+      const estornoCentavos=D.safeMoney(r.saldoReservadoCentavos)?r.saldoReservadoCentavos:r.totalCentavos;need(D.safeMoney(e?.saldoCentavos)&&D.safeMoney(e.saldoCentavos+estornoCentavos),'Saldo inválido.','failed-precondition');
       let mRef=null,m=null;if(r.motoboyId){mRef=ref('motoboys',r.motoboyId);m=(await tx.get(mRef)).data()}
-      tx.update(eRef,{saldoCentavos:e.saldoCentavos+r.totalCentavos,atualizadoEm:now()});
+      tx.update(eRef,{saldoCentavos:e.saldoCentavos+estornoCentavos,atualizadoEm:now()});
       if(m?.entregaAtualId===rRef.id)tx.update(mRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
-      tx.create(ref('lancamentos','estorno_'+rRef.id),{tipo:'estorno',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:r.totalCentavos,criadoEm:now()});
+      tx.create(ref('lancamentos','estorno_'+rRef.id),{tipo:'estorno',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:estornoCentavos,criadoEm:now()});
     }
-    if(r.tipo==='propria'&&r.motoboyId){const mpRef=ref('motoboysProprios',r.motoboyId),mp=(await tx.get(mpRef)).data();if(mp?.entregaAtualId===rRef.id)tx.update(mpRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()})}tx.delete(ref('ofertas',rRef.id));if(r.pedidoId)tx.update(ref('pedidos',r.pedidoId),{entregaId:FieldValue.delete(),status:'pronto',statusEm:now(),atualizadoEm:now()});tx.update(rRef,{status:'cancelada',motivoCancelamento:reason,eventos:FieldValue.arrayUnion(evento('cancelada',{motivo:reason,...(refund?{estornoCentavos:r.totalCentavos}:{})})),atualizadoEm:now()});courierView(tx,rRef,r,'cancelada',{});
+    if(r.tipo==='propria'&&r.motoboyId){const mpRef=ref('motoboysProprios',r.motoboyId),mp=(await tx.get(mpRef)).data();if(mp?.entregaAtualId===rRef.id)tx.update(mpRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()})}tx.delete(ref('ofertas',rRef.id));if(r.pedidoId)tx.update(ref('pedidos',r.pedidoId),{entregaId:FieldValue.delete(),status:'pronto',statusEm:now(),atualizadoEm:now()});tx.update(rRef,{status:'cancelada',motivoCancelamento:reason,eventos:FieldValue.arrayUnion(evento('cancelada',{motivo:reason,...(refund?{estornoCentavos}:{})})),atualizadoEm:now()});courierView(tx,rRef,r,'cancelada',{});
     audit(tx,a.uid,'cancelar_entrega',rRef.id);return {ok:true};
   });
 });

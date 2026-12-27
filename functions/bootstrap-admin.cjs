@@ -10,7 +10,7 @@ async function migrateRates(){
     const target=db.doc('config/tarifasV2'),current=await tx.get(target);
     if(current.exists)return;
     const old=(await tx.get(db.doc('config/precos'))).data();
-    const mapped=old?{minimoCentavos:Math.round(Number(old.minimo)*100),baseCentavos:Math.round(Number(old.base)*100),porKmCentavos:Math.round(Number(old.porKm)*100),paradaExtraCentavos:Math.round(Number(old.paradaExtra)*100),taxaBps:Math.round(Number(old.percentual)*100)}:D.defaultRates;
+    const mapped=old?{minimoCentavos:Math.round(Number(old.minimo)*100),baseCentavos:Math.round(Number(old.base)*100),porKmCentavos:Math.round(Number(old.porKm)*100),paradaExtraCentavos:Math.round(Number(old.paradaExtra)*100),taxaEntregaPlataformaCentavos:100,taxaPedidoCentavos:299,taxaEntregaPropriaCentavos:100}:D.defaultRates;
     if(!D.ratesValid(mapped))throw Error('Tarifa anterior inválida; revise config/precos antes do deploy.');
     tx.create(target,{...mapped,atualizadoEm:FieldValue.serverTimestamp()});
   });

@@ -11,12 +11,12 @@ const emailValid = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e.length<=254 &&
 const loginEmail = document => 'loja.'+require('node:crypto').createHash('sha256').update(digits(document)).digest('hex').slice(0,48)+'@documento.tocouchegou.invalid';
 const validPassword = v => typeof v==='string' && v.length>=10 && v.length<=128 && v.trim().length>=10 && !/[\x00-\x1f\x7f]/.test(v);
 const slug = s => clean(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
-const defaultRates={minimoCentavos:800,baseCentavos:500,porKmCentavos:200,paradaExtraCentavos:300,taxaBps:1000,taxaPedidoCentavos:299,taxaEntregaPropriaCentavos:100};
-function ratesValid(r){return Object.keys(defaultRates).every(k=>Number.isSafeInteger(r[k])&&r[k]>=0&&r[k]<=(k==='taxaBps'?10000:1000000))&&r.minimoCentavos>0}
+const defaultRates={minimoCentavos:800,baseCentavos:500,porKmCentavos:200,paradaExtraCentavos:300,taxaEntregaPlataformaCentavos:100,taxaPedidoCentavos:299,taxaEntregaPropriaCentavos:100};
+function ratesValid(r){return Object.keys(defaultRates).every(k=>Number.isSafeInteger(r[k])&&r[k]>=0&&r[k]<=1000000)&&r.minimoCentavos>0}
 function quote(meters, stops, rates) {
   if(!Number.isSafeInteger(meters)||meters<=0||meters>300000||!Number.isSafeInteger(stops)||stops<1||stops>10||!ratesValid(rates)) throw Error('Distância, paradas ou tarifa inválida.');
   const total=Math.max(rates.minimoCentavos,rates.baseCentavos+Math.round(meters*rates.porKmCentavos/1000)+(stops-1)*rates.paradaExtraCentavos);
-  const fee=Math.round(total*rates.taxaBps/10000);
+  const fee=Math.min(total,rates.taxaEntregaPlataformaCentavos);
   return {distanciaMetros:meters,totalCentavos:total,taxaCentavos:fee,repasseCentavos:total-fee};
 }
 const transitions={aceita:['coletada'],coletada:['em_transporte'],em_transporte:['entregue']};
