@@ -1,6 +1,5 @@
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
-const {onDocumentCreated}=require('firebase-functions/v2/firestore');
 const D=require('./domain.cjs'),B=require('./billing-domain.cjs'),M=require('./menu-domain.cjs');
 const {timingSafeEqual,createHmac,randomBytes,createHash}=require('node:crypto');
 // Mercado Pago (escolhido por Rafael): OAuth por loja, API de Orders
@@ -317,8 +316,6 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     const repRef=ref('repassesMotoboy',id(d.id));
     const r=await tentarRepasse(repRef);audit2(a.uid,'processar_repasse',repRef.id);return r;
   });
-  const aoCriarRepasse=onDocumentCreated({document:'repassesMotoboy/{id}',region:'us-central1'},async event=>{
-    if(event.data)await tentarRepasse(event.data.ref);
-  });
-  return {criarRecargaSaldo,processarRepasseMotoboy,aoCriarRepasse,salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,definirCarteiraLoja,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
+  // Sem trigger Firestore (deploy Eventarc): repasse nasce pendente e o ADM processa pelo botão; com Payouts liberado, processarRepasseMotoboy envia o Pix.
+  return {criarRecargaSaldo,processarRepasseMotoboy,salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,definirCarteiraLoja,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
 };
