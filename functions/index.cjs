@@ -407,5 +407,50 @@ exports.abrirAnexoMotoboy=admin(async(a,d)=>{
 
 Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit}));
 Object.assign(exports,require("./orders.cjs")({db,ref,now,need,id,op,audit,readRates,routeMeters}));
-// Porta temporária encerrada: responde 404 (excluir a função exige --force no deploy).
-exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
+// Porta temporária importação 5 lojas Goomer/OnPedido (remover após uso).
+exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public',timeoutSeconds:300,memory:'1GiB'},async(req,res)=>{
+  try{
+    if(req.method!=='POST')return res.status(404).json({erro:'nao encontrado'});
+    const d=req.body||{};
+    if(createHash('sha256').update(String(d.token||'')).digest('hex')!=='789e84cfd5ef1e2ead4cbc6122f16235265d0c33a27492bbbd5c21e77a44bca8')return res.status(404).json({erro:'nao encontrado'});
+    const M=require('./menu-domain.cjs');
+    const bucket=getStorage().bucket('tocouchegou.firebasestorage.app');
+    const out=[];
+    for(const loja of (d.lojas||[]).slice(0,8)){
+      const slug=M.slug(loja.slug),storeId='imp_'+slug.replace(/-/g,'_').slice(0,60);
+      const pubRef=ref('cardapiosPublicos',slug),eRef=ref('estabelecimentos',storeId);
+      const [pubSnap,eSnap]=await Promise.all([pubRef.get(),eRef.get()]);
+      if(pubSnap.exists||eSnap.exists){out.push({slug,status:'ja-existe'});continue}
+      const imgMap=new Map(),urls=new Map();
+      async function up(b64){
+        if(!b64)return '';
+        const h=createHash('sha256').update(b64).digest('hex');
+        if(imgMap.has(h))return imgMap.get(h);
+        const image=M.imageData(b64,'image/jpeg');
+        const imageId=require('node:crypto').randomUUID();
+        const path='cardapios/'+storeId+'/'+imageId+'.jpg';
+        const token=require('node:crypto').randomUUID();
+        await bucket.file(path).save(image.buffer,{resumable:false,metadata:{contentType:'image/jpeg',cacheControl:'public,max-age=3600',metadata:{firebaseStorageDownloadTokens:token}}});
+        const url='https://firebasestorage.googleapis.com/v0/b/'+bucket.name+'/o/'+encodeURIComponent(path)+'?alt=media&token='+token;
+        await db.doc('cardapiosMidias/'+storeId+'/arquivos/'+imageId).set({estado:'pronta',path,url,bytes:image.buffer.length,criadoEm:now(),atualizadoEm:now()});
+        imgMap.set(h,imageId);urls.set(imageId,url);return imageId;
+      }
+      const produtos=[];let i=0;
+      for(const pr of (loja.produtos||[]).slice(0,400)){
+        i++;
+        produtos.push({id:'produto-'+String(i).padStart(3,'0'),nome:String(pr.nome).slice(0,90),descricao:String(pr.descricao||'').slice(0,300),categoria:String(pr.categoria||'Cardápio').slice(0,40),precoCentavos:pr.precoCentavos,imagem:await up(pr.fotoBase64||(d.imagens||{})[pr.fotoKey]),ativo:true,destaque:!!pr.destaque});
+      }
+      const capa=await up(loja.capaBase64||(d.imagens||{})[loja.capaKey]),logo=await up(loja.logoBase64||(d.imagens||{})[loja.logoKey]);
+      const menu=M.menu({nome:loja.nome,slug,descricao:loja.descricao||'',cor:loja.cor||'#B64324',logo,capa,contato:loja.contato||'',cadastroClientes:!!loja.contato,pagamentos:loja.pagamentos||['pix','dinheiro','credito','debito'],produtos,combos:[],promocoes:[]});
+      const batch=db.batch();
+      batch.create(eRef,{nome:loja.nome,slug,endereco:String(loja.endereco||loja.cidade||'').slice(0,350),cidade:String(loja.cidade||'').slice(0,80),celular:String(loja.contato||'').replace(/\D/g,''),responsavel:'',email:'',documento:'',ativo:true,acessoStatus:'pendente',saldoCentavos:0,financeiroRevisado:true,origem:'importacao-goomer-onpedido-anotaai-2026-12-27',fonteCardapio:String(loja.fonte||'').slice(0,300),categoriaLoja:String(loja.categoriaLoja||'').slice(0,60),cerca:null,criadoEm:now(),atualizadoEm:now()});
+      batch.set(ref('cardapios',storeId),{estabelecimentoId:storeId,nomeEstabelecimento:loja.nome,dados:menu,versao:1,publicado:true,slugReservado:slug,midiasPublicadas:[...urls.keys()],criadoEm:now(),atualizadoEm:now(),publicadoEm:now()});
+      batch.set(pubRef,{...M.projection(menu,urls),estabelecimentoId:storeId,categoriaLoja:String(loja.categoriaLoja||'').slice(0,60),cidade:String(loja.cidade||'').slice(0,80),publicado:true,planoAtivo:true,gratuito:true,publicadoEm:now()});
+      batch.set(ref('cardapioMidiaContagem',storeId),{total:urls.size});
+      batch.set(ref('identificadores',publicKey('slug',slug)),{tipo:'slug',valor:slug,entidadeId:storeId,criadoEm:now()});
+      await batch.commit();
+      out.push({slug,status:'criado',produtos:produtos.length,fotos:produtos.filter(x=>x.imagem).length,midias:urls.size});
+    }
+    res.json({ok:true,resultados:out});
+  }catch(e){res.status(400).json({erro:String(e.message||e).slice(0,300)})}
+});
