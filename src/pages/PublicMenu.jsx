@@ -54,7 +54,7 @@ function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
   const submit=async e=>{e.preventDefault();
     const r=await action.run(()=>call('criarPedidoPublico',{slug:menu.slug,requestId:crypto.randomUUID(),itens:cartItems,tipoEntrega,endereco,cliente:{nome,celular},formaPagamento,trocoParaCentavos:formaPagamento==='dinheiro'&&troco?Math.round(Number(troco.replace(',','.'))*100):0,observacoes,aceite,website}),'Pedido enviado ao restaurante!');
     if(r?.ok){try{localStorage.setItem('tc-cliente-'+menu.slug,JSON.stringify({nome,celular,endereco}));const h=[{id:r.id,totalCentavos:r.totalCentavos,em:Date.now()},...history].slice(0,10);localStorage.setItem('tc-pedidos-'+menu.slug,JSON.stringify(h));setHistory(h)}catch{}
-      if(['pix_online','cartao_online'].includes(formaPagamento)){const pay=await action.run(()=>call('criarPagamentoOnline',{pedidoId:r.id,celular,metodo:formaPagamento}),'Pagamento gerado.');setDone({...r,pagamento:pay||null})}else setDone(r);
+      if(['pix_online','debito_online','cartao_online'].includes(formaPagamento)){const pay=await action.run(()=>call('criarPagamentoOnline',{pedidoId:r.id,celular,metodo:formaPagamento}),'Pagamento gerado.');setDone({...r,pagamento:pay||null})}else setDone(r);
       clearCart()}
   };
   const checkStatus=async h=>{const r=await action.run(()=>call('consultarPedidoPublico',{slug:menu.slug,id:h.id,celular}),'Status atualizado.');if(r)action.setMessage({text:'Pedido #'+h.id.slice(-8)+': '+({novo:'recebido',aceito:'aceito',preparando:'preparando',pronto:'pronto',saiu_para_entrega:'saiu para entrega',entregue:'entregue',recusado:'recusado',cancelado:'cancelado'}[r.status]||r.status)})};
@@ -66,7 +66,7 @@ function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
         <label>Nome completo<input id="cliente-nome" required value={nome} onChange={e=>setNome(e.target.value)} autoComplete="name" placeholder="Nome e sobrenome"/></label>
         <label>Celular (WhatsApp)<input id="cliente-celular" required type="tel" value={celular} onChange={e=>setCelular(e.target.value)} autoComplete="tel" placeholder="(16) 99999-9999"/></label>
         <label>Como quer receber?<select value={tipoEntrega} onChange={e=>{setTipoEntrega(e.target.value);setQuote(null)}}><option value="entrega">Entrega</option><option value="retirada">Retirada no restaurante</option></select></label>
-        <label>Forma de pagamento<select value={formaPagamento} onChange={e=>setFormaPagamento(e.target.value)}>{[...((menu.pagamentos||[]).length?menu.pagamentos:['pix','dinheiro']),...(quote?.pagamentoOnlineAtivo?['pix_online','cartao_online']:[])].map(p=><option key={p} value={p}>{paymentLabels[p]}</option>)}</select></label>
+        <label>Forma de pagamento<select value={formaPagamento} onChange={e=>setFormaPagamento(e.target.value)}>{[...((menu.pagamentos||[]).length?menu.pagamentos:['pix','dinheiro']),...(quote?.pagamentoOnlineAtivo?['pix_online','debito_online','cartao_online']:[])].map(p=><option key={p} value={p}>{paymentLabels[p]}</option>)}</select></label>
         {formaPagamento==='dinheiro'&&<label>Troco para (R$, opcional)<input inputMode="decimal" value={troco} onChange={e=>setTroco(e.target.value)} placeholder="100,00"/></label>}
       </div>
       {tipoEntrega==='entrega'&&<div className="form-grid">

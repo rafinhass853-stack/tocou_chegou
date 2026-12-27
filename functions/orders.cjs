@@ -42,7 +42,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
     const d=request.data||{},{menu,store,storeId}=await publicMenu(d.slug),rates=await readRates();
     await rateLimit(storeId,String(request.rawRequest?.ip||'desconhecido').slice(0,100),[300,30]);
     const q=d.tipoEntrega==='retirada'?{taxaEntregaCentavos:0,distanciaMetros:0}:await deliveryQuote(store,d.endereco,rates);
-    const gw=(await ref('config','pagamentoOnline').get()).data()||{};return {taxaEntregaCentavos:q.taxaEntregaCentavos,distanciaMetros:q.distanciaMetros,taxaPedidoCentavos:rates.taxaPedidoCentavos??299,pagamentos:menu.pagamentos||[],pagamentoOnlineAtivo:gw.ativo===true,taxaGatewayPixCentavos:gw.pixFixoCentavos??215};
+    const gw=(await ref('config','pagamentoOnline').get()).data()||{};return {taxaEntregaCentavos:q.taxaEntregaCentavos,distanciaMetros:q.distanciaMetros,taxaPedidoCentavos:rates.taxaPedidoCentavos??299,pagamentos:menu.pagamentos||[],pagamentoOnlineAtivo:gw.ativo===true,gateway:gw.gateway||'mercadopago',taxaGatewayPixBps:gw.pixBps??99};
   });
   const criarPedidoPublico=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{};
@@ -54,7 +54,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters})=>{
     const celular=checked(()=>M.normalizeContact('telefone',d.cliente?.celular));
     const tipoEntrega=d.tipoEntrega==='retirada'?'retirada':'entrega';
     const pagamentos=(menu.pagamentos||[]).length?menu.pagamentos:['pix','dinheiro'];
-    const gw=(await ref('config','pagamentoOnline').get()).data()||{};need(pagamentos.includes(d.formaPagamento)||(gw.ativo===true&&['pix_online','cartao_online'].includes(d.formaPagamento)),'Selecione uma forma de pagamento aceita pelo restaurante.');
+    const gw=(await ref('config','pagamentoOnline').get()).data()||{};need(pagamentos.includes(d.formaPagamento)||(gw.ativo===true&&['pix_online','debito_online','cartao_online'].includes(d.formaPagamento)),'Selecione uma forma de pagamento aceita pelo restaurante.');
     const trocoParaCentavos=d.formaPagamento==='dinheiro'&&d.trocoParaCentavos?d.trocoParaCentavos:0;
     need(D.safeMoney(trocoParaCentavos),'Valor de troco inválido.');
     const {itens,subtotalCentavos}=checked(()=>M.orderItems(menu,d.itens));

@@ -1,21 +1,24 @@
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
 const D=require('./domain.cjs'),B=require('./billing-domain.cjs'),M=require('./menu-domain.cjs');
-const {timingSafeEqual}=require('node:crypto');
-// Asaas escolhido: cartão 2,99%+R$0,49 (mais barato que MP 3,98% e PagBank 3,99%+0,40),
-// split por walletId sem OAuth por loja. Pix fixo R$2,15 repassado por cima (gross-up).
-// Credenciais SOMENTE em Secrets: ASAAS_API_KEY, ASAAS_WEBHOOK_TOKEN.
-// Sem bind de Secret enquanto desligado (deploy nao exige segredo inexistente).
-// Para ativar: criar ASAAS_API_KEY/ASAAS_WEBHOOK_TOKEN no Secret Manager e
-// religar com defineSecret + secrets:[...] nas duas funcoes abaixo.
-const asaasApiKey={value:()=>process.env.ASAAS_API_KEY||''};
-const asaasWebhookToken={value:()=>process.env.ASAAS_WEBHOOK_TOKEN||''};
+const {timingSafeEqual,createHmac,randomBytes,createHash}=require('node:crypto');
+// Mercado Pago (escolhido por Rafael): OAuth por loja, Checkout Pro com
+// marketplace_fee = taxa plataforma + taxa gateway repassada (gross-up).
+// Pix/débito/crédito, sem dinheiro/boleto. Asaas mantido como opção.
+// Credenciais SOMENTE em Secrets/env: MP_ACCESS_TOKEN (plataforma),
+// MP_CLIENT_ID, MP_CLIENT_SECRET, MP_WEBHOOK_SECRET, MP_REDIRECT_URI.
+// Token OAuth da loja fica em coleção privada sem leitura cliente (regras).
+// Desligado por padrão: botão ADM em Configurações. Para ativar: criar app MP,
+// secrets acima, loja conectar via iniciarConexaoMercadoPago, ligar o botão.
+const envSecret=n=>({value:()=>process.env[n]||''});
+const asaasApiKey=envSecret('ASAAS_API_KEY'),asaasWebhookToken=envSecret('ASAAS_WEBHOOK_TOKEN');
+const mpAccessToken=envSecret('MP_ACCESS_TOKEN'),mpClientId=envSecret('MP_CLIENT_ID'),mpClientSecret=envSecret('MP_CLIENT_SECRET'),mpWebhookSecret=envSecret('MP_WEBHOOK_SECRET');
 module.exports=({db,ref,now,need,id,op,admin,audit})=>{
   const readGateway=async()=>{const s=await ref('config','pagamentoOnline').get();return {...B.defaultGateway,...(s.exists?s.data():{})}};
   const salvarPagamentoOnline=admin(async(a,d)=>{
-    const g={ativo:d.ativo===true,gateway:'asaas',pixFixoCentavos:d.pixFixoCentavos,cartaoBps:d.cartaoBps,cartaoFixoCentavos:d.cartaoFixoCentavos,repassarTaxaGateway:d.repassarTaxaGateway!==false,carteiraPlataforma:D.clean(d.carteiraPlataforma,100)};
+    const g={ativo:d.ativo===true,gateway:d.gateway==='asaas'?'asaas':'mercadopago',pixBps:d.pixBps??99,debitoBps:d.debitoBps??199,pixFixoCentavos:d.pixFixoCentavos??215,cartaoBps:d.cartaoBps??398,cartaoFixoCentavos:d.cartaoFixoCentavos??0,repassarTaxaGateway:d.repassarTaxaGateway!==false,carteiraPlataforma:D.clean(d.carteiraPlataforma,100)};
     need(B.gatewayValid(g),'Configuração de pagamento inválida.');
-    if(g.ativo)need(g.carteiraPlataforma,'Informe a carteira (walletId) da plataforma no Asaas para ativar.');
+    if(g.ativo&&g.gateway==='asaas')need(g.carteiraPlataforma,'Informe a carteira (walletId) da plataforma no Asaas para ativar.');
     await db.runTransaction(async tx=>{tx.set(ref('config','pagamentoOnline'),{...g,atualizadoEm:now()});audit(tx,a.uid,g.ativo?'ativar_pagamento_online':'salvar_pagamento_online','pagamentoOnline')});
     return {ok:true,ativo:g.ativo};
   });
@@ -76,7 +79,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
   const criarPagamentoOnline=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{},g=await readGateway();
     need(g.ativo===true,'Pagamento online desligado. Pague direto ao restaurante.','failed-precondition');
-    need(['pix_online','cartao_online'].includes(d.metodo),'Método online inválido.');
+    need(['pix_online','debito_online','cartao_online'].includes(d.metodo),'Método online inválido.');
     let celular;try{celular=M.normalizeContact('telefone',d.celular)}catch(e){throw new HttpsError('invalid-argument',e.message)}
     const ip=String(request.rawRequest?.ip||'desconhecido').slice(0,100),hour=Math.floor(Date.now()/3600000);
     const rateRefs=[ref('cardapioLimites',M.hash('pagamento:'+hour+':'+ip)),ref('cardapioLimites',M.hash('pagamento:'+hour+':'+celular))];
@@ -87,7 +90,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     need(p.pagamentoOnline?.status!=='pago','Este pedido já foi pago.','failed-precondition');
     const store=(await ref('estabelecimentos',p.estabelecimentoId).get()).data();
     need(store?.ativo===true&&store?.pausadaCobranca!==true,'Restaurante indisponível.','failed-precondition');
-    need(store?.asaasWalletId,'Loja ainda sem carteira de pagamento online.','failed-precondition');
+    if(g.gateway==='asaas')need(store?.asaasWalletId,'Loja ainda sem carteira de pagamento online.','failed-precondition');else need(store?.mpConectado===true,'Loja ainda não conectou o Mercado Pago.','failed-precondition');
     const fin=(await ref('pedidosFinanceiro',pRef.id).get()).data()||{};
     const taxaPlataforma=B.platformFeeCents(p.taxaPedidoCentavos||299,fin.taxaEntregaPlataformaCentavos||0);
     const parteLoja=p.totalCentavos-taxaPlataforma; // produtos + líquido motoboy
@@ -96,14 +99,23 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     // Reserva atômica: cliques simultâneos não geram duas cobranças no gateway.
     const claim=await db.runTransaction(async tx=>{
       const existing=(await tx.get(payRef)).data();
-      if(existing?.status==='pago')err('Este pedido já foi pago.','failed-precondition');
+      if(existing?.status==='pago')need(false,'Este pedido já foi pago.','failed-precondition');
       if(existing?.invoiceUrl&&existing.status==='pendente')return {existing};
-      if(existing?.status==='criando'&&(existing.criadoEm?.toMillis?.()||0)>Date.now()-600000)err('Pagamento em criação. Aguarde alguns segundos.','aborted');
-      tx.set(payRef,{pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,metodo:d.metodo,gateway:'asaas',totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'criando',criadoEm:now(),atualizadoEm:now()});
+      if(existing?.status==='criando'&&(existing.criadoEm?.toMillis?.()||0)>Date.now()-600000)need(false,'Pagamento em criação. Aguarde alguns segundos.','aborted');
+      tx.set(payRef,{pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,metodo:d.metodo,gateway:g.gateway,totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'criando',criadoEm:now(),atualizadoEm:now()});
       return {};
     });
     if(claim.existing)return {ok:true,invoiceUrl:claim.existing.invoiceUrl,totalCentavos:claim.existing.totalCentavos,taxaGatewayCentavos:claim.existing.taxaGatewayCentavos};
     try{
+      if(g.gateway==='mercadopago'){
+        const cred=(await ref('pagamentosCredenciaisLoja',p.estabelecimentoId).get()).data();
+        need(cred?.mpAccessToken,'Loja ainda não conectou o Mercado Pago.','failed-precondition');
+        const excl={pix_online:['credit_card','debit_card','ticket','atm','prepaid_card','account_money'],debito_online:['credit_card','bank_transfer','ticket','atm','prepaid_card','account_money'],cartao_online:['debit_card','bank_transfer','ticket','atm','prepaid_card','account_money']}[d.metodo];
+        const pref=await mp('/checkout/preferences',{items:[{title:'Pedido Tocou, Chegou #'+pRef.id.slice(-8),quantity:1,currency_id:'BRL',unit_price:totalCentavos/100}],external_reference:pRef.id,marketplace_fee:(taxaPlataforma+taxaGatewayCentavos)/100,payment_methods:{excluded_payment_types:excl.map(id=>({id})),installments:1},notification_url:process.env.MP_WEBHOOK_URL||undefined,back_urls:{success:'https://tocouchegou.web.app/',failure:'https://tocouchegou.web.app/',pending:'https://tocouchegou.web.app/'},auto_return:'approved'},cred.mpAccessToken);
+        await payRef.set({pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,metodo:d.metodo,gateway:'mercadopago',gatewayId:String(pref.id),invoiceUrl:pref.init_point||pref.sandbox_init_point||'',totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'pendente',criadoEm:now(),atualizadoEm:now()});
+        await pRef.update({pagamentoOnline:{metodo:d.metodo,status:'pendente',totalCentavos,taxaGatewayCentavos},atualizadoEm:now()});
+        return {ok:true,invoiceUrl:pref.init_point||pref.sandbox_init_point||'',totalCentavos,taxaGatewayCentavos};
+      }
       const customer=await asaas('/customers',{name:p.cliente.nome,mobilePhone:celular,externalReference:p.clienteId||pRef.id});
       const payment=await asaas('/payments',{customer:customer.id,billingType:d.metodo==='pix_online'?'PIX':'CREDIT_CARD',value:totalCentavos/100,dueDate:new Date(Date.now()+86400000).toISOString().slice(0,10),description:'Pedido Tocou, Chegou #'+pRef.id.slice(-8),externalReference:pRef.id,split:[{walletId:store.asaasWalletId,fixedValue:parteLoja/100}]});
       let pix=null;
@@ -134,10 +146,66 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       return res.json({ok:true});
     }catch(_){return res.status(500).json({erro:'falha'})}
   });
+
+  async function mp(path,body,token){
+    const key=token||mpAccessToken.value();need(key,'Pagamento online sem credencial Mercado Pago configurada.','failed-precondition');
+    const r=await fetch('https://api.mercadolibre.com'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});
+    const data=await r.json().catch(()=>({}));
+    need(r.ok,'Mercado Pago recusou a operação.','failed-precondition');
+    return data;
+  }
+  // OAuth da loja: ADM ou a própria loja gera link; state aleatório hasheado, 15 min.
+  const iniciarConexaoMercadoPago=op(['adm','estabelecimento'],async(a,d)=>{
+    const storeId=a.papel==='estabelecimento'?a.entidadeId:id(d.estabelecimentoId);
+    need(mpClientId.value()&&process.env.MP_REDIRECT_URI,'Configure MP_CLIENT_ID e MP_REDIRECT_URI nos Secrets antes de conectar lojas.','failed-precondition');
+    const state=randomBytes(32).toString('base64url');
+    await ref('mpOAuthStates',createHash('sha256').update(state).digest('hex')).set({estabelecimentoId:storeId,uid:a.uid,expiraEm:Timestamp.fromMillis(Date.now()+900000),criadoEm:now()});
+    const url='https://auth.mercadolivre.com.br/authorization?response_type=code&client_id='+encodeURIComponent(mpClientId.value())+'&redirect_uri='+encodeURIComponent(process.env.MP_REDIRECT_URI)+'&state='+encodeURIComponent(state);
+    return {ok:true,url};
+  });
+  const callbackMercadoPago=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
+    try{
+      const code=String(req.query.code||''),state=String(req.query.state||'');
+      if(!code||!state)return res.status(400).send('Link inválido.');
+      const sRef=ref('mpOAuthStates',createHash('sha256').update(state).digest('hex')),s=(await sRef.get()).data();
+      if(!s||(s.expiraEm?.toMillis?.()||0)<Date.now())return res.status(400).send('Link expirado. Gere outro no painel.');
+      const r=await fetch('https://api.mercadolibre.com/oauth/token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({grant_type:'authorization_code',client_id:mpClientId.value(),client_secret:mpClientSecret.value(),code,redirect_uri:process.env.MP_REDIRECT_URI}),signal:AbortSignal.timeout(15000)});
+      const tok=await r.json().catch(()=>({}));
+      if(!r.ok||!tok.access_token)return res.status(400).send('Mercado Pago não autorizou. Tente novamente.');
+      await db.runTransaction(async tx=>{
+        tx.set(ref('pagamentosCredenciaisLoja',s.estabelecimentoId),{mpAccessToken:tok.access_token,mpRefreshToken:tok.refresh_token||'',mpUserId:String(tok.user_id||''),atualizadoEm:now()},{merge:true});
+        tx.update(ref('estabelecimentos',s.estabelecimentoId),{mpConectado:true,mpUserId:String(tok.user_id||''),atualizadoEm:now()});
+        tx.delete(sRef);audit(tx,s.uid,'conectar_mercado_pago',s.estabelecimentoId);
+      });
+      return res.send('Mercado Pago conectado! Pode fechar esta página e voltar ao Tocou, Chegou.');
+    }catch(_){return res.status(500).send('Falha ao conectar. Tente novamente.')}
+  });
+  const webhookMercadoPago=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
+    try{
+      const secret=mpWebhookSecret.value(),sig=String(req.get('x-signature')||''),reqId=String(req.get('x-request-id')||'');
+      const dataId=String(req.body?.data?.id||req.query['data.id']||'');
+      if(secret){const parts=Object.fromEntries(sig.split(',').map(x=>x.trim().split('=')));const manifest='id:'+dataId+';request-id:'+reqId+';ts:'+(parts.ts||'')+';';const expected=createHmac('sha256',secret).update(manifest).digest('hex');if(!parts.v1||parts.v1.length!==expected.length||!timingSafeEqual(Buffer.from(parts.v1),Buffer.from(expected)))return res.status(401).json({erro:'nao autorizado'})}
+      if(!dataId||!(req.body?.type==='payment'||req.body?.action?.startsWith('payment')))return res.json({ok:true,ignorado:true});
+      const payment=await mp('/v1/payments/'+encodeURIComponent(dataId),null);
+      if(payment.status!=='approved'||!D.validId(payment.external_reference))return res.json({ok:true,ignorado:true});
+      const pRef=ref('pedidos',payment.external_reference);
+      await db.runTransaction(async tx=>{
+        const p=(await tx.get(pRef)).data();if(!p)return;
+        const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef.id));
+        const match=pays.docs.find(x=>x.data().gateway==='mercadopago'&&Math.round(Number(payment.transaction_amount)*100)===x.data().totalCentavos);
+        if(!match)return;
+        const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),c=await tx.get(cRef);
+        tx.update(pRef,{pagamentoOnline:{...(p.pagamentoOnline||{}),status:'pago',pagoEm:Timestamp.now()},atualizadoEm:now()});
+        pays.docs.forEach(x=>tx.update(x.ref,{status:'pago',atualizadoEm:now()}));
+        if(c.exists&&c.data().status==='aberta')tx.update(cRef,{status:'paga_gateway',atualizadoEm:now()});
+      });
+      return res.json({ok:true});
+    }catch(_){return res.status(500).json({erro:'falha'})}
+  });
   const registrarTokenPush=op(['motoboy'],async(a,d)=>{
     const token=D.clean(d.token,300);need(/^ExponentPushToken\[.+\]$/.test(token)||/^ExpoPushToken\[.+\]$/.test(token),'Token de notificação inválido.');
     await ref('pushTokens',a.uid).set({motoboyId:a.entidadeId,token,atualizadoEm:now()},{merge:true});
     return {ok:true};
   });
-  return {salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,definirCarteiraLoja,criarPagamentoOnline,webhookAsaas,registrarTokenPush,readGateway};
+  return {salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,definirCarteiraLoja,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
 };
