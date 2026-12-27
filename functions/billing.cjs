@@ -202,7 +202,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       return res.json({ok:true});
     }catch(_){return res.status(500).json({erro:'falha'})}
   });
-  const registrarTokenPush=op(['motoboy'],async(a,d)=>{
+  const registrarTokenPush=op(['motoboy','motoboy_proprio'],async(a,d)=>{
     const token=D.clean(d.token,300);need(/^ExponentPushToken\[.+\]$/.test(token)||/^ExpoPushToken\[.+\]$/.test(token),'Token de notificação inválido.');
     await ref('pushTokens',a.uid).set({motoboyId:a.entidadeId,token,atualizadoEm:now()},{merge:true});
     return {ok:true};

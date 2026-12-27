@@ -192,3 +192,25 @@ test('adversário: outra loja, pedidoId falso, preço adulterado e consulta alhe
   // Upload disfarçado é barrado pela assinatura.
   await assert.rejects(f.enviarFotoCardapio.run(req(storeUid,{mime:'image/jpeg',base64:Buffer.from('<script>alert(1)</script>').toString('base64')})),/imagem/i);
 });
+
+test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1',async()=>{
+  const key='prop-'+Date.now(),storeId=key+'-store',storeUid=key+'-user';
+  await db.doc('acessos/'+storeUid).set({papel:'estabelecimento',ativo:true,entidadeId:storeId});
+  await db.doc('estabelecimentos/'+storeId).set({nome:'Loja própria',ativo:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:0,financeiroRevisado:true,entregaPropria:{ativa:true,taxaCentavos:500}});
+  await db.doc('cardapiosPublicos/'+key).set({nome:'Loja própria',slug:key,estabelecimentoId:storeId,publicado:true,pagamentos:['pix'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
+  const out=await f.criarPedidoPublico.run({data:{slug:key,requestId:'prop-req-0001',itens:[{tipo:'produto',id:'produto-001',quantidade:1}],tipoEntrega:'entrega',endereco:{texto:'Rua Bairro Teste',numero:'10'},cliente:{nome:'Cliente Completo',celular:'(16) 98888-1111'},formaPagamento:'pix',aceite:true},rawRequest:{ip:'127.0.0.20'}});
+  assert.equal(out.taxaEntregaCentavos,600);assert.equal(out.totalCentavos,2000+600+299);
+  await f.atualizarPedido.run(req(storeUid,{id:out.id,status:'aceito'}));
+  assert.equal((await db.doc('cobrancasPlataforma/pedido_'+out.id).get()).data().totalCentavos,299+100);
+  const cad=await f.cadastrarMotoboyProprio.run(req(storeUid,{nome:'Motoboy da Loja',email:key+'@example.com',celular:'16988882222',placa:'ABC1D23',senha:'senha-forte-123'}));
+  const atrib=await f.atribuirMotoboyProprio.run(req(storeUid,{pedidoId:out.id,motoboyProprioId:cad.id}));
+  const view=(await db.doc('entregasMotoboy/'+atrib.id).get()).data();
+  assert.equal(view.propria,true);assert.equal(view.repasseCentavos,null);assert.equal(view.totalCentavos,undefined);
+  const m=(await db.doc('motoboysProprios/'+cad.id).get()).data();
+  await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'coletada'}));
+  await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'em_transporte'}));
+  assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'saiu_para_entrega');
+  await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'entregue',comprovacao:'Entregue ao cliente'}));
+  assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'entregue');
+  assert.equal((await db.doc('lancamentos/repasse_'+atrib.id).get()).exists,false);
+});
