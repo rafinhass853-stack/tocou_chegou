@@ -165,6 +165,10 @@ test('pedido público: carrinho, cliente salvo, taxa 2,99 e aceite da loja',asyn
   await f.registrarBaixaCobranca.run(req(adminUid,{id:closed.id,formaPagamento:'pix'},true));
   assert.equal((await db.doc('fechamentosPlataforma/'+closed.id).get()).data().status,'pago');
   assert.equal((await db.doc('cobrancasPlataforma/pedido_'+out.id).get()).data().status,'paga');
+  const gwOn=await f.salvarPagamentoOnline.run(req(adminUid,{ativo:true,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398,pixFixoCentavos:215,cartaoFixoCentavos:0,repassarTaxaGateway:true,carteiraPlataforma:''},true));
+  assert.equal(gwOn.ativo,true);assert.equal((await db.doc('config/pagamentoOnline').get()).data().ativo,true);
+  await f.salvarPagamentoOnline.run(req(adminUid,{ativo:false,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398,pixFixoCentavos:215,cartaoFixoCentavos:0,repassarTaxaGateway:true,carteiraPlataforma:''},true));
+  assert.equal((await db.doc('config/pagamentoOnline').get()).data().ativo,false);
   await assert.rejects(f.criarPagamentoOnline.run({data:{pedidoId:out.id,celular:'16988887777',metodo:'pix_online'}}),/desligado/i);
 });
 

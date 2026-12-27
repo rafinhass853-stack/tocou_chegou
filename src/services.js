@@ -4,7 +4,7 @@ import {collection,doc,limit,onSnapshot,orderBy,query,where} from 'firebase/fire
 import {httpsCallable} from 'firebase/functions';
 import {auth,db,functions} from './firebase';
 import {loginIdentifier} from './credentials';
-const firebaseMessages={'permission-denied':'Você não tem permissão para realizar esta operação.','unauthenticated':'Sua sessão expirou. Entre novamente para continuar.','failed-precondition':'A operação não pode ser concluída neste momento. Revise os dados e tente novamente.','already-exists':'Este registro já existe. Confira os dados informados.','not-found':'Registro não encontrado ou já removido.','deadline-exceeded':'A operação demorou mais que o esperado. Tente novamente.','unavailable':'Serviço temporariamente indisponível. Verifique sua conexão e tente novamente.'};
+const firebaseMessages={'permission-denied':'Você não tem permissão para realizar esta operação.','unauthenticated':'Sua sessão expirou. Entre novamente para continuar.','failed-precondition':'A operação não pode ser concluída neste momento. Revise os dados e tente novamente.','already-exists':'Este registro já existe. Confira os dados informados.','not-found':'Registro não encontrado ou já removido.','deadline-exceeded':'A operação demorou mais que o esperado. Tente novamente.','unavailable':'Serviço temporariamente indisponível. Verifique sua conexão e tente novamente.','internal':'Falha de comunicação com o servidor. Atualize a página (Ctrl+F5) e tente novamente; se persistir, avise a administração.'};
 export function friendlyError(error,fallback='Não foi possível concluir a operação.'){
   if(!error)return fallback;
   if(error.code==='auth/network-request-failed')return 'Sem conexão. Verifique sua internet e tente novamente.';
