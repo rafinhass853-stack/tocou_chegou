@@ -370,10 +370,10 @@ exports.cancelarEntrega=op(['adm','estabelecimento'],async(a,d)=>{
     const r=(await tx.get(rRef)).data();need(r&&(a.papel==='adm'||r.estabelecimentoId===a.entidadeId),'Entrega não autorizada.','permission-denied');
     if(r.status==='cancelada')return {ok:true};
     need(['cotacao_pendente','cotada','aguardando_motoboy','aceita'].includes(r.status)&&(a.papel==='adm'||r.status!=='aceita'),'Não é possível cancelar nesta etapa.','failed-precondition');
-    const refund=r.tipo!=='propria'&&['aguardando_motoboy','aceita'].includes(r.status);
+    const refund=r.tipo!=='propria'&&['aguardando_motoboy','aceita'].includes(r.status);const estornoCentavos=D.safeMoney(r.saldoReservadoCentavos)?r.saldoReservadoCentavos:r.totalCentavos;
     if(refund){
       const eRef=ref('estabelecimentos',r.estabelecimentoId),e=(await tx.get(eRef)).data();
-      const estornoCentavos=D.safeMoney(r.saldoReservadoCentavos)?r.saldoReservadoCentavos:r.totalCentavos;need(D.safeMoney(e?.saldoCentavos)&&D.safeMoney(e.saldoCentavos+estornoCentavos),'Saldo inválido.','failed-precondition');
+      need(D.safeMoney(e?.saldoCentavos)&&D.safeMoney(e.saldoCentavos+estornoCentavos),'Saldo inválido.','failed-precondition');
       let mRef=null,m=null;if(r.motoboyId){mRef=ref('motoboys',r.motoboyId);m=(await tx.get(mRef)).data()}
       tx.update(eRef,{saldoCentavos:e.saldoCentavos+estornoCentavos,atualizadoEm:now()});
       if(m?.entregaAtualId===rRef.id)tx.update(mRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
