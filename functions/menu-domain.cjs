@@ -41,7 +41,7 @@ function menu(raw){
   const pagamentos=list(raw.pagamentos,5,'formas de pagamento');
   check(pagamentos.every(x=>paymentMethods.includes(x))&&new Set(pagamentos).size===pagamentos.length,'Forma de pagamento inválida.');
   check(!cadastroClientes||publicContact,'Informe um telefone público de contato para habilitar o cadastro de clientes.');
-  const produtos=distinct(list(raw.produtos,60,'produtos').map(p=>({
+  const produtos=distinct(list(raw.produtos,400,'produtos').map(p=>({
     id:uid(p.id),nome:str(p.nome,90,'Nome do produto',true),descricao:str(p.descricao,300,'Descrição do produto'),categoria:str(p.categoria,40,'Categoria',true),
     precoCentavos:cents(p.precoCentavos),imagem:img(p.imagem),ativo:flag(p.ativo),destaque:flag(p.destaque)
   })),'produtos');
