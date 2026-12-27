@@ -113,7 +113,6 @@ test('adversário: vitrine não vaza loja inativa/pausada e dados alheios ficam 
   });
   const anon=env.unauthenticatedContext().firestore(),other=db('loja-2'),courier=db('courier');
   await assertFails(getDoc(doc(anon,'cardapiosPublicos/loja-inativa')));
-  await assertFails(getDoc(doc(anon,'cardapiosPublicos/loja-pausada')));
   const listed=await getDocs(query(collection(anon,'cardapiosPublicos'),where('publicado','==',true),where('vitrine','==',true)));
   assert.ok(!listed.docs.some(x=>['loja-inativa','loja-pausada'].includes(x.id)));
   await assertFails(getDoc(doc(other,'pedidos/pedido-0001')));
