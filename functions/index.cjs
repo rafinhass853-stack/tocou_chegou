@@ -48,7 +48,7 @@ function form(t,d){
     const endereco=D.clean(d.endereco,350),responsavel=D.clean(d.responsavel),cidade=D.clean(d.cidade,100);
     need(endereco&&responsavel&&cidade,'Informe endereço, cidade e responsável.');
     const slug=D.slug(d.slug||d.slugManual||nome).slice(0,64);need(slug.length>=3,'Slug precisa de 3 a 64 caracteres.');
-    return {nome,documento:numero,documentoNorm:numero,email,celular,endereco,responsavel,cidade,slug,cerca:normalizedFence(d.cerca)};
+    return {nome,documento:numero,documentoNorm:numero,email,celular,endereco,responsavel,cidade,slug,cerca:normalizedFence(d.cerca),...(typeof d.producaoAtiva==='boolean'?{producaoAtiva:d.producaoAtiva}:{})};
   }
   const cnh=D.clean(d.cnh,30),cnhCategoria=D.clean(d.cnhCategoria,10).toUpperCase(),cnhValidade=D.clean(d.cnhValidade,10),placa=D.clean(d.placa,10).toUpperCase().replace(/[^A-Z0-9]/g,'');
   need(/^\d{4}-\d{2}-\d{2}$/.test(cnhValidade)&&!Number.isNaN(Date.parse(cnhValidade))&&new Date(cnhValidade+'T23:59:59-03:00')>new Date(),'Informe validade da CNH vigente (AAAA-MM-DD).');
@@ -181,6 +181,7 @@ exports.salvarCadastro=admin(async (a,d)=>{
     const key=ref('identificadores',publicKey(t,data.documentoNorm)),keySnap=await tx.get(key);
     need(!keySnap.exists||keySnap.data().entidadeId===eRef.id,'Documento já cadastrado.','already-exists');
     const slugKey=t==='estabelecimento'?ref('identificadores',publicKey('slug',data.slug)):null;
+    const draft=t==='estabelecimento'&&old?(await tx.get(ref('cardapios',eRef.id))).data():null;
     if(slugKey){const k=await tx.get(slugKey);need(!k.exists||k.data().entidadeId===eRef.id,'Slug já utilizado.','already-exists')}
     tx.set(key,{entidadeId:eRef.id,tipo:t});
     if(slugKey)tx.set(slugKey,{entidadeId:eRef.id,tipo:'slug'});
@@ -190,8 +191,9 @@ exports.salvarCadastro=admin(async (a,d)=>{
     if(old)tx.update(eRef,fixed);
     else {
       delete fixed.senhaPainel;
-      tx.create(eRef,{...fixed,ativo:true,acessoStatus:'pendente',criadoEm:now(),...(t==='estabelecimento'?{saldoCentavos:0,financeiroRevisado:true}:{} )});
+      tx.create(eRef,{...fixed,ativo:true,acessoStatus:'pendente',criadoEm:now(),...(t==='estabelecimento'?{saldoCentavos:0,financeiroRevisado:true,producaoAtiva:fixed.producaoAtiva===true}:{} )});
     }
+    if(t==='estabelecimento'&&old&&typeof data.producaoAtiva==='boolean'&&draft?.slugReservado){tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:data.producaoAtiva,vitrine:data.producaoAtiva&&old.ativo===true&&old.pausadaCobranca!==true},{merge:true})}
     if(old?.authUid)tx.update(ref('acessos',old.authUid),{nome:data.nome,...(t==='estabelecimento'?{email:data.email}:{}),atualizadoEm:now()});
     audit(tx,a.uid,old?'editar_cadastro':'criar_cadastro',eRef.id);
   });
@@ -216,11 +218,24 @@ exports.alterarAtivo=admin(async(a,d)=>{
     const ar=e.authUid?ref('acessos',e.authUid):null,as=ar?await tx.get(ar):null;
     const draft=t==='estabelecimento'?(await tx.get(ref('cardapios',entityId))).data():null;
     tx.update(eRef,{ativo:d.ativo,atualizadoEm:now()});
-    if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{vitrine:d.ativo===true&&e.pausadaCobranca!==true},{merge:true});
+    if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:e.producaoAtiva===true,vitrine:d.ativo===true&&e.producaoAtiva===true&&e.pausadaCobranca!==true},{merge:true});
     if(as?.exists)tx.update(ar,{ativo:d.ativo,atualizadoEm:now()});
     if(t==='motoboy'&&e.authUid&&!d.ativo)tx.delete(ref('presencas',e.authUid));
     audit(tx,a.uid,d.ativo?'reativar':'suspender',entityId);
   });return {ok:true};
+});
+// Interruptor de produção da loja (ADM): inativa = fora da vitrine e sem pedido.
+// Campo ausente conta como inativa, então lojas antigas nascem fora do ar.
+exports.alterarProducaoLoja=admin(async(a,d)=>{
+  const entityId=id(d.id),eRef=ref('estabelecimentos',entityId);
+  need(typeof d.ativo==='boolean','Status inválido.');
+  await db.runTransaction(async tx=>{
+    const e=(await tx.get(eRef)).data();need(e,'Estabelecimento não encontrado.','not-found');
+    const draft=(await tx.get(ref('cardapios',entityId))).data();
+    tx.update(eRef,{producaoAtiva:d.ativo,atualizadoEm:now()});
+    if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:d.ativo,vitrine:d.ativo&&e.ativo===true&&e.pausadaCobranca!==true},{merge:true});
+    audit(tx,a.uid,d.ativo?'ativar_producao_loja':'inativar_producao_loja',entityId);
+  });return {ok:true,producaoAtiva:d.ativo};
 });
 async function readRates(tx){const r=ref('config','tarifasV2'),s=tx?await tx.get(r):await r.get();return {...D.defaultRates,...(s.exists?s.data():{})}}
 exports.salvarTarifas=admin(async(a,d)=>{

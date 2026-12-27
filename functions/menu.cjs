@@ -52,7 +52,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       need(ids.every(i=>urls.get(i)),'Uma imagem não pertence a este cardápio ou não está disponível.');
       const versao=(old?.versao||0)+1;
       tx.set(dr,{estabelecimentoId:storeId,nomeEstabelecimento:s.nome,dados:m,versao,publicado:pub||!!old?.publicado,slugReservado:pub?m.slug:old?.slugReservado||'',midiasPublicadas:pub?ids:old?.midiasPublicadas||[],atualizadoEm:now(),...(pub?{publicadoEm:now()}:{}),...(old?{}:{criadoEm:now()})},{merge:true});
-      if(pub)tx.set(pr,{...M.projection(m,urls),...(existing?.avaliacaoTotal?{avaliacaoTotal:existing.avaliacaoTotal,avaliacaoSoma:existing.avaliacaoSoma,avaliacaoMedia:existing.avaliacaoMedia}:{}),estabelecimentoId:storeId,categoriaLoja:String(s.categoriaLoja||'').slice(0,60),cidade:String(s.cidade||'').slice(0,80),publicado:true,vitrine:s.pausadaCobranca!==true,planoAtivo:true,gratuito:true,publicadoEm:now()});
+      if(pub)tx.set(pr,{...M.projection(m,urls),...(existing?.avaliacaoTotal?{avaliacaoTotal:existing.avaliacaoTotal,avaliacaoSoma:existing.avaliacaoSoma,avaliacaoMedia:existing.avaliacaoMedia}:{}),estabelecimentoId:storeId,categoriaLoja:String(s.categoriaLoja||'').slice(0,60),cidade:String(s.cidade||'').slice(0,80),publicado:true,producaoAtiva:s.producaoAtiva===true,vitrine:s.producaoAtiva===true&&s.pausadaCobranca!==true,planoAtivo:true,gratuito:true,publicadoEm:now()});
       audit(tx,a.uid,pub?'publicar_cardapio':'salvar_cardapio',storeId);
       return {ok:true,versao,slug:m.slug,publicado:pub||!!old?.publicado};
     });
@@ -114,6 +114,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       need(menu?.publicado===true&&menu.cadastroClientes===true,'Cadastro indisponível.','failed-precondition');
       const storeId=menu.estabelecimentoId,store=(await tx.get(ref('estabelecimentos',storeId))).data();
       activeStore(store);
+      need(store.producaoAtiva===true,'Loja em ativação — pedidos em breve por aqui.','failed-precondition');
       need(!c.formaPagamento||menu.pagamentos.includes(c.formaPagamento),'Selecione uma forma de pagamento aceita.');
       const ms=Date.now(),hour=Math.floor(ms/3600000),rateRefs=[ref('cardapioLimites',M.hash(storeId+':'+hour)),ref('cardapioLimites',M.hash(storeId+':'+hour+':'+ip))],rates=await tx.getAll(...rateRefs),limits=[80,5];
       const cr=customerRef(storeId,c),exists=await tx.get(cr);

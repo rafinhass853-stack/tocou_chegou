@@ -20,8 +20,9 @@ async function backfillVitrine(){
   let batch=db.batch(),pending=0;
   for(const doc of menus.docs){
     const store=(await db.doc('estabelecimentos/'+doc.data().estabelecimentoId).get()).data();
-    const vitrine=store?.ativo===true&&store?.pausadaCobranca!==true;
-    if(doc.data().vitrine!==vitrine){batch.set(doc.ref,{vitrine},{merge:true});if(++pending===400){await batch.commit();batch=db.batch();pending=0}}
+    const producaoAtiva=store?.producaoAtiva===true;
+    const vitrine=store?.ativo===true&&producaoAtiva&&store?.pausadaCobranca!==true;
+    if(doc.data().vitrine!==vitrine||doc.data().producaoAtiva!==producaoAtiva){batch.set(doc.ref,{vitrine,producaoAtiva},{merge:true});if(++pending===400){await batch.commit();batch=db.batch();pending=0}}
   }
   if(pending)await batch.commit();
 }

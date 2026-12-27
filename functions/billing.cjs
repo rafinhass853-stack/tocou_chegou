@@ -51,11 +51,11 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       need(f.status==='aguardando_pagamento','Fechamento não aguarda pagamento.','failed-precondition');
       const entries=await tx.get(db.collection('cobrancasPlataforma').where('fechamentoId','==',fRef.id));
       const others=await tx.get(db.collection('fechamentosPlataforma').where('estabelecimentoId','==',f.estabelecimentoId).where('status','==','aguardando_pagamento'));
-      const draft=(await tx.get(ref('cardapios',f.estabelecimentoId))).data();
+      const draft=(await tx.get(ref('cardapios',f.estabelecimentoId))).data(),store=(await tx.get(ref('estabelecimentos',f.estabelecimentoId))).data();
       tx.update(fRef,{status:'pago',pagoEm:now(),formaPagamento:forma,atualizadoEm:now()});
       entries.docs.forEach(x=>tx.update(x.ref,{status:'paga',atualizadoEm:now()}));
       const overdue=others.docs.some(x=>x.id!==fRef.id&&(x.data().vencimentoEm?.toMillis?.()||0)<Date.now());
-      if(!overdue){tx.update(ref('estabelecimentos',f.estabelecimentoId),{pausadaCobranca:false,atualizadoEm:now()});if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{vitrine:true},{merge:true})}
+      if(!overdue){tx.update(ref('estabelecimentos',f.estabelecimentoId),{pausadaCobranca:false,atualizadoEm:now()});if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:store?.producaoAtiva===true,vitrine:store?.ativo===true&&store?.producaoAtiva===true},{merge:true})}
       audit(tx,a.uid,'baixa_cobranca',fRef.id);return {ok:true};
     });
   });

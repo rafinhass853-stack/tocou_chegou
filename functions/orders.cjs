@@ -33,7 +33,8 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
     const slug=checked(()=>M.slug(slugRaw)),menu=(await ref('cardapiosPublicos',slug).get()).data();
     need(menu?.publicado===true,'Cardápio indisponível.','failed-precondition');
     const store=(await ref('estabelecimentos',menu.estabelecimentoId).get()).data();
-    need(store?.ativo===true&&store?.pausadaCobranca!==true,'Restaurante indisponível no momento.','failed-precondition');const aberto=M.openNow(menu.horario);need(aberto.aberto,aberto.motivo||'Restaurante fechado no momento.','failed-precondition');
+    need(store?.ativo===true&&store?.pausadaCobranca!==true,'Restaurante indisponível no momento.','failed-precondition');
+    need(store?.producaoAtiva===true,'Loja em ativação — pedidos em breve por aqui.','failed-precondition');const aberto=M.openNow(menu.horario);need(aberto.aberto,aberto.motivo||'Restaurante fechado no momento.','failed-precondition');
     return {slug,menu,store,storeId:menu.estabelecimentoId};
   }
   const rateLimit=async(storeId,ip,limites)=>{

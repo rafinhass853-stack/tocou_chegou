@@ -40,7 +40,7 @@ export function storeCity(menu){
 function usePublishedMenus(){
   const [state,set]=useState({items:[],loading:true,error:''});
   useEffect(()=>onSnapshot(
-    query(collection(db,'cardapiosPublicos'),where('publicado','==',true),where('vitrine','==',true),limit(500)),
+    query(collection(db,'cardapiosPublicos'),where('publicado','==',true),where('vitrine','==',true),where('producaoAtiva','==',true),limit(500)),
     s=>set({items:s.docs.map(d=>({...d.data(),slug:d.id})),loading:false,error:''}),
     e=>set({items:[],loading:false,error:e.message})
   ),[]);
@@ -51,7 +51,7 @@ export function Home(){
   const {items,loading,error}=usePublishedMenus();
   const [search,setSearch]=useState(''),[cat,setCat]=useState('Todas'),[city,setCity]=useState('Todas as cidades');
   useEffect(()=>{document.title='Tocou, Chegou · Delivery';return()=>{document.title='Tocou, Chegou'}},[]);
-  const stores=useMemo(()=>items
+  const stores=useMemo(()=>items.filter(m=>m.producaoAtiva===true)
     .map(m=>({...m,categoria:storeCategory(m),cidadeLoja:storeCity(m),total:(m.produtos||[]).length}))
     .sort((a,b)=>b.total-a.total||a.nome.localeCompare(b.nome,'pt-BR')),[items]);
   const cats=useMemo(()=>['Todas',...[...new Set(stores.map(s=>s.categoria))].sort((a,b)=>a.localeCompare(b,'pt-BR'))],[stores]);
