@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test functions/domain.test.cjs functions/menu-domain.test.cjs functions/billing.test.cjs",
+    "test": "node --test functions/domain.test.cjs functions/menu-domain.test.cjs functions/billing.test.cjs src/accessRoutes.test.mjs",
     "check": "npm test && npm run build",
     "test:integration": "firebase emulators:exec --project demo-tocou-chegou --only firestore,auth,storage 'node tests/run-ci.cjs'"
   },

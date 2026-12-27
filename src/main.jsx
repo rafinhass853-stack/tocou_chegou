@@ -1,6 +1,7 @@
 import React,{Component,useEffect,useState} from 'react';
 import ReactDOM from 'react-dom/client';
-import {BrowserRouter,Routes,Route,Navigate,NavLink,Link,useParams} from 'react-router-dom';
+import {BrowserRouter,Routes,Route,Navigate,NavLink,Link,useParams,useLocation} from 'react-router-dom';
+import {loginContextForPath,canUseLoginContext} from './accessRoutes';
 import {useSession,logout,useDoc,setAdmStoreId} from './services';
 import {Login} from './pages/Auth';
 import {Registry,RegistryForm} from './pages/Registry';
@@ -56,9 +57,13 @@ function AdminStoreView(){
   {!tabs.some(([k])=>k===tab)&&<Navigate replace to={base}/>}</>
 }
 function App(){
-  const {loading,user,access,error}=useSession();
-  if(loading)return <main className="center"><div className="spinner"/><p>Verificando acesso…</p></main>;
-  if(!user)return <Login/>;
+  const {loading,user,access,error}=useSession(),location=useLocation(),context=loginContextForPath(location.pathname);
+  const store=useDoc('estabelecimentos',context?.tipo==='estabelecimento'&&access?.papel==='estabelecimento'?access.entidadeId:null);
+  useEffect(()=>{if(user&&access&&context&&!store.loading&&!canUseLoginContext(context,access,store.item?.slug))logout()},[user,access,context?.tipo,context?.slug,store.loading,store.item?.slug]);
+  if(loading||(user&&access&&context?.tipo==='estabelecimento'&&access.papel==='estabelecimento'&&store.loading))return <main className="center"><div className="spinner"/><p>Verificando acesso…</p></main>;
+  if(!user)return context?<Login contexto={context.tipo} slug={context.slug}/>:<Navigate replace to="/"/>;
+  if(context&&access&&canUseLoginContext(context,access,store.item?.slug))return <Navigate replace to={context.tipo==='adm'?'/admin':'/loja'}/>;
+  if(context)return <main className="center"><div className="spinner"/><p>Verificando acesso…</p></main>;
   if(!access||access.ativo!==true||!['adm','estabelecimento','motoboy','motoboy_proprio'].includes(access.papel))return <main className="center"><div className="panel blocked"><h1>Acesso não habilitado</h1><p>{error==='Sua senha foi redefinida. Entre novamente.'?error:error?'Não foi possível verificar as permissões.':'Seu cadastro precisa ser vinculado ou reativado pela administração. Solicite a habilitação do seu acesso.'}</p><button className="btn" onClick={logout}>Sair</button></div></main>;
   if(['motoboy','motoboy_proprio'].includes(access.papel))return <Navigate replace to="/motoboy"/>;
   const admin=access.papel==='adm';
