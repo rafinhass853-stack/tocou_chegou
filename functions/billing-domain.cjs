@@ -19,14 +19,19 @@ function periodKey(ms=Date.now()){const d=new Date(ms-3*3600000);return d.getUTC
 const money=c=>(c/100).toFixed(2);
 // API de Orders (Checkout Pro): Preferences descontinuada. Split via
 // marketplace_fee com token OAuth da loja; retorno em config.online.
-function mpOrderBody({pedidoId,totalCentavos,marketplaceFeeCentavos,metodo,email,baseUrl='https://tocouchegou.web.app'}){
+function mpOrderBody({pedidoId,totalCentavos,marketplaceFeeCentavos=0,metodo,email,baseUrl='https://tocouchegou.web.app',titulo,descricao}){
   const excl={pix_online:['credit_card','debit_card','ticket','atm','prepaid_card','account_money','wallet'],debito_online:['credit_card','bank_transfer','ticket','atm','prepaid_card','account_money','wallet'],cartao_online:['debit_card','bank_transfer','ticket','atm','prepaid_card','account_money','wallet']}[metodo];
   if(!excl)throw Error('Método online inválido.');
-  return {type:'online',processing_mode:'manual',capture_mode:'automatic_async',total_amount:money(totalCentavos),external_reference:pedidoId,marketplace_fee:money(marketplaceFeeCentavos),expiration_time:'P1D',description:'Pedido Tocou, Chegou',payer:{email},items:[{title:'Pedido Tocou, Chegou #'+String(pedidoId).slice(-8),quantity:1,unit_price:money(totalCentavos)}],config:{online:{success_url:baseUrl+'/',failure_url:baseUrl+'/',pending_url:baseUrl+'/',auto_return:'approved'},payment_method:{not_allowed_types:excl,max_installments:1}}};
+  return {type:'online',processing_mode:'manual',capture_mode:'automatic_async',total_amount:money(totalCentavos),external_reference:pedidoId,...(marketplaceFeeCentavos>0?{marketplace_fee:money(marketplaceFeeCentavos)}:{}),expiration_time:'P1D',description:descricao||'Pedido Tocou, Chegou',payer:{email},items:[{title:titulo||('Pedido Tocou, Chegou #'+String(pedidoId).slice(-8)),quantity:1,unit_price:money(totalCentavos)}],config:{online:{success_url:baseUrl+'/',failure_url:baseUrl+'/',pending_url:baseUrl+'/',auto_return:'approved'},payment_method:{not_allowed_types:excl,max_installments:1}}};
 }
 function mpOrderPaid(order,totalCentavos){
   if(!order)return false;
   const paid=Math.round(Number(order.total_paid_amount||0)*100);
   return (order.status==='processed'||order.status_detail==='accredited')&&paid>=totalCentavos&&Math.round(Number(order.total_amount||0)*100)===totalCentavos;
 }
-module.exports={defaultGateway,gatewayValid,platformFeeCents,grossUp,periodKey,mpOrderBody,mpOrderPaid};
+// Recarga de saldo: loja paga valor + taxa gateway (gross-up); saldo credita o valor cheio.
+const recargaValida=(v,m)=>Number.isSafeInteger(v)&&v>=1000&&v<=500000&&['pix_online','debito_online','cartao_online'].includes(m);
+// Tipo da chave Pix do motoboy p/ Payouts MP.
+function pixKeyType(chave){const c=String(chave||'').trim();if(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c))return 'EMAIL';const d=c.replace(/\D/g,'');if(d.length===11&&/^[\d.\-]+$/.test(c))return 'CPF';if(d.length===14&&/^[\d.\-/]+$/.test(c))return 'CNPJ';if(/^\+?55\d{10,11}$/.test(c.replace(/[\s()-]/g,'')))return 'PHONE';if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c))return 'PIX_CODE';return null}
+function mpPayoutBody({entregaId,valorCentavos,chavePix,notificationUrl}){const tipo=pixKeyType(chavePix);if(!tipo)throw Error('Chave Pix do motoboy inválida.');const ref=('repasse-'+entregaId).slice(0,50);return {external_reference:ref,description:'Repasse motoboy Tocou Chegou',...(notificationUrl?{config:{notification_url:notificationUrl}}:{}),transactions:[{description:'Entrega Tocou Chegou',type:'pix',pix:{type:tipo,chave:String(chavePix).trim()},amount:{currency:'BRL',value:valorCentavos/100},external_reference:ref}]}}
+module.exports={defaultGateway,gatewayValid,platformFeeCents,grossUp,periodKey,mpOrderBody,mpOrderPaid,recargaValida,pixKeyType,mpPayoutBody};

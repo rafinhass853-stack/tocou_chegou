@@ -9,7 +9,7 @@ export function Motoboy(){
   const proprio=access?.papel==='motoboy_proprio';
   const offers=useRecords('ofertas','','criadoEm',50,online&&!proprio&&!!user);
   const deliveries=useRecords('entregasMotoboy','motoboyUid',user?.uid||'x','criadoEm',100,!!user);
-  const ledger=useRecords('lancamentos','motoboyUid',user?.uid||'x','criadoEm',100,!!user&&!proprio);
+  const ledger=useRecords('lancamentos','motoboyUid',user?.uid||'x','criadoEm',100,!!user&&!proprio);const repasses=useRecords('repassesMotoboy','motoboyUid',user?.uid||'x','criadoEm',100,!!user&&!proprio);
   const current=deliveries.items.find(x=>['aceita','coletada','em_transporte'].includes(x.status));
   useEffect(()=>{const h=e=>{e.preventDefault();setInstall(e)};window.addEventListener('beforeinstallprompt',h);return()=>window.removeEventListener('beforeinstallprompt',h)},[]);
   useEffect(()=>()=>{clearInterval(beat.current);if(watch.current!=null)navigator.geolocation?.clearWatch(watch.current)},[]);
@@ -45,7 +45,7 @@ export function Motoboy(){
       {!proprio&&current.repasseCentavos!=null&&<><p>Você recebe</p><strong className="moto-amount">{brl(current.repasseCentavos)}</strong></>}
       {current.status==='em_transporte'&&<input value={proof} onChange={e=>setProof(e.target.value)} placeholder="Confirmação da entrega" maxLength={250}/>}
       <button className="btn" disabled={busy||(current.status==='em_transporte'&&proof.trim().length<3)} onClick={()=>run(async()=>{await call('avancarEntrega',{id:current.id,status:next[current.status],comprovacao:proof});setProof('')})}>{nextLabel[current.status]}</button></article>}</section>}
-    {tab==='historico'&&<section><h1>Histórico</h1>{!proprio&&<p>Repasses registrados: <strong>{brl(ledger.items.filter(x=>x.tipo==='repasse_a_pagar').reduce((s,x)=>s+(x.valorCentavos||0),0))}</strong></p>}
+    {tab==='historico'&&<section><h1>Histórico</h1>{!proprio&&<p>Repasses: <strong>{brl(repasses.items.reduce((s,x)=>s+(x.valorCentavos||0),0))}</strong> · pendentes {brl(repasses.items.filter(x=>x.status==='pendente').reduce((s,x)=>s+(x.valorCentavos||0),0))} · enviados {brl(repasses.items.filter(x=>['enviado','pago'].includes(x.status)).reduce((s,x)=>s+(x.valorCentavos||0),0))} (Pix na sua chave cadastrada)</p>}
       {deliveries.items.filter(x=>['entregue','cancelada'].includes(x.status)).map(r=><article className="moto-card" key={r.id}><h2>{r.estabelecimentoNome}</h2><p>{statusLabel[r.status]}</p>{!proprio&&r.repasseCentavos!=null&&<p>Você recebe: {brl(r.repasseCentavos)}</p>}</article>)}</section>}
     <nav className="moto-tabs">{[['inicio','Início'],['ofertas','Ofertas'],['entrega','Entrega'],['historico','Histórico']].map(([k,l])=><button key={k} className={tab===k?'active':''} onClick={()=>setTab(k)}>{l}</button>)}</nav>
   </main>;

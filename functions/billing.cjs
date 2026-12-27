@@ -1,5 +1,6 @@
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
+const {onDocumentCreated}=require('firebase-functions/v2/firestore');
 const D=require('./domain.cjs'),B=require('./billing-domain.cjs'),M=require('./menu-domain.cjs');
 const {timingSafeEqual,createHmac,randomBytes,createHash}=require('node:crypto');
 // Mercado Pago (escolhido por Rafael): OAuth por loja, API de Orders
@@ -199,7 +200,27 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       if(tipo==='order'||acao.startsWith('order')){
         // Orders: data.id é a order; busca com token da loja dona do pagamento.
         const paysSnap=await db.collection('pagamentosOnline').where('gatewayId','==',dataId).limit(1).get();
-        if(paysSnap.empty)return res.json({ok:true,ignorado:true});
+        if(paysSnap.empty){
+          // Recarga de saldo: order na conta da plataforma, crédito idempotente.
+          const recSnap=await db.collection('recargasSaldo').where('gatewayId','==',dataId).limit(1).get();
+          if(recSnap.empty)return res.json({ok:true,ignorado:true});
+          const recDoc=recSnap.docs[0],rec=recDoc.data();
+          const order=await mp('/v1/orders/'+encodeURIComponent(dataId),null);
+          if(order.external_reference!==recDoc.id||!B.mpOrderPaid(order,rec.totalCentavos))return res.json({ok:true,ignorado:true});
+          let creditado=false;
+          await db.runTransaction(async tx=>{
+            const cur=(await tx.get(recDoc.ref)).data();if(!cur||cur.status==='pago')return;
+            const eRef=ref('estabelecimentos',cur.estabelecimentoId),e=(await tx.get(eRef)).data();
+            if(!e)return;
+            const saldo=e.financeiroRevisado===true?Number(e.saldoCentavos||0):0;
+            tx.update(eRef,{saldoCentavos:saldo+cur.valorCentavos,financeiroRevisado:true,atualizadoEm:now()});
+            tx.update(recDoc.ref,{status:'pago',pagoEm:Timestamp.now(),webhookStatus:'confirmado',webhookEm:Timestamp.now(),saldoAposCentavos:saldo+cur.valorCentavos,atualizadoEm:now()});
+            tx.set(ref('lancamentos','recarga_'+recDoc.id),{tipo:'credito_recarga_mp',estabelecimentoId:cur.estabelecimentoId,recargaId:recDoc.id,valorCentavos:cur.valorCentavos,taxaGatewayCentavos:cur.taxaGatewayCentavos,criadoEm:now()});
+            creditado=true;
+          });
+          await logWebhook('mercadopago',tipo||acao,dataId,'recarga:'+recDoc.id,creditado?'confirmado':'ignorado',rec.estabelecimentoId);
+          return res.json({ok:true});
+        }
         const payDoc=paysSnap.docs[0].data();pedidoId=payDoc.pedidoId;totalEsperado=payDoc.totalCentavos;
         const cred=(await ref('pagamentosCredenciaisLoja',payDoc.estabelecimentoId).get()).data();
         const order=await mp('/v1/orders/'+encodeURIComponent(dataId),null,cred?.mpAccessToken);
@@ -230,5 +251,74 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     await ref('pushTokens',a.uid).set({motoboyId:a.entidadeId,token,atualizadoEm:now()},{merge:true});
     return {ok:true};
   });
-  return {salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,definirCarteiraLoja,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
+
+  // Recarga de saldo da loja via Mercado Pago (conta da plataforma).
+  // Loja paga valor + taxa gateway; webhook credita o valor cheio no saldo.
+  const criarRecargaSaldo=op(['estabelecimento','adm'],async(a,d)=>{
+    const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId;
+    need(B.recargaValida(d.valorCentavos,d.metodo),'Informe valor entre R$ 10 e R$ 5.000 e método Pix, débito ou crédito.');
+    need(D.validId(d.requestId),'Identificador da recarga inválido.');
+    const g=await readGateway();
+    need(g.ativo===true&&g.gateway==='mercadopago','Pagamento online desligado. Ative o Mercado Pago em Configurações.','failed-precondition');
+    need(mpAccessToken.value(),'Mercado Pago sem credencial da plataforma configurada.','failed-precondition');
+    const store=(await ref('estabelecimentos',storeId).get()).data();
+    need(store?.ativo===true,'Restaurante indisponível.','permission-denied');
+    const {totalCentavos,taxaGatewayCentavos}=B.grossUp(d.valorCentavos,d.metodo,g);
+    const recRef=ref('recargasSaldo',storeId+'_'+d.requestId);
+    const claim=await db.runTransaction(async tx=>{
+      const existing=(await tx.get(recRef)).data();
+      if(existing?.status==='pago')return {pago:true};
+      if(existing?.invoiceUrl&&existing.status==='pendente')return {existing};
+      if(existing?.status==='criando'&&(existing.criadoEm?.toMillis?.()||0)>Date.now()-600000)need(false,'Recarga em criação. Aguarde alguns segundos.','aborted');
+      tx.set(recRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome||'',valorCentavos:d.valorCentavos,metodo:d.metodo,gateway:'mercadopago',totalCentavos,taxaGatewayCentavos,status:'criando',criadoEm:now(),atualizadoEm:now()});
+      return {};
+    });
+    if(claim.pago)return {ok:true,status:'pago'};
+    if(claim.existing)return {ok:true,invoiceUrl:claim.existing.invoiceUrl,totalCentavos:claim.existing.totalCentavos,taxaGatewayCentavos:claim.existing.taxaGatewayCentavos,valorCentavos:claim.existing.valorCentavos};
+    try{
+      const email=D.emailValid(store.email||'')?store.email:'loja'+storeId.slice(-8)+'@tocouchegou.com';
+      const order=await mp('/v1/orders',B.mpOrderBody({pedidoId:recRef.id,totalCentavos,metodo:d.metodo,email,titulo:'Recarga de saldo Tocou, Chegou',descricao:'Recarga de saldo Tocou, Chegou'}),null,recRef.id);
+      need(order.id&&order.checkout_url,'Mercado Pago não gerou o checkout.','failed-precondition');
+      await recRef.update({gatewayId:String(order.id),invoiceUrl:order.checkout_url,status:'pendente',atualizadoEm:now()});
+      audit2(a.uid,'criar_recarga_saldo',recRef.id);
+      return {ok:true,invoiceUrl:order.checkout_url,totalCentavos,taxaGatewayCentavos,valorCentavos:d.valorCentavos};
+    }catch(ex){await recRef.set({status:'erro',atualizadoEm:now()},{merge:true}).catch(()=>{});throw ex}
+  });
+  const audit2=(uid,action,target)=>db.collection('auditoria').add({uid,acao:action,alvo:target,criadoEm:now()}).catch(()=>{});
+  // Repasse Pix ao motoboy via Payouts MP. Produção exige liberação comercial
+  // e assinatura do corpo (X-signature) do MP: sem MP_PAYOUTS_ATIVO=1 o
+  // repasse fica pendente registrado, nunca marcado pago sem confirmação.
+  async function tentarRepasse(repRef){
+    const claim=await db.runTransaction(async tx=>{
+      const r=(await tx.get(repRef)).data();if(!r||r.status==='pago')return null;
+      if(r.status==='processando'&&(r.tentativaEm?.toMillis?.()||0)>Date.now()-600000)return null;
+      tx.update(repRef,{status:'processando',tentativaEm:now(),atualizadoEm:now()});return r;
+    });
+    if(!claim)return {ok:true,ignorado:true};
+    if(process.env.MP_PAYOUTS_ATIVO!=='1'||!mpAccessToken.value()){
+      await repRef.update({status:'pendente',motivo:'aguardando_liberacao_payouts_mp',atualizadoEm:now()});
+      return {ok:true,status:'pendente',motivo:'aguardando_liberacao_payouts_mp'};
+    }
+    try{
+      const moto=(await ref('motoboys',claim.motoboyId).get()).data();
+      need(moto?.pix,'Motoboy sem chave Pix cadastrada.','failed-precondition');
+      const body=B.mpPayoutBody({entregaId:repRef.id,valorCentavos:claim.valorCentavos,chavePix:moto.pix,notificationUrl:'https://us-central1-tocouchegou.cloudfunctions.net/webhookMercadoPago'});
+      const r=await fetch('https://api.mercadopago.com/v1/payouts',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+mpAccessToken.value(),'X-Idempotency-Key':'repasse-'+repRef.id,'X-enforce-signature':process.env.MP_PAYOUT_SIGNATURE?'true':'false',...(process.env.MP_PAYOUT_SIGNATURE?{'X-signature':process.env.MP_PAYOUT_SIGNATURE}:{})},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+      const data=await r.json().catch(()=>({}));
+      need(r.ok,'Mercado Pago recusou o repasse.','failed-precondition');
+      await repRef.update({status:'enviado',gatewayId:String(data.id||''),enviadoEm:now(),atualizadoEm:now()});
+      return {ok:true,status:'enviado'};
+    }catch(ex){
+      await repRef.update({status:'pendente',motivo:'falha_payout_mp',atualizadoEm:now()}).catch(()=>{});
+      return {ok:false,status:'pendente'};
+    }
+  }
+  const processarRepasseMotoboy=admin(async(a,d)=>{
+    const repRef=ref('repassesMotoboy',id(d.id));
+    const r=await tentarRepasse(repRef);audit2(a.uid,'processar_repasse',repRef.id);return r;
+  });
+  const aoCriarRepasse=onDocumentCreated({document:'repassesMotoboy/{id}',region:'us-central1'},async event=>{
+    if(event.data)await tentarRepasse(event.data.ref);
+  });
+  return {criarRecargaSaldo,processarRepasseMotoboy,aoCriarRepasse,salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,definirCarteiraLoja,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
 };
