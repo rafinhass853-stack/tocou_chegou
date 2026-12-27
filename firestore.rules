@@ -47,8 +47,10 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId)).data.ativo == true;
     }
     match /cardapiosPublicos/{slug} {
-      // Vitrine pública (página inicial): listar só cardápios publicados de loja ativa.
-      allow get, list: if publicMenuActive(resource.data) || admin();
+      // Vitrine pública (página inicial): listar só publicados (query precisa provar);
+      // abrir o cardápio (get) continua exigindo loja ativa.
+      allow get: if publicMenuActive(resource.data) || admin();
+      allow list: if resource.data.publicado == true || admin();
       allow write: if false;
     }
     match /cardapios/{storeId} { allow read: if admin() || ownStore(storeId); allow write: if false; }
