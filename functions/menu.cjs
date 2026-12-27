@@ -10,7 +10,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
   const checked=fn=>{try{return fn()}catch(e){throw new HttpsError('invalid-argument',e instanceof TypeError?'Dados do formulário inválidos.':e.message)}};
   const planRef=s=>ref('planosCardapio',s),draftRef=s=>ref('cardapios',s),publicRef=s=>ref('cardapiosPublicos',s),mediaRef=(s,i)=>db.doc('cardapiosMidias/'+s+'/arquivos/'+i);
   const metricRef=s=>ref('cardapioMetricas',s),countRef=s=>ref('cardapioMidiaContagem',s);
-  const activePlan=p=>need(M.planActive(p),'O plano Cardápio Online precisa estar liberado e vigente.','failed-precondition');
+  // Cardápio gratuito para todos os restaurantes: sem trava de plano.
   const activeStore=s=>need(s?.ativo===true,'Estabelecimento indisponível.','permission-denied');
   const bucket=()=>getStorage().bucket(process.env.GCLOUD_PROJECT==='demo-tocou-chegou'?'demo-tocou-chegou.appspot.com':'tocouchegou.firebasestorage.app');
   const customerRef=(s,c)=>ref('clientesCardapio',M.customerId(s,c));
@@ -31,17 +31,17 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       if(action==='liberar')activeStore(s);
       const venceEm=action==='liberar'?Timestamp.fromMillis(M.nextMonth(M.planActive(p)?p.venceEm.toMillis():Date.now())):(p?.venceEm||Timestamp.now());
       const ativo=action==='liberar';
-      tx.set(pRef,{estabelecimentoId:storeId,nomeEstabelecimento:s.nome,ativo,precoCentavos:M.planoCentavos,venceEm,atualizadoEm:now(),administradorUid:a.uid,...(ativo?{liberadoEm:now()}:{}),},{merge:true});
+      tx.set(pRef,{estabelecimentoId:storeId,nomeEstabelecimento:s.nome,ativo,precoCentavos:0,venceEm,atualizadoEm:now(),administradorUid:a.uid,...(ativo?{liberadoEm:now()}:{}),},{merge:true});
       if(pubSnap?.exists&&pubSnap.data().estabelecimentoId===storeId)tx.update(pub,{planoAtivo:ativo,planoVenceEm:venceEm});
-      tx.create(oRef,{estabelecimentoId:storeId,acao:action,precoCentavos:M.planoCentavos,venceEm,autorUid:a.uid,criadoEm:now()});
+      tx.create(oRef,{estabelecimentoId:storeId,acao:action,precoCentavos:0,venceEm,autorUid:a.uid,criadoEm:now()});
       audit(tx,a.uid,ativo?'liberar_plano_cardapio':'suspender_plano_cardapio',storeId);return {ok:true};
     });
   });
   const salvarCardapio=storeOnly(async(a,d)=>{
     const storeId=storeIdOf(a,d),m=checked(()=>M.menu(d.dados)),pub=d.publicar===true,ids=M.mediaIds(m),dr=draftRef(storeId);
     return db.runTransaction(async tx=>{
-      const s=(await tx.get(ref('estabelecimentos',storeId))).data(),p=(await tx.get(planRef(storeId))).data(),old=(await tx.get(dr)).data();
-      activeStore(s);activePlan(p);
+      const s=(await tx.get(ref('estabelecimentos',storeId))).data(),old=(await tx.get(dr)).data();
+      activeStore(s);
       need(Number.isInteger(d.versao)&&d.versao===(old?.versao||0),'O cardápio mudou em outra sessão. Recarregue antes de salvar.','aborted');
       need(!old?.slugReservado||old.slugReservado===m.slug,'O link publicado é permanente.','failed-precondition');
       const pr=publicRef(m.slug),existing=pub?(await tx.get(pr)).data():null;
@@ -51,7 +51,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       need(ids.every(i=>urls.get(i)),'Uma imagem não pertence a este cardápio ou não está disponível.');
       const versao=(old?.versao||0)+1;
       tx.set(dr,{estabelecimentoId:storeId,nomeEstabelecimento:s.nome,dados:m,versao,publicado:pub||!!old?.publicado,slugReservado:pub?m.slug:old?.slugReservado||'',midiasPublicadas:pub?ids:old?.midiasPublicadas||[],atualizadoEm:now(),...(pub?{publicadoEm:now()}:{}),...(old?{}:{criadoEm:now()})},{merge:true});
-      if(pub)tx.set(pr,{...M.projection(m,urls),estabelecimentoId:storeId,publicado:true,planoAtivo:true,planoVenceEm:p.venceEm,publicadoEm:now()});
+      if(pub)tx.set(pr,{...M.projection(m,urls),estabelecimentoId:storeId,publicado:true,planoAtivo:true,gratuito:true,publicadoEm:now()});
       audit(tx,a.uid,pub?'publicar_cardapio':'salvar_cardapio',storeId);
       return {ok:true,versao,slug:m.slug,publicado:pub||!!old?.publicado};
     });
@@ -70,8 +70,8 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     const storeId=storeIdOf(a,d),image=checked(()=>M.imageData(d.base64,d.mime)),imageId=randomUUID(),mr=mediaRef(storeId,imageId),cr=countRef(storeId);
     const path='cardapios/'+storeId+'/'+imageId+'.'+image.ext;
     await db.runTransaction(async tx=>{
-      const s=(await tx.get(ref('estabelecimentos',storeId))).data(),p=(await tx.get(planRef(storeId))).data(),count=(await tx.get(cr)).data()?.total||0;
-      activeStore(s);activePlan(p);need(count<100,'Limite de 100 fotos. Remova imagens não utilizadas.','resource-exhausted');
+      const s=(await tx.get(ref('estabelecimentos',storeId))).data(),count=(await tx.get(cr)).data()?.total||0;
+      activeStore(s);need(count<100,'Limite de 100 fotos. Remova imagens não utilizadas.','resource-exhausted');
       tx.set(cr,{total:FieldValue.increment(1)},{merge:true});tx.create(mr,{estado:'enviando',path,criadoEm:now()});
     });
     const file=bucket().file(path);
@@ -108,8 +108,8 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     return db.runTransaction(async tx=>{
       const menu=(await tx.get(pr)).data();
       need(menu?.publicado===true&&menu.cadastroClientes===true,'Cadastro indisponível.','failed-precondition');
-      const storeId=menu.estabelecimentoId,p=(await tx.get(planRef(storeId))).data(),store=(await tx.get(ref('estabelecimentos',storeId))).data();
-      activeStore(store);activePlan(p);
+      const storeId=menu.estabelecimentoId,store=(await tx.get(ref('estabelecimentos',storeId))).data();
+      activeStore(store);
       need(!c.formaPagamento||menu.pagamentos.includes(c.formaPagamento),'Selecione uma forma de pagamento aceita.');
       const ms=Date.now(),hour=Math.floor(ms/3600000),rateRefs=[ref('cardapioLimites',M.hash(storeId+':'+hour)),ref('cardapioLimites',M.hash(storeId+':'+hour+':'+ip))],rates=await tx.getAll(...rateRefs),limits=[80,5];
       const cr=customerRef(storeId,c),exists=await tx.get(cr);
@@ -127,8 +127,8 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     need(['pendente','confirmado','inativo'].includes(status),'Situação inválida.');
     const cr=d.id?ref('clientesCardapio',id(d.id)):customerRef(storeId,c);
     return db.runTransaction(async tx=>{
-      const store=(await tx.get(ref('estabelecimentos',storeId))).data(),p=(await tx.get(planRef(storeId))).data(),old=(await tx.get(cr)).data();
-      activeStore(store);activePlan(p);
+      const store=(await tx.get(ref('estabelecimentos',storeId))).data(),old=(await tx.get(cr)).data();
+      activeStore(store);
       if(d.id){need(old?.estabelecimentoId===storeId,'Cliente não encontrado.','not-found');need(M.customerId(storeId,c)===cr.id,'Para alterar o contato, exclua o cadastro antigo e crie outro autorizado.','failed-precondition')}
       else {need(!old,'Este contato já está cadastrado.','already-exists');need(d.autorizado===true,'Confirme que o cliente autorizou o cadastro.');}
       if(status==='confirmado'&&old?.status!=='confirmado')need(d.confirmacao===true,'Confirme a titularidade e a autorização informada pelo cliente.');

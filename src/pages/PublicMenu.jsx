@@ -63,7 +63,7 @@ export function CatalogView({menu,preview=false}){
 }
 export function PublicMenu(){
   const {slug}=useParams(),valid=/^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(slug||''),state=useDoc('cardapiosPublicos',valid?slug:null),ms=useMenuClock();
-  const available=state.item?.publicado===true&&state.item?.planoAtivo===true&&state.item?.planoVenceEm?.toMillis?.()>ms;
+  const available=state.item?.publicado===true;
   useEffect(()=>{document.title=available?state.item.nome+' · Cardápio digital':'Cardápio · Tocou, Chegou';return()=>{document.title='Tocou, Chegou'}},[available,state.item?.nome]);
   if(valid&&state.loading)return <main className="center"><div className="spinner"/><p>Carregando cardápio…</p></main>;
   if(!valid||state.error||!available)return <main className="center"><section className="panel blocked"><h1>Cardápio indisponível</h1><p>Este link não está ativo no momento. Consulte o restaurante.</p></section></main>;

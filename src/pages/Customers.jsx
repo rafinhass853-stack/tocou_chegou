@@ -3,7 +3,7 @@ import {Link} from 'react-router-dom';
 import {call,date,useAction,useDoc,useRecords} from '../services';
 import {Page,State,Notice,Button,Metric,Search,Field,More,Empty} from '../components/UI';
 import {AddressFields,ContactFields} from '../components/CustomerFields';
-import {formatAddress,paymentLabels,planActive} from '../menuUtils';
+import {formatAddress,paymentLabels} from '../menuUtils';
 import {useMenuClock} from './PublicMenu';
 const statusNames={pendente:'Pendente',confirmado:'Confirmado',inativo:'Inativo'};
 const empty=()=>({nome:'',tipoContato:'telefone',contato:'',enderecos:[],formaPagamento:''});
@@ -27,14 +27,14 @@ function CustomerDetail({c,onClose}){
 }
 export function Customers({access}){
   const admin=access.papel==='adm',storeId=access.entidadeId,[size,setSize]=useState(100),[query,setQuery]=useState(''),[status,setStatus]=useState(''),[storeFilter,setStoreFilter]=useState(''),[editor,setEditor]=useState(null),[detailId,setDetailId]=useState(null),ms=useMenuClock(),action=useAction();
-  const id=admin?storeFilter:storeId,state=useRecords('clientesCardapio',id?'estabelecimentoId':'',id||'','criadoEm',size),plan=useDoc('planosCardapio',admin?null:storeId),ownStats=useDoc('cardapioMetricas',admin?null:storeId),stats=useRecords('cardapioMetricas','','','',admin?500:1,admin),stores=useRecords('estabelecimentos','','','',admin?500:1,admin);
-  const editable=!admin&&planActive(plan.item,ms);
+  const id=admin?storeFilter:storeId,state=useRecords('clientesCardapio',id?'estabelecimentoId':'',id||'','criadoEm',size),ownStats=useDoc('cardapioMetricas',admin?null:storeId),stats=useRecords('cardapioMetricas','','','',admin?500:1,admin),stores=useRecords('estabelecimentos','','','',admin?500:1,admin);
+  const editable=!admin;
   const metrics=admin?stats.items.filter(x=>!storeFilter||x.id===storeFilter):[ownStats.item].filter(Boolean);
   const total=k=>metrics.reduce((n,x)=>n+Number(x[k]||0),0);
   const rows=state.items.filter(c=>(!status||c.status===status)&&[c.nome,c.contato,c.nomeEstabelecimento].some(x=>String(x||'').toLowerCase().includes(query.toLowerCase())));
   const detail=state.items.find(x=>x.id===detailId);
   return <Page title={admin?'Clientes dos estabelecimentos':'Meus clientes'} subtitle={admin?'Visão consolidada para gestão e estudo. Consulte detalhes individuais somente quando necessário.':'Cadastros autorizados, endereços e preferência de pagamento.'} action={editable&&<Button onClick={()=>{setDetailId(null);setEditor({})}}>+ Novo cliente</Button>}>
-    <Notice message={action.message}/>{!admin&&!plan.loading&&!editable&&<section className="panel"><p>O plano Cardápio Online está inativo. Seus cadastros continuam disponíveis para consulta ou exclusão. Novos cadastros e edições exigem liberação do plano.</p><Link to="/loja/cardapio">Consultar plano</Link></section>}
+    <Notice message={action.message}/>
     <div className="metrics"><Metric label="Clientes cadastrados" value={total('total')}/><Metric label="Confirmados" value={total('confirmados')}/><Metric label="Pendentes" value={total('pendentes')}/><Metric label="Origem cardápio" value={total('publicos')}/><Metric label="Autorizaram novidades" value={total('marketing')}/><Metric label="Com endereço" value={total('comEndereco')}/></div>
     {admin&&<><section className="panel"><h2>Clientes por restaurante</h2><p className="muted">Selecione um estabelecimento para analisar seus registros.</p>{metrics.length?<div className="table-wrap"><table><thead><tr><th>Restaurante</th><th>Total</th><th>Confirmados</th><th>Pendentes</th><th>Com endereço</th><th>Cardápio</th></tr></thead><tbody>{metrics.slice().sort((a,b)=>(b.total||0)-(a.total||0)).map(m=><tr key={m.id}><td><button className="text-btn" onClick={()=>{setStoreFilter(m.id);setSize(100);setDetailId(null)}}>{m.nomeEstabelecimento}</button></td><td>{m.total||0}</td><td>{m.confirmados||0}</td><td>{m.pendentes||0}</td><td>{m.comEndereco||0}</td><td>{m.publicos||0}</td></tr>)}</tbody></table></div>:<Empty>Nenhum cadastro disponível.</Empty>}{storeFilter&&<Button secondary onClick={()=>{setStoreFilter('');setDetailId(null)}}>Ver todos os restaurantes</Button>}<h3>Preferência de pagamento informada</h3><div className="payment-metrics">{Object.entries(paymentLabels).map(([k,v])=><div key={k}><span>{v}</span><strong>{total('pagamento_'+k)}</strong><div className="mini-bar"><i style={{width:(total('total')?Math.min(100,total('pagamento_'+k)*100/total('total')):0)+'%'}}/></div></div>)}</div></section><small className="muted">Indicadores calculados sobre até 500 estabelecimentos com registros; use o filtro para análise individual. Preferência não representa pagamento efetuado.</small></>}
     {editor&&editable&&<CustomerEditor key={editor.id||'novo'} record={editor.id?editor:null} onClose={()=>setEditor(null)} action={action}/>}

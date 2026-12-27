@@ -68,7 +68,7 @@ test('a redefinição de senha bloqueia sessões antigas, inclusive leituras dir
   await assertFails(getDoc(doc(db('rotated-store'),'estabelecimentos/store-0001')));
 });
 
-test('cardápio público exige publicação e plano vigente; clientes e endereços nunca públicos',async()=>{
+test('cardápio público grátis exige só publicação e loja ativa; clientes e endereços nunca públicos',async()=>{
   const {Timestamp}=await import('firebase/firestore');
   await env.withSecurityRulesDisabled(async c=>{
     const d=c.firestore(),future=Timestamp.fromMillis(Date.now()+3600000),past=Timestamp.fromMillis(Date.now()-1000);
@@ -81,7 +81,7 @@ test('cardápio público exige publicação e plano vigente; clientes e endereç
   });
   const anon=env.unauthenticatedContext().firestore(),own=db('loja-1'),other=db('loja-2'),admin=db('admin-test',{admin:true});
   await assertSucceeds(getDoc(doc(anon,'cardapiosPublicos/loja-a')));
-  await assertFails(getDoc(doc(anon,'cardapiosPublicos/loja-expirada')));
+  await assertSucceeds(getDoc(doc(anon,'cardapiosPublicos/loja-expirada'))); // sem trava de plano/vencimento
   await assertFails(getDocs(collection(anon,'cardapiosPublicos')));
   await assertFails(getDoc(doc(anon,'cardapios/store-0001')));
   await assertFails(getDoc(doc(anon,'clientesCardapio/cliente-teste')));
@@ -93,5 +93,5 @@ test('cardápio público exige publicação e plano vigente; clientes e endereç
   await assertFails(setDoc(doc(own,'planosCardapio/store-0001'),{ativo:true}));
   await assertFails(setDoc(doc(anon,'clientesCardapio/teste'),{nome:'Fake'}));
   await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'planosCardapio/store-0001'),{ativo:false}));
-  await assertFails(getDoc(doc(anon,'cardapiosPublicos/loja-a')));
+  await assertSucceeds(getDoc(doc(anon,'cardapiosPublicos/loja-a'))); // plano não bloqueia mais
 });

@@ -40,17 +40,11 @@ service cloud.firestore {
     match /auditoria/{id} { allow read: if admin(); allow write: if false; }
     match /corridas/{id} { allow read: if admin(); allow write: if false; }
     match /movimentos/{id} { allow read: if admin(); allow write: if false; }
-    // Published snapshots contain only restaurant-approved public content.
-    // The server clock and plan document prevent access after expiration.
+    // Cardápio gratuito: público quando publicado e restaurante ativo.
     function publicMenuActive(data) {
       return data.publicado == true
-        && data.planoAtivo == true
-        && data.planoVenceEm > request.time
         && exists(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId))
-        && get(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId)).data.ativo == true
-        && exists(/databases/$(database)/documents/planosCardapio/$(data.estabelecimentoId))
-        && get(/databases/$(database)/documents/planosCardapio/$(data.estabelecimentoId)).data.ativo == true
-        && get(/databases/$(database)/documents/planosCardapio/$(data.estabelecimentoId)).data.venceEm > request.time;
+        && get(/databases/$(database)/documents/estabelecimentos/$(data.estabelecimentoId)).data.ativo == true;
     }
     match /cardapiosPublicos/{slug} {
       allow get: if publicMenuActive(resource.data) || admin();
