@@ -2,7 +2,7 @@ const {initializeApp}=require('firebase-admin/app');
 const {getAuth}=require('firebase-admin/auth');
 const {getStorage}=require('firebase-admin/storage');
 const {getFirestore,FieldValue,Timestamp}=require('firebase-admin/firestore');
-const {onCall,HttpsError}=require('firebase-functions/v2/https');
+const {onCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
 const {randomBytes,createHash}=require('node:crypto');
 const D=require('./domain.cjs');
 initializeApp();
@@ -407,3 +407,4 @@ exports.abrirAnexoMotoboy=admin(async(a,d)=>{
 
 Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit}));
 
+exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
