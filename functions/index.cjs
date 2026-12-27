@@ -491,13 +491,5 @@ Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit})
 Object.assign(exports,require("./orders.cjs")({db,ref,now,need,id,op,audit,readRates,routeMeters}));
 Object.assign(exports,require("./billing.cjs")({db,ref,now,need,id,op,admin,audit}));
 // Porta temporária encerrada: responde 404 (excluir a função exige --force no deploy).
-exports.diagMotoboyTemp=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
-  const token=String(req.get('x-temp-token')||'');
-  if(createHash('sha256').update(token).digest('hex')!=='068cc67239a9552ba14bd43d179be521dee408b2b294017b74d4540b096b8510')return res.status(404).json({erro:'nao encontrado'});
-  const snap=await db.collection('motoboys').get();
-  if(snap.size!==1)return res.status(409).json({erro:'esperado 1 motoboy',total:snap.size});
-  const doc=snap.docs[0],e=doc.data();
-  await doc.ref.update({testeSemAnexos:true,atualizadoEm:now()});
-  return res.json({ok:true,id:doc.id,authUid:!!e.authUid,anexos:Object.keys(e.anexos||{})});
-});
+exports.diagMotoboyTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
 exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
