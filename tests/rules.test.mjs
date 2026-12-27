@@ -99,3 +99,28 @@ test('cardápio público grátis exige só publicação e loja ativa; clientes e
   await assertSucceeds(getDoc(doc(anon,'cardapiosPublicos/loja-a'))); // plano não bloqueia mais
 });
 
+test('adversário: vitrine não vaza loja inativa/pausada e dados alheios ficam fechados',async()=>{
+  await env.withSecurityRulesDisabled(async c=>{
+    const d=c.firestore();
+    await setDoc(doc(d,'estabelecimentos/store-inativa'),{nome:'Inativa',ativo:false});
+    await setDoc(doc(d,'estabelecimentos/store-pausada'),{nome:'Pausada',ativo:true,pausadaCobranca:true});
+    await setDoc(doc(d,'cardapiosPublicos/loja-inativa'),{publicado:true,estabelecimentoId:'store-inativa',nome:'Inativa'});
+    await setDoc(doc(d,'cardapiosPublicos/loja-pausada'),{publicado:true,estabelecimentoId:'store-pausada',nome:'Pausada'});
+    await setDoc(doc(d,'pedidos/pedido-0001'),{estabelecimentoId:'store-0001',cliente:{celular:'5516999999999'}});
+    await setDoc(doc(d,'cobrancasPlataforma/cob-0001'),{estabelecimentoId:'store-0001',totalCentavos:299});
+    await setDoc(doc(d,'pushTokens/courier'),{token:'segredo'});
+    await setDoc(doc(d,'pagamentosOnline/pag-0001'),{totalCentavos:100});
+  });
+  const anon=env.unauthenticatedContext().firestore(),other=db('loja-2'),courier=db('courier');
+  await assertFails(getDoc(doc(anon,'cardapiosPublicos/loja-inativa')));
+  await assertFails(getDoc(doc(anon,'cardapiosPublicos/loja-pausada')));
+  const listed=await getDocs(query(collection(anon,'cardapiosPublicos'),where('publicado','==',true),where('vitrine','==',true)));
+  assert.ok(!listed.docs.some(x=>['loja-inativa','loja-pausada'].includes(x.id)));
+  await assertFails(getDoc(doc(other,'pedidos/pedido-0001')));
+  await assertFails(getDoc(doc(other,'cobrancasPlataforma/cob-0001')));
+  await assertFails(getDoc(doc(anon,'pedidos/pedido-0001')));
+  await assertFails(getDoc(doc(other,'pushTokens/courier')));
+  await assertFails(getDoc(doc(courier,'pagamentosOnline/pag-0001')));
+  await assertFails(getDoc(doc(other,'acessos/loja-1')));
+  await assertFails(updateDoc(doc(other,'acessos/loja-2'),{papel:'adm'}));
+});
