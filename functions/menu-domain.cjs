@@ -11,7 +11,7 @@ const uid=v=>{check(typeof v==='string'&&/^[a-zA-Z0-9_-]{8,80}$/.test(v),'Identi
 const img=v=>v?uid(v):'';
 const cents=v=>{check(Number.isSafeInteger(v)&&v>0&&v<=10000000,'Informe um preço positivo de até R$ 100.000,00.');return v};
 const flag=v=>v===true;
-const paymentMethods=['pix','dinheiro','credito','debito','vale_refeicao'];
+const paymentMethods=['pix','dinheiro','credito','debito','vale_refeicao','vale_alimentacao'];
 const planoCentavos=12990;
 function nextMonth(ms){
   const d=new Date(ms),day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+1);
@@ -38,7 +38,7 @@ function menu(raw){
   check(/^#[0-9A-F]{6}$/.test(cor),'Cor inválida.');
   const publicContact=raw.contato?normalizeContact('telefone',raw.contato):'';
   const cadastroClientes=flag(raw.cadastroClientes);
-  const pagamentos=list(raw.pagamentos,5,'formas de pagamento');
+  const pagamentos=list(raw.pagamentos,6,'formas de pagamento');
   check(pagamentos.every(x=>paymentMethods.includes(x))&&new Set(pagamentos).size===pagamentos.length,'Forma de pagamento inválida.');
   check(!cadastroClientes||publicContact,'Informe um telefone público de contato para habilitar o cadastro de clientes.');
   const produtos=distinct(list(raw.produtos,400,'produtos').map(p=>({
@@ -105,3 +105,29 @@ function imageData(base64,mime){
   return {buffer:b,ext:jpeg?'jpg':'webp',mime};
 }
 module.exports={paymentMethods,planoCentavos,nextMonth,planActive,menu,slug,uid,mediaIds,projection,customer,customerId,customerCounts,hash,imageData,normalizeContact};
+
+function localNow(time=Date.now()){
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',weekday:'short'}).formatToParts(new Date(time));
+  const o=Object.fromEntries(parts.map(x=>[x.type,x.value]));
+  return {date:o.year+'-'+o.month+'-'+o.day,time:o.hour+':'+o.minute,day:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(o.weekday)};
+}
+const promotionActive=(p,ms=Date.now())=>{const n=localNow(ms);return p.ativo!==false&&(!p.inicio||n.date>=p.inicio)&&(!p.fim||n.date<=p.fim)&&(!p.dias?.length||p.dias.includes(n.day))&&(!p.horaInicio||n.time>=p.horaInicio)&&(!p.horaFim||n.time<p.horaFim)};
+// Preço sempre do cardápio publicado no servidor; cliente só manda tipo/id/quantidade.
+function orderItems(menu,raw,ms=Date.now()){
+  const rows=list(raw,50,'itens do pedido');check(rows.length>0,'Carrinho vazio.');
+  const seen=new Set();let subtotalCentavos=0;
+  const itens=rows.map(r=>{
+    check(['produto','combo'].includes(r?.tipo),'Item inválido.');
+    const key=r.tipo+':'+r.id;check(!seen.has(key),'Item duplicado no carrinho.');seen.add(key);
+    check(Number.isSafeInteger(r.quantidade)&&r.quantidade>=1&&r.quantidade<=50,'Quantidade inválida.');
+    const item=(r.tipo==='produto'?menu.produtos:menu.combos).find(x=>x.id===r.id);
+    check(item,'Item não está mais disponível: '+(r.id||''));
+    const promo=(menu.promocoes||[]).filter(p=>p.tipo===r.tipo&&p.alvoId===r.id&&promotionActive(p,ms)).sort((a,b)=>a.precoCentavos-b.precoCentavos)[0];
+    const precoCentavos=promo?promo.precoCentavos:item.precoCentavos;
+    subtotalCentavos+=precoCentavos*r.quantidade;
+    return {tipo:r.tipo,id:item.id,nome:item.nome,quantidade:r.quantidade,precoCentavos,subtotalCentavos:precoCentavos*r.quantidade,observacao:str(r.observacao,180,'Observação do item')};
+  });
+  check(subtotalCentavos>0&&subtotalCentavos<=10000000,'Total do pedido inválido.');
+  return {itens,subtotalCentavos};
+}
+module.exports.localNow=localNow;module.exports.promotionActive=promotionActive;module.exports.orderItems=orderItems;

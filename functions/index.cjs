@@ -214,7 +214,7 @@ exports.alterarAtivo=admin(async(a,d)=>{
     audit(tx,a.uid,d.ativo?'reativar':'suspender',entityId);
   });return {ok:true};
 });
-async function readRates(tx){const r=ref('config','tarifasV2'),s=tx?await tx.get(r):await r.get();return s.exists?s.data():D.defaultRates}
+async function readRates(tx){const r=ref('config','tarifasV2'),s=tx?await tx.get(r):await r.get();return {...D.defaultRates,...(s.exists?s.data():{})}}
 exports.salvarTarifas=admin(async(a,d)=>{
   const r=Object.fromEntries(Object.keys(D.defaultRates).map(k=>[k,d[k]]));need(D.ratesValid(r),'Tarifas inválidas.');
   await db.runTransaction(async tx=>{tx.set(ref('config','tarifasV2'),{...r,atualizadoEm:now()});audit(tx,a.uid,'alterar_tarifas','tarifasV2')});return {ok:true};
@@ -406,39 +406,4 @@ exports.abrirAnexoMotoboy=admin(async(a,d)=>{
 });
 
 Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit}));
-
-// Porta temporaria fotos geradas cardapio (remover apos uso).
-exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public',timeoutSeconds:300,memory:'512MiB'},async(req,res)=>{
-  try{
-    const {createHash:ch,randomUUID}=require('node:crypto');
-    if(ch('sha256').update(String(req.get('x-import-token')||'')).digest('hex')!=='2014f4d7a732112b95ceffac3df58ca1fdc290fc0e5d5fd283c1ea724d188412')return res.status(403).json({erro:'negado'});
-    const M=require('./menu-domain.cjs'),storeId='qcCivgu9X2NtQ6fGgFmz';
-    const fotos=req.body?.fotos;
-    if(!Array.isArray(fotos)||!fotos.length||fotos.length>90)return res.status(400).json({erro:'fotos invalidas'});
-    const bucket=getStorage().bucket('tocouchegou.firebasestorage.app');const uploaded=[];
-    for(const f of fotos){
-      const buf=Buffer.from(String(f.base64||''),'base64');
-      if(buf.length<1000||buf.length>750000||buf[0]!==0xff||buf[1]!==0xd8)throw new Error('foto invalida '+f.nome);
-      const imageId=randomUUID(),path='cardapios/'+storeId+'/'+imageId+'.jpg',token=randomUUID();
-      await bucket.file(path).save(buf,{resumable:false,metadata:{contentType:'image/jpeg',cacheControl:'public,max-age=3600',metadata:{firebaseStorageDownloadTokens:token}}});
-      uploaded.push({nome:f.nome,capa:!!f.capa,id:imageId,path,url:'https://firebasestorage.googleapis.com/v0/b/'+bucket.name+'/o/'+encodeURIComponent(path)+'?alt=media&token='+token,bytes:buf.length});
-    }
-    const result=await db.runTransaction(async tx=>{
-      const old=(await tx.get(ref('cardapios',storeId))).data();need(old?.dados,'Cardapio nao encontrado');
-      const dados=JSON.parse(JSON.stringify(old.dados));let comFoto=0;
-      for(const p of dados.produtos){const f=uploaded.find(u=>u.nome===p.nome);if(f)p.imagem=f.id;if(p.imagem)comFoto++}
-      const capa=uploaded.find(u=>u.capa);if(capa)dados.capa=capa.id;
-      const m=M.menu(dados),ids=M.mediaIds(m);
-      const imgs=ids.length?await tx.getAll(...ids.map(i=>db.doc('cardapiosMidias/'+storeId+'/arquivos/'+i))):[];
-      const urls=new Map(imgs.map((s,i)=>[ids[i],s.data()?.url]));for(const u of uploaded)urls.set(u.id,u.url);
-      for(const u of uploaded)tx.create(db.doc('cardapiosMidias/'+storeId+'/arquivos/'+u.id),{estado:'pronta',path:u.path,url:u.url,bytes:u.bytes,criadoEm:now(),atualizadoEm:now()});
-      tx.set(ref('cardapioMidiaContagem',storeId),{total:FieldValue.increment(uploaded.length)},{merge:true});
-      const versao=(old.versao||0)+1;
-      tx.set(ref('cardapios',storeId),{dados:m,versao,publicado:true,midiasPublicadas:ids,atualizadoEm:now(),publicadoEm:now()},{merge:true});
-      tx.set(ref('cardapiosPublicos',m.slug),{...M.projection(m,urls),estabelecimentoId:storeId,publicado:true,planoAtivo:true,gratuito:true,publicadoEm:now()});
-      audit(tx,'importacao-fotos-geradas','publicar_cardapio',storeId);
-      return {versao,slug:m.slug,produtos:m.produtos.length,comFoto,fotos:uploaded.length,capa:!!capa};
-    });
-    return res.json({ok:true,...result});
-  }catch(e){return res.status(500).json({erro:String(e.message||e)})}
-});
+Object.assign(exports,require("./orders.cjs")({db,ref,now,need,id,op,audit,readRates,routeMeters}));

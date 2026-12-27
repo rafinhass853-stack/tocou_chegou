@@ -149,3 +149,12 @@
 .catalog-registration .form-grid{gap:12px}
 @media(max-width:560px){.food-card:only-child{grid-column:1/-1;display:grid;grid-template-columns:36% minmax(0,1fr)}.food-card:only-child .food-photo{aspect-ratio:auto;height:100%;min-height:150px}.food-card:only-child .food-body{padding:13px}.food-card:only-child .food-prices{margin-top:8px}}
 @media(max-width:340px){.food-card:only-child{display:flex}.food-card:only-child .food-photo{aspect-ratio:1.5;height:auto;min-height:0}}
+
+.qty-controls{display:flex;align-items:center;gap:10px;margin-top:8px}
+.qty-controls button:not(.catalog-button){width:36px;height:36px;border-radius:10px;border:1px solid #ddd8ce;background:#fff;font-size:1.1rem;cursor:pointer}
+.cart-list{list-style:none;padding:0;display:grid;gap:10px}
+.cart-list li{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #eee6d9;padding-bottom:8px}
+.cart-totals{display:grid;gap:6px;background:#f7f3ec;border-radius:12px;padding:14px}
+.cart-totals span{display:flex;justify-content:space-between}
+.catalog-registration label{display:grid;gap:6px;font-weight:600}
+.catalog-registration textarea{border:1px solid #ded7ca;border-radius:9px;padding:10px 12px;width:100%}

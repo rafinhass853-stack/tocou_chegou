@@ -141,3 +141,20 @@ test('cardápio grátis: restaurante publica sem plano, clientes isolados e sald
   await f.cotarManual.run(ar({id:out.id,distanciaMetros:2000}));await f.confirmarEntrega.run(sr({id:out.id}));
   assert.equal((await db.doc('ofertas/'+out.id).get()).data().totalVolumes,5);
 });
+test('pedido público: carrinho, cliente salvo, taxa 2,99 e aceite da loja',async()=>{
+  const key='pedido-'+Date.now(),storeId=key+'-store',storeUid=key+'-user';
+  await db.doc('acessos/'+storeUid).set({papel:'estabelecimento',ativo:true,entidadeId:storeId});
+  await db.doc('estabelecimentos/'+storeId).set({nome:'Loja pedido',ativo:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:5000,financeiroRevisado:true});
+  await db.doc('cardapiosPublicos/'+key).set({nome:'Loja pedido',slug:key,estabelecimentoId:storeId,publicado:true,pagamentos:['pix','dinheiro'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
+  const data={slug:key,requestId:'pedido-req-001',itens:[{tipo:'produto',id:'produto-001',quantidade:2}],tipoEntrega:'retirada',cliente:{nome:'Cliente Completo',celular:'(16) 98888-7777'},formaPagamento:'pix',aceite:true};
+  const out=await f.criarPedidoPublico.run({data,rawRequest:{ip:'127.0.0.10'}});
+  assert.equal(out.totalCentavos,4000+299);
+  const again=await f.criarPedidoPublico.run({data,rawRequest:{ip:'127.0.0.10'}});assert.equal(again.id,out.id);
+  const p=(await db.doc('pedidos/'+out.id).get()).data();assert.equal(p.status,'novo');assert.equal(p.pagamentoDiretoRestaurante,true);
+  const fin=(await db.doc('pedidosFinanceiro/'+out.id).get()).data();assert.equal(fin.taxaPedidoCentavos,299);
+  const clientes=await db.collection('clientesCardapio').where('estabelecimentoId','==',storeId).get();assert.equal(clientes.size,1);assert.equal(clientes.docs[0].data().nome,'Cliente Completo');
+  await assert.rejects(f.criarPedidoPublico.run({data:{...data,requestId:'pedido-req-002',formaPagamento:'credito'},rawRequest:{ip:'127.0.0.10'}}),/pagamento/i);
+  const status=await f.consultarPedidoPublico.run({data:{slug:key,id:out.id,celular:'16988887777'}});assert.equal(status.status,'novo');
+  await f.atualizarPedido.run(req(storeUid,{id:out.id,status:'aceito'}));
+  assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'aceito');
+});

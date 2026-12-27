@@ -1,4 +1,4 @@
-export const paymentLabels={pix:'Pix',dinheiro:'Dinheiro',credito:'Cartão de crédito',debito:'Cartão de débito',vale_refeicao:'Vale-refeição'};
+export const paymentLabels={pix:'Pix (direto ao restaurante)',dinheiro:'Dinheiro na entrega/retirada',credito:'Cartão de crédito na entrega',debito:'Cartão de débito na entrega',vale_refeicao:'Vale-refeição',vale_alimentacao:'Vale-alimentação'};
 export const weekdays=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
 export const planActive=(plan,ms=Date.now())=>plan?.ativo===true&&plan.venceEm?.toMillis?.()>ms;
 export const planLabel=(p,ms=Date.now())=>planActive(p,ms)?'Ativo':p?.ativo===true?'Vencido':p?'Suspenso':'Não contratado';

@@ -34,3 +34,8 @@ test('promoções respeitam horário de São Paulo e vencimento no cliente',asyn
 test('validação de bytes rejeita MIME arbitrário e base64 inválido',()=>{
  a.throws(()=>M.imageData('PHN2Zy8+','image/svg+xml'));a.throws(()=>M.imageData('not!base64','image/jpeg'));
 });
+test('pedido usa preço do servidor e promoção ativa',()=>{
+ const menu={produtos:[{id:'produto-01',nome:'Prato',precoCentavos:2000}],combos:[],promocoes:[{id:'promo-0001',tipo:'produto',alvoId:'produto-01',precoCentavos:1500,ativo:true,dias:[]}]};
+ const r=M.orderItems(menu,[{tipo:'produto',id:'produto-01',quantidade:2,precoCentavos:1}]);
+ a.equal(r.subtotalCentavos,3000);a.throws(()=>M.orderItems(menu,[{tipo:'produto',id:'x',quantidade:1}]));
+});
