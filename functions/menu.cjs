@@ -71,7 +71,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     const path='cardapios/'+storeId+'/'+imageId+'.'+image.ext;
     await db.runTransaction(async tx=>{
       const s=(await tx.get(ref('estabelecimentos',storeId))).data(),count=(await tx.get(cr)).data()?.total||0;
-      activeStore(s);need(count<100,'Limite de 100 fotos. Remova imagens não utilizadas.','resource-exhausted');
+      activeStore(s);need(count<400,'Limite de 400 fotos. Remova imagens não utilizadas.','resource-exhausted');
       tx.set(cr,{total:FieldValue.increment(1)},{merge:true});tx.create(mr,{estado:'enviando',path,criadoEm:now()});
     });
     const file=bucket().file(path);
