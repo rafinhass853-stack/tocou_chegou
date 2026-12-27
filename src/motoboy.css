@@ -9,3 +9,4 @@
 .moto-tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:#fff;border-top:1px solid #E1E6ED;padding-bottom:env(safe-area-inset-bottom)}
 .moto-tabs button{flex:1;background:none;border:0;padding:16px 4px;font-size:14px;color:#607089}
 .moto-tabs button.active{color:#182339;font-weight:800;border-top:3px solid #F5C400}
+.moto-stop{display:grid;gap:7px;padding:10px 0;border-top:1px solid #edf0f4}.moto-stop .btn,.moto-card>a.btn{width:100%}

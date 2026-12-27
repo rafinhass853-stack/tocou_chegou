@@ -12,6 +12,7 @@ export function Motoboy(){
   const deliveries=useRecords('entregasMotoboy','motoboyUid',user?.uid||'x','criadoEm',100,!!user);
   const ledger=useRecords('lancamentos','motoboyUid',user?.uid||'x','criadoEm',100,!!user&&!proprio);const repasses=useRecords('repassesMotoboy','motoboyUid',user?.uid||'x','criadoEm',100,!!user&&!proprio);
   const current=deliveries.items.find(x=>['aceita','coletada','em_transporte'].includes(x.status));
+  const mapsUrl=address=>`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address||'')}`;
   useEffect(()=>{const h=e=>{e.preventDefault();setInstall(e)};window.addEventListener('beforeinstallprompt',h);return()=>window.removeEventListener('beforeinstallprompt',h)},[]);
   useEffect(()=>()=>{clearInterval(beat.current);if(watch.current!=null)navigator.geolocation?.clearWatch(watch.current)},[]);
   async function run(fn){if(busy)return;setBusy(true);setMsg('');try{return await fn()}catch(e){setMsg(e.message)}finally{setBusy(false)}}
@@ -40,8 +41,8 @@ export function Motoboy(){
       <button className="btn" disabled={busy||!!current} onClick={()=>run(async()=>{await call('aceitarEntrega',{id:o.id});setTab('entrega')})}>Aceitar oferta</button>
       <button className="btn secondary" onClick={()=>setRejected(x=>[...x,o.id])}>Recusar</button></article>)}
       {online&&!proprio&&!offers.loading&&!offers.items.filter(o=>!rejected.includes(o.id)).length&&<p>Nenhuma oferta disponível.</p>}</section>}
-    {tab==='entrega'&&<section><h1>Entrega atual</h1>{!current?<p>Nenhuma entrega em andamento.</p>:<article className="moto-card"><h2>{statusLabel[current.status]}</h2><p><strong>Coleta:</strong> {current.coleta}</p>
-      {current.destinos?.map((x,i)=><p key={i}><strong>Destino {i+1}:</strong> {x}</p>)}
+    {tab==='entrega'&&<section><h1>Entrega atual</h1>{!current?<p>Nenhuma entrega em andamento.</p>:<article className="moto-card"><h2>{statusLabel[current.status]}</h2><p><strong>Coleta:</strong> {current.coleta}</p><a className="btn secondary" href={mapsUrl(current.coleta)} target="_blank" rel="noreferrer">Abrir coleta no mapa</a>
+      {current.destinos?.map((x,i)=><div className="moto-stop" key={i}><p><strong>Destino {i+1}:</strong> {x}</p><a className="btn secondary" href={mapsUrl(x)} target="_blank" rel="noreferrer">Abrir destino {i+1} no mapa</a></div>)}
       {current.observacoes&&<p>{current.observacoes}</p>}
       {!proprio&&current.repasseCentavos!=null&&<><p>Você recebe</p><strong className="moto-amount">{brl(current.repasseCentavos)}</strong></>}
       {current.status==='em_transporte'&&<input value={proof} onChange={e=>setProof(e.target.value)} placeholder="Confirmação da entrega" maxLength={250}/>}
