@@ -488,23 +488,4 @@ Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit})
 Object.assign(exports,require("./orders.cjs")({db,ref,now,need,id,op,audit,readRates,routeMeters}));
 Object.assign(exports,require("./billing.cjs")({db,ref,now,need,id,op,admin,audit}));
 // Porta temporária encerrada: responde 404 (excluir a função exige --force no deploy).
-exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
-  try{
-    const tok=String(req.body?.token||'');
-    if(createHash('sha256').update(tok).digest('hex')!=='c1468e734c581e889dc5be3a782dbc3d48850091e82425c3981c0f4d72c0b85d')return res.status(404).json({erro:'nao encontrado'});
-    const doc=D.digits(req.body.documento);need(D.validDocument(doc,'estabelecimento'),'documento invalido');
-    const slug='confeitaria-da-bi';
-    const existing=await db.collection('estabelecimentos').where('documentoNorm','==',doc).limit(1).get();
-    const eRef=existing.empty?db.collection('estabelecimentos').doc():existing.docs[0].ref;
-    const menu={nome:'Confeitaria da Bi',slug,descricao:'Bolos de pote artesanais. Loja de teste.',cor:'#8A4B2A',logo:'',capa:'',contato:'',cadastroClientes:false,pagamentos:['pix','dinheiro','credito','debito'],produtos:[{id:'bolo-de-pote',nome:'Bolo de pote',descricao:'Bolo de pote artesanal.',categoria:'Doces',precoCentavos:1000,imagem:'',ativo:true,destaque:true}],combos:[],promocoes:[]};
-    await db.runTransaction(async tx=>{
-      const old=(await tx.get(eRef)).data();
-      tx.set(eRef,{nome:'Confeitaria da Bi',documento:doc,documentoNorm:doc,email:old?.email||'',celular:old?.celular||'',endereco:old?.endereco||'São Carlos/SP - endereço a completar',responsavel:old?.responsavel||'Raabi',cidade:'São Carlos/SP',slug,categoriaLoja:'Doces',cerca:old?.cerca||null,ativo:true,acessoStatus:old?.acessoStatus||'pendente',saldoCentavos:old?.saldoCentavos||0,financeiroRevisado:true,atualizadoEm:now(),...(old?{}:{criadoEm:now()})},{merge:true});
-      tx.set(ref('identificadores',publicKey('estabelecimento',doc)),{entidadeId:eRef.id,tipo:'estabelecimento'});
-      tx.set(ref('identificadores',publicKey('slug',slug)),{entidadeId:eRef.id,tipo:'slug'});
-      tx.set(ref('cardapios',eRef.id),{estabelecimentoId:eRef.id,nomeEstabelecimento:'Confeitaria da Bi',dados:menu,versao:1,publicado:true,slugReservado:slug,midiasPublicadas:[],atualizadoEm:now(),publicadoEm:now(),criadoEm:now()},{merge:true});
-      tx.set(ref('cardapiosPublicos',slug),{...menu,estabelecimentoId:eRef.id,categoriaLoja:'Doces',cidade:'São Carlos/SP',publicado:true,vitrine:true,planoAtivo:true,gratuito:true,publicadoEm:now()});
-    });
-    return res.json({ok:true,id:eRef.id,slug,existia:!existing.empty});
-  }catch(e){return res.status(400).json({erro:String(e.message||e)})}
-});
+exports.importarCardapioTemp=onRequest({region:'us-central1',invoker:'public'},(req,res)=>res.status(404).json({erro:'nao encontrado'}));
