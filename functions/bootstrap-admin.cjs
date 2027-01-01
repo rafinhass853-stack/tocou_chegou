@@ -3,6 +3,11 @@ const {initializeApp}=require('firebase-admin/app');
 const {getAuth}=require('firebase-admin/auth');
 const {getFirestore,FieldValue}=require('firebase-admin/firestore');
 const D=require('./domain.cjs');
+const {provisionAdmin}=require('./provision-admin.cjs');
+// Provisionamento único autorizado pelo Rafael em 2027-01-01: sócio Valter como ADM,
+// com acesso semelhante ao dele. O marcador interno garante que roda uma só vez:
+// se um dia o acesso dele for removido, deploys futuros NÃO reativam.
+const PROVISIONAMENTO_UNICO_VALTER={uid:'zeWlDfQL79WtSikV234uDhfmXW73',nome:'Valter',marcador:'interno/provisionAdminValterV1'};
 initializeApp({projectId:process.env.GCLOUD_PROJECT||'tocouchegou'});
 const auth=getAuth(),db=getFirestore();
 async function migrateRates(){
@@ -26,9 +31,18 @@ async function backfillVitrine(){
   }
   if(pending)await batch.commit();
 }
-async function main(){
-  await migrateRates();
-  await backfillVitrine();
+async function provisionValterOnce(){
+  const markerRef=db.doc(PROVISIONAMENTO_UNICO_VALTER.marcador);
+  if((await markerRef.get()).exists){console.log('Provisionamento único do Valter já executado; nada a fazer.');return}
+  // Guard recusando (outro papel, conta desativada/sem e-mail) lança erro e o deploy
+  // falha de forma visível, em vez de anunciar ativação que não houve.
+  const result=await provisionAdmin({auth,db,uid:PROVISIONAMENTO_UNICO_VALTER.uid,nome:PROVISIONAMENTO_UNICO_VALTER.nome,actor:'bootstrap:provisionamento-unico-valter',serverTimestamp:()=>FieldValue.serverTimestamp()});
+  // Marcador só depois do sucesso confirmado (acesso adm ativo + claim verificados).
+  try{await markerRef.create({uid:PROVISIONAMENTO_UNICO_VALTER.uid,acao:result.action,criadoEm:FieldValue.serverTimestamp()})}
+  catch(e){const current=await markerRef.get();if(!current.exists||current.data().uid!==PROVISIONAMENTO_UNICO_VALTER.uid)throw e}
+  console.log('Valter provisionado como ADM ('+result.action+'). Ele deve sair e entrar de novo em tocouchegou.web.app/portalsecretoadm.');
+}
+async function ensureMainAdmin(){
   const markerRef=db.doc('interno/bootstrapAdminV2'),marker=await markerRef.get();
   const email=process.env.BOOTSTRAP_ADMIN_EMAIL;
   let user;
@@ -50,5 +64,11 @@ async function main(){
   await auth.setCustomUserClaims(user.uid,{...user.customClaims,admin:true});
   await markerRef.create({uid:user.uid,criadoEm:FieldValue.serverTimestamp()});
   console.log('Administrador existente provisionado. Faça novo login para renovar o token.');
+}
+async function main(){
+  await migrateRates();
+  await backfillVitrine();
+  await ensureMainAdmin();
+  await provisionValterOnce();
 }
 main().catch(e=>{console.error('Bootstrap administrativo interrompido:',e.message);process.exitCode=1});
