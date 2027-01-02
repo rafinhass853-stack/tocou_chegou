@@ -10,7 +10,7 @@ test('server enforces quotation, reserve, concurrent acceptance, transition and 
   await set('acessos',shopUid,{papel:'estabelecimento',ativo:true,entidadeId:store});
   await set('acessos',adminUid,{papel:'adm',ativo:true});
   await set('estabelecimentos',store,{nome:'Teste',endereco:'Rua Teste, 123',cidade:'Teste/SP',ativo:true,financeiroRevisado:true,saldoCentavos:5000,mpConectado:true});
-  for(const uid of couriers){await set('acessos',uid,{papel:'motoboy',ativo:true,entidadeId:uid});await set('motoboys',uid,{ativo:true,elegibilidadeVerificada:true,cpf:'52998224725',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23',pix:uid+'@example.com',anexos:{fotoPerfil:{estado:'recebido'},habilitacao:{estado:'recebido'},comprovanteEndereco:{estado:'recebido'},documentoVeiculo:{estado:'recebido'}}});await set('presencas',uid,{online:true,atualizadoEm:Timestamp.now(),expiraEm:Timestamp.fromMillis(Date.now()+120000)})}
+  for(const uid of couriers){await set('acessos',uid,{papel:'motoboy',ativo:true,entidadeId:uid});await set('motoboys',uid,{ativo:true,elegibilidadeVerificada:true,cpf:'12345678909',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23',pix:uid+'@example.com',anexos:{fotoPerfil:{estado:'recebido'},habilitacao:{estado:'recebido'},comprovanteEndereco:{estado:'recebido'},documentoVeiculo:{estado:'recebido'}}});await set('presencas',uid,{online:true,atualizadoEm:Timestamp.now(),expiraEm:Timestamp.fromMillis(Date.now()+120000)})}
   const created=await f.solicitarEntrega.run(req(shopUid,{requestId:'test-request-01',destinos:['Rua Teste, 321']}));
   assert.equal(created.status,'cotacao_pendente');
   await assert.rejects(f.cotarManual.run(req(shopUid,{id:created.id,distanciaMetros:1000})));
@@ -267,7 +267,7 @@ test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1
   assert.equal(m.celularNorm,'5516988882222');assert.equal(m.cpf,'39053344705');assert.equal(m.placa,'ABC1D23');assert.equal(m.email,'');assert.equal(m.acessoLogin,'telefone');
   const {getAuth}=require('firebase-admin/auth'),D=require('./domain.cjs');
   assert.equal((await getAuth().getUser(m.authUid)).email,D.courierLoginEmail('16988882222'));
-  await assert.rejects(f.cadastrarMotoboyProprio.run(req(storeUid,{nome:'Outro',celular:'+5516988882222',senha:'senha-forte-456'})),/telefone/);
+  await assert.rejects(f.cadastrarMotoboyProprio.run(req(storeUid,{nome:'Outro',celular:'+5516988882222',cpf:'987.654.321-00',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23',elegibilidadeVerificada:true,senha:'senha-forte-456'})),/telefone/);
   const mReq=d=>req(m.authUid,d,false,D.courierLoginEmail('16988882222'));
   await f.avancarEntrega.run(mReq({id:atrib.id,status:'coletada'}));
   await f.avancarEntrega.run(mReq({id:atrib.id,status:'em_transporte'}));
