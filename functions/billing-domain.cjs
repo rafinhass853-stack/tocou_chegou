@@ -61,4 +61,53 @@ function mpWebhookSignatureValid(secret,signatureHeader,requestId,dataId,nowMs=D
   const expected=createHmac('sha256',secret).update('id:'+dataId+';request-id:'+requestId+';ts:'+parts.ts+';').digest('hex');
   return parts.v1.length===expected.length&&timingSafeEqual(Buffer.from(parts.v1),Buffer.from(expected));
 }
-module.exports={defaultGateway,gatewayValid,platformFeeCents,grossUp,periodKey,mpOrderBody,mpPixOrderBody,mpPixData,mpOrderPaid,recargaValida,pixKeyType,mpPayoutBody,mpWebhookSignatureValid};
+
+// Reserva de cobrança POR PEDIDO (não só por método): decide se uma nova
+// tentativa pode nascer. `existentes` = docs pagamentosOnline do pedido por
+// método. Cobrança pendente/criando/incerta de OUTRO método bloqueia nova
+// cobrança pagável simultânea; pago bloqueia tudo; expirada/erro liberam,
+// mas tentativa ambígua (incerto/erro) reaproveita a mesma chave de
+// idempotência (mesma tentativa) p/ o gateway deduplicar.
+const PAYMENT_METHODS=['pix_online','debito_online','cartao_online'];
+function paymentClaimDecision(existentes,metodo,nowMs=Date.now()){
+  const by=existentes||{};
+  for(const m of PAYMENT_METHODS){const e=by[m];if(e?.status==='pago')return {acao:'ja_pago'};}
+  const atual=by[metodo]||null;
+  const expirado=e=>e?.expiraEmMs!=null&&e.expiraEmMs<=nowMs;
+  for(const m of PAYMENT_METHODS){
+    if(m===metodo)continue;const e=by[m];if(!e)continue;
+    if(e.status==='pendente'&&!expirado(e))return {acao:'bloquear_outro_metodo',metodoAtivo:m};
+    if((e.status==='criando'||e.status==='incerto')&&(e.criadoEmMs||0)>nowMs-600000)return {acao:'bloquear_outro_metodo',metodoAtivo:m};
+  }
+  if(atual?.status==='pendente'&&atual.invoiceUrl&&!expirado(atual)&&!(metodo==='pix_online'&&!atual.pixCopiaCola))return {acao:'reutilizar',existente:atual};
+  if((atual?.status==='criando'||atual?.status==='incerto')&&(atual.criadoEmMs||0)>nowMs-600000)return {acao:'aguardar'};
+  const reaproveita=atual&&(atual.status==='erro'||atual.status==='incerto');
+  return {acao:'criar',tentativa:reaproveita?(atual.tentativa||1):((atual?.tentativa||0)+1),substituir:atual?.status==='pendente'?atual:null};
+}
+// Resultado financeiro de um payment MP relido na API (webhook): só
+// approved confirma; refunded/charged_back/in_mediation viram estados
+// próprios — nunca "pago" nem reembolso concluído sem confirmação.
+function mpPaymentOutcome(status){
+  if(status==='approved')return 'pago';
+  if(status==='refunded')return 'reembolsado';
+  if(status==='charged_back')return 'contestado';
+  if(status==='in_mediation')return 'em_mediacao';
+  if(status==='cancelled'||status==='rejected')return 'cancelado_gateway';
+  return null;
+}
+// Payout: requisição aceita != liquidado. Só vira pago/falho com status
+// final do provedor conferindo referência e valor; o resto é conservador.
+function payoutOutcome(data,esperado){
+  if(!data||typeof data!=='object')return null;
+  const ref=String(data.external_reference||data.transactions?.[0]?.external_reference||'');
+  if(esperado?.referencia&&ref&&ref!==esperado.referencia)return null;
+  const valor=data.amount?.value??data.transactions?.[0]?.amount?.value;
+  if(esperado?.valorCentavos!=null&&valor!=null&&Math.round(Number(valor)*100)!==esperado.valorCentavos)return null;
+  const st=String(data.status||data.transactions?.[0]?.status||'').toLowerCase();
+  if(['processed','paid','completed','accredited','approved'].includes(st))return 'pago';
+  if(['rejected','failed','cancelled','canceled','error'].includes(st))return 'falho';
+  return null;
+}
+// Fan-out push em lotes dos provedores (FCM multicast <=500, Expo <=100).
+function chunk(list,size){const out=[];for(let i=0;i<list.length;i+=size)out.push(list.slice(i,i+size));return out}
+module.exports={PAYMENT_METHODS,paymentClaimDecision,mpPaymentOutcome,payoutOutcome,chunk,defaultGateway,gatewayValid,platformFeeCents,grossUp,periodKey,mpOrderBody,mpPixOrderBody,mpPixData,mpOrderPaid,recargaValida,pixKeyType,mpPayoutBody,mpWebhookSignatureValid};

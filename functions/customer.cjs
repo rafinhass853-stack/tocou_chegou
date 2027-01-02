@@ -152,6 +152,10 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     need(!cpf||(cpf.length===11&&D.validDocument(cpf)),'CPF inválido.');
     need(D.validPassword(d.senha),'Defina uma senha de 10 a 128 caracteres.');
     need(d.aceite===true,'Confirme o cadastro.');
+    // Rate limit transacional por IP e identificadores hasheados (sem
+    // gravar celular/CPF no contador): abuso/enumeração sem travar o fluxo
+    // legítimo. Concorrência de unicidade segue na reserva transacional.
+    await rateLimit(['cadastro-cliente-ip:'+ipDe(request),'cadastro-cliente-cel:'+M.hash(celular),...(cpf?['cadastro-cliente-cpf:'+M.hash(cpf)]:[])],[20,5,...(cpf?[5]:[])]);
     const [byPhone,byCpf]=await Promise.all([findByPhone(celular),cpf?findByCpf(cpf):null]);
     need(!(byPhone&&byCpf&&byPhone.uid!==byCpf.uid),'Este celular e este CPF pertencem a contas diferentes. Entre com um deles e confira seu cadastro.','failed-precondition');
     need(!byPhone&&!byCpf,'Este celular ou CPF já tem conta. Faça login com ele.','already-exists');

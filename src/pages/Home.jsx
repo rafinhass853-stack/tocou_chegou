@@ -22,7 +22,7 @@ const RULES=[
 ];
 export function storeCategory(menu){
   if(menu.categoriaLoja)return menu.categoriaLoja;
-  const hay=norm([menu.nome,menu.descricao,...(menu.produtos||[]).map(p=>p.categoria)].join(' '));
+  const hay=norm([menu.nome,menu.descricao,...(menu.resumoVitrine?.categoriasProdutos||(menu.produtos||[]).map(p=>p.categoria))].join(' '));
   const name=norm(menu.nome);
   for(const [label,,re] of RULES)if(re.test(name))return label;
   for(const [label,,re] of RULES)if(re.test(hay))return label;
@@ -54,12 +54,12 @@ export function Home(){
   const [search,setSearch]=useState(''),[cat,setCat]=useState('Todas'),[city,setCity]=useState('Todas as cidades'),[sort,setSort]=useState('relevancia'),[soPromo,setSoPromo]=useState(false);
   useEffect(()=>{document.title='Tocou, Chegou · Delivery';return()=>{document.title='Tocou, Chegou'}},[]);
   const stores=useMemo(()=>items.filter(m=>m.producaoAtiva===true)
-    .map(m=>({...m,categoria:storeCategory(m),cidadeLoja:storeCity(m),total:(m.produtos||[]).length,temPromo:(m.promocoes||[]).some(x=>promotionActive(x))}))
+    .map(m=>({...m,categoria:storeCategory(m),cidadeLoja:storeCity(m),total:m.resumoVitrine?.totalProdutos??(m.produtos||[]).length,temPromo:(m.promocoes||[]).some(x=>promotionActive(x))}))
     .sort((a,b)=>b.total-a.total||a.nome.localeCompare(b.nome,'pt-BR')),[items]);
   const cats=useMemo(()=>['Todas',...[...new Set(stores.map(s=>s.categoria))].sort((a,b)=>a.localeCompare(b,'pt-BR'))],[stores]);
   const cities=useMemo(()=>{const counts={};for(const s of stores)counts[s.cidadeLoja]=(counts[s.cidadeLoja]||0)+1;return ['Todas as cidades',...Object.keys(counts).sort((a,b)=>counts[b]-counts[a]||a.localeCompare(b,'pt-BR'))].map(c=>({label:c,total:c==='Todas as cidades'?stores.length:counts[c]}))},[stores]);
   const q=norm(search);
-  const shown=sortStores(stores.filter(s=>(city==='Todas as cidades'||s.cidadeLoja===city)&&(cat==='Todas'||s.categoria===cat)&&(!soPromo||s.temPromo)&&(!q||norm([s.nome,s.categoria,s.cidadeLoja,s.descricao,...(s.produtos||[]).map(p=>p.nome+' '+p.categoria)].join(' ')).includes(q))),sort);
+  const shown=sortStores(stores.filter(s=>(city==='Todas as cidades'||s.cidadeLoja===city)&&(cat==='Todas'||s.categoria===cat)&&(!soPromo||s.temPromo)&&(!q||norm([s.nome,s.categoria,s.cidadeLoja,s.descricao,s.resumoVitrine?.buscaProdutos||(s.produtos||[]).map(p=>p.nome+' '+p.categoria).join(' ')].join(' ')).includes(q))),sort);
   return <main className="home">
     <header className="home-hero">
       <div className="home-top"><span className="home-brand"><Logo/></span><Link className="catalog-button compact" to="/cliente">Minha conta</Link></div>

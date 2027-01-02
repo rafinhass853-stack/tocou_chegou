@@ -322,3 +322,51 @@ conteúdo anterior dos arquivos do lote (ou revert no GitHub) e aguardar
 deploy verde. Dados históricos nunca foram apagados/migrados nas fases;
 regras/Functions voltam junto com o código do lote. Financeiro em
 produção não muda sem autorização expressa do Rafael.
+
+## Rodada segurança/integridade (2027-01-02, LOCAL, sem deploy/push)
+
+Correções com teste de regressão (unitário e/ou integração emulador):
+1. Cobrança por pedido: reserva transacional lê os 3 métodos; outro método
+   pendente/criando/incerto bloqueia cobrança pagável simultânea. Timeout
+   ambíguo vira `incerto` (bloqueia 10 min) e retry reaproveita a mesma
+   chave de idempotência/tentativa — sem segunda cobrança automática.
+2. Reembolso: cancelar/recusar pedido pago cria `reembolsos/{pedidoId}`
+   `solicitado` + `pagamentoOnline.status='reembolso_solicitado'` (nunca
+   concluído). Webhook MP relê o payment: refunded/charged_back/in_mediation
+   viram `reembolsado/contestado/em_mediacao` idempotentes. NÃO há chamada
+   de reembolso à API MP (exige validação/sandbox e regra loja x plataforma).
+3. Payouts: `enviado/incerto` não reenvia; processar consulta
+   GET /v1/payouts/:id e só marca pago/falho com status final +
+   referência/valor conferidos. Timeout vira `incerto`. Sem liberação
+   comercial MP, segue pendente (conservador).
+4. PIN: loja/ADM concluir entrega com PIN exige PIN correto (ausente/errado
+   rejeita); retirada é fluxo distinto sem PIN de entrega; override só ADM
+   explícito com motivo e auditoria.
+5. `cancelarEntrega` libera `entregaAtualId` do entregador (plataforma e
+   próprio) na mesma transação, com ou sem saldo reservado.
+6. Expo: login telefone+senha igual ao PWA (hash derivado via expo-crypto,
+   migração de conta antiga via prepararLoginMotoboy); sem e-mail interno
+   digitado/exibido. Validação em dispositivo físico pendente.
+7. Push mobile: token Expo registrado com `tipo:'expo'` (antes caía no
+   ramo FCM do pushTo); placeholder EAS projectId continua bloqueando
+   registro — push NÃO declarado funcionando sem projectId real + teste
+   em aparelho. Web: VAPID configurado pelo responsável (workflow/secret
+   fora deste lote); sem chave no build, aviso claro permanece.
+8. Cadastro público de cliente: rate limit transacional IP (20/h) +
+   celular/CPF hasheados (5/h). `verificarAcessoCliente` já tinha limite
+   (60 IP/20 id por hora) e devolve loginEmail derivado — necessário ao
+   login fácil aprovado; exposição residual documentada (App Check/OTP
+   são o próximo degrau, rollout gradual).
+9. Polling: cliente com backoff (5s→30s, erro dobra até 60s + aviso);
+   backend de consulta 600/loja e 180/IP por hora (exige id+celular).
+10. Pedido: requestId estável por assinatura do carrinho em sessionStorage
+    até sucesso — retry/timeout não duplica (servidor já era idempotente).
+11. Gargalos: painel MP e presenças com limit; projeção publica
+    `resumoVitrine` (total/categorias/busca) e a vitrine usa o resumo com
+    fallback. Coleção enxuta separada exige migração/regras — não feita.
+    Restam `.get()` por filtro em fechamento/overdue/bootstrap (lotes ADM).
+12. Presença: heartbeat já tinha throttle servidor 10s/expiração 2 min;
+    fan-out push em lotes FCM 500/Expo 100 com log de falhas sem token.
+13. Dependências: audits registrados no relatório da rodada; sem
+    `audit fix --force`, sem majors em massa. Única adição: expo-crypto
+    ~15.0.8 (SDK 54) p/ hash do login por telefone no Expo.

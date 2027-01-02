@@ -88,18 +88,19 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     const parteLoja=p.totalCentavos-taxaPlataforma; // produtos + líquido motoboy
     const {totalCentavos,taxaGatewayCentavos}=B.grossUp(p.totalCentavos,d.metodo,g);
     const payRef=ref('pagamentosOnline',pRef.id+'_'+d.metodo);
-    // Reserva atômica: cliques simultâneos não geram duas cobranças no gateway.
+    // Reserva atômica POR PEDIDO: métodos diferentes não mantêm cobranças
+    // pagáveis simultâneas; cliques simultâneos não geram duas no gateway.
     const claim=await db.runTransaction(async tx=>{
-      const existing=(await tx.get(payRef)).data();
-      if(existing?.status==='pago')need(false,'Este pedido já foi pago.','failed-precondition');
-      const expirado=existing?.expiraEm?.toMillis&&existing.expiraEm.toMillis()<=Date.now();
-      // Pix pendente antigo sem QR (checkout manual) ou expirado é substituído
-      // por cobrança Pix automática com QR; a antiga é cancelada no MP antes.
-      const semQr=d.metodo==='pix_online'&&g.gateway==='mercadopago'&&!existing?.pixCopiaCola;
-      if(existing?.invoiceUrl&&existing.status==='pendente'&&!expirado&&!semQr)return {existing};
-      if(existing?.status==='criando'&&(existing.criadoEm?.toMillis?.()||0)>Date.now()-600000)need(false,'Pagamento em criação. Aguarde alguns segundos.','aborted');
-      tx.set(payRef,{pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,estabelecimentoNome:store.nome||'',metodo:d.metodo,gateway:g.gateway,totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'criando',tentativa:(existing?.tentativa||0)+1,criadoEm:now(),atualizadoEm:now()});
-      return {substituir:existing?.status==='pendente'?existing:null,tentativa:(existing?.tentativa||0)+1};
+      const refs=B.PAYMENT_METHODS.map(m=>ref('pagamentosOnline',pRef.id+'_'+m));
+      const snaps=await tx.getAll(...refs);
+      const existentes={};snaps.forEach((snap,i)=>{if(snap.exists){const v=snap.data();existentes[B.PAYMENT_METHODS[i]]={...v,expiraEmMs:v.expiraEm?.toMillis?.()??null,criadoEmMs:v.criadoEm?.toMillis?.()||0}}});
+      const decisao=B.paymentClaimDecision(existentes,d.metodo);
+      if(decisao.acao==='ja_pago')need(false,'Este pedido já foi pago.','failed-precondition');
+      if(decisao.acao==='bloquear_outro_metodo')need(false,'Já existe uma cobrança aguardando pagamento neste pedido. Conclua ou aguarde expirar antes de trocar a forma de pagamento.','failed-precondition');
+      if(decisao.acao==='aguardar')need(false,'Pagamento em criação ou confirmação. Aguarde alguns segundos.','aborted');
+      if(decisao.acao==='reutilizar')return {existing:decisao.existente};
+      tx.set(payRef,{pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,estabelecimentoNome:store.nome||'',metodo:d.metodo,gateway:g.gateway,totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'criando',tentativa:decisao.tentativa,criadoEm:now(),atualizadoEm:now()});
+      return {substituir:decisao.substituir,tentativa:decisao.tentativa};
     });
     if(claim.existing)return {ok:true,invoiceUrl:claim.existing.invoiceUrl,pixCopiaCola:claim.existing.pixCopiaCola||'',pixQrBase64:claim.existing.pixQrBase64||'',statusPagamento:'aguardando',expiraEm:claim.existing.expiraEm?.toMillis?.()||null,totalCentavos:claim.existing.totalCentavos,taxaGatewayCentavos:claim.existing.taxaGatewayCentavos};
     try{
@@ -126,7 +127,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
         return {ok:true,invoiceUrl:order.checkout_url,statusPagamento:'aguardando',totalCentavos,taxaGatewayCentavos};
       }
       need(false,'Pagamento online é somente pelo Mercado Pago.','failed-precondition');
-    }catch(ex){await payRef.set({status:'erro',atualizadoEm:now()},{merge:true}).catch(()=>{});throw ex}
+    }catch(ex){const ambiguo=!(ex instanceof HttpsError)||ex.code==='failed-precondition'&&/recusou|não gerou/.test(ex.message||'');await payRef.set({status:ambiguo?'incerto':'erro',atualizadoEm:now()},{merge:true}).catch(()=>{});throw ex}
   });
   const webhookAsaas=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
     try{
@@ -234,7 +235,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       const data=await mp('/v1/payments/search?sort=date_created&criteria=desc&range=date_created&begin_date='+encodeURIComponent(begin)+'&end_date='+encodeURIComponent(new Date().toISOString())+'&limit=100&offset=0',null,cred.mpAccessToken);
       // A conta conectada pode ter movimentação pessoal: só entra pagamento
       // cuja referência é um pedido real da plataforma desta loja.
-      const paysSnap=await db.collection('pagamentosOnline').where('estabelecimentoId','==',storeId).get();
+      const paysSnap=await db.collection('pagamentosOnline').where('estabelecimentoId','==',storeId).limit(500).get();
       const pedidoIds=new Set(paysSnap.docs.map(x=>x.data().pedidoId).filter(Boolean));
       rows=MP.onlyPlatformRows((data.results||[]).map(MP.paymentRow),pedidoIds);total=rows.length;
     }catch(_){pagamentosErro='A API de pagamentos do Mercado Pago não respondeu agora. Tente atualizar em instantes.'}
@@ -310,7 +311,26 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
         if(order.external_reference!==pedidoId||!B.mpOrderPaid(order,totalEsperado))return res.json({ok:true,ignorado:true});
       }else{
         const payment=await mp('/v1/payments/'+encodeURIComponent(dataId),null);
-        if(payment.status!=='approved'||!D.validId(payment.external_reference))return res.json({ok:true,ignorado:true});
+        if(!D.validId(payment.external_reference))return res.json({ok:true,ignorado:true});
+        const outcome=B.mpPaymentOutcome(payment.status);
+        if(outcome&&outcome!=='pago'){
+          // Estorno/chargeback/medição relidos na API: estado próprio,
+          // idempotente, sem declarar reembolso além da confirmação do MP.
+          const pRef2=ref('pedidos',payment.external_reference);let registrado=false;
+          await db.runTransaction(async tx=>{
+            const p=(await tx.get(pRef2)).data();if(!p)return;
+            const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef2.id));
+            const match=pays.docs.find(x=>x.data().gateway==='mercadopago'&&x.data().totalCentavos===Math.round(Number(payment.transaction_amount)*100));
+            if(!match||match.data().status===outcome)return;
+            tx.update(match.ref,{status:outcome,gatewayStatus:payment.status,webhookStatus:'confirmado',webhookEm:Timestamp.now(),atualizadoEm:now()});
+            tx.update(pRef2,{pagamentoOnline:{...(p.pagamentoOnline||{}),status:outcome},atualizadoEm:now()});
+            tx.set(ref('reembolsos',pRef2.id),{pedidoId:pRef2.id,estabelecimentoId:p.estabelecimentoId,status:outcome==='reembolsado'?'confirmado':outcome,gatewayId:String(dataId),atualizadoEm:now()},{merge:true});
+            registrado=true;
+          });
+          await logWebhook('mercadopago',tipo||acao,dataId,payment.external_reference,registrado?outcome:'ignorado');
+          return res.json({ok:true});
+        }
+        if(payment.status!=='approved')return res.json({ok:true,ignorado:true});
         pedidoId=payment.external_reference;totalEsperado=Math.round(Number(payment.transaction_amount)*100);coletorId=String(payment.collector_id||'');
       }
       const pRef=ref('pedidos',pedidoId);let confirmado=null;
@@ -332,7 +352,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
   });
   const registrarTokenPush=op(['motoboy','motoboy_proprio'],async(a,d)=>{
     const token=D.clean(d.token,300);need(/^ExponentPushToken\[.+\]$/.test(token)||/^ExpoPushToken\[.+\]$/.test(token),'Token de notificação inválido.');
-    await ref('pushTokens',a.uid).set({motoboyId:a.entidadeId,token,atualizadoEm:now()},{merge:true});
+    await ref('pushTokens',a.uid).set({motoboyId:a.entidadeId,token,tipo:'expo',atualizadoEm:now()},{merge:true}); // tipo explícito: pushTo separa FCM x Expo
     return {ok:true};
   });
 
@@ -374,11 +394,29 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
   // repasse fica pendente registrado, nunca marcado pago sem confirmação.
   async function tentarRepasse(repRef){
     const claim=await db.runTransaction(async tx=>{
-      const r=(await tx.get(repRef)).data();if(!r||r.status==='pago')return null;
+      const r=(await tx.get(repRef)).data();if(!r||r.status==='pago'||r.status==='falho')return null;
+      if(r.status==='enviado'||r.status==='incerto')return {confirmar:r};
       if(r.status==='processando'&&(r.tentativaEm?.toMillis?.()||0)>Date.now()-600000)return null;
       tx.update(repRef,{status:'processando',tentativaEm:now(),atualizadoEm:now()});return r;
     });
     if(!claim)return {ok:true,ignorado:true};
+    if(claim.confirmar){
+      // Já enviado/ambíguo: NÃO reenvia. Consulta o provedor e só marca
+      // pago/falho com status final + referência/valor conferidos.
+      const r=claim.confirmar;
+      if(!r.gatewayId)return {ok:true,status:r.status,motivo:'aguardando_confirmacao_payout_mp'};
+      let fonteToken2=mpAccessToken.value();
+      if(r.fontePagamento==='mercado_pago_loja'){const cred=(await ref('pagamentosCredenciaisLoja',r.estabelecimentoId).get()).data();fonteToken2=cred?.mpAccessToken||''}
+      if(process.env.MP_PAYOUTS_ATIVO!=='1'||!fonteToken2)return {ok:true,status:r.status,motivo:'aguardando_confirmacao_payout_mp'};
+      try{
+        const resp=await fetch('https://api.mercadopago.com/v1/payouts/'+encodeURIComponent(r.gatewayId),{headers:{Authorization:'Bearer '+fonteToken2},signal:AbortSignal.timeout(15000)});
+        const data=await resp.json().catch(()=>({}));
+        const outcome=resp.ok?B.payoutOutcome(data,{referencia:('repasse-'+repRef.id).slice(0,50),valorCentavos:r.valorCentavos}):null;
+        if(outcome==='pago')await repRef.update({status:'pago',pagoEm:now(),confirmacaoProvedorEm:now(),atualizadoEm:now()});
+        else if(outcome==='falho')await repRef.update({status:'falho',motivo:'payout_recusado_mp',atualizadoEm:now()});
+        return {ok:true,status:outcome||r.status};
+      }catch(_){return {ok:true,status:r.status,motivo:'aguardando_confirmacao_payout_mp'}}
+    }
     // Fonte: conta MP da loja (token OAuth dela) quando o repasse nasceu
     // sem saldo prévio; legado usa a conta da plataforma. Payouts em
     // produção exige liberação comercial + assinatura do MP: sem isso,
@@ -399,8 +437,11 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       await repRef.update({status:'enviado',gatewayId:String(data.id||''),enviadoEm:now(),atualizadoEm:now()});
       return {ok:true,status:'enviado'};
     }catch(ex){
-      await repRef.update({status:'pendente',motivo:'falha_payout_mp',atualizadoEm:now()}).catch(()=>{});
-      return {ok:false,status:'pendente'};
+      // Timeout/resposta ambígua pode ter criado o payout: estado incerto
+      // bloqueia reenvio até consulta ao provedor (idempotência reaproveitada).
+      const ambiguo=!(ex instanceof HttpsError);
+      await repRef.update({status:ambiguo?'incerto':'pendente',motivo:ambiguo?'aguardando_confirmacao_payout_mp':'falha_payout_mp',atualizadoEm:now()}).catch(()=>{});
+      return {ok:false,status:ambiguo?'incerto':'pendente'};
     }
   }
   const processarRepasseMotoboy=admin(async(a,d)=>{

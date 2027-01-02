@@ -102,7 +102,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
   });
   const consultarPedidoPublico=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{},celular=checked(()=>M.normalizeContact('telefone',d.celular));
-    await rateLimit('consulta:'+checked(()=>M.slug(d.slug)),String(request.rawRequest?.ip||'desconhecido').slice(0,100),[120,20]);
+    await rateLimit('consulta:'+checked(()=>M.slug(d.slug)),String(request.rawRequest?.ip||'desconhecido').slice(0,100),[600,180]); // polling legítimo (Pix/tracking c/ backoff no cliente) cabe; exige id+celular, enumeração segue limitada
     const p=(await ref('pedidos',id(d.id)).get()).data();
     need(p&&p.slug===checked(()=>M.slug(d.slug))&&p.cliente?.celular===celular,'Pedido não encontrado para este celular.','not-found');
     const etapas=['novo','aceito','preparando','pronto','saiu_para_entrega','entregue'];
@@ -130,7 +130,19 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
       const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),charge=await tx.get(cRef);
       if(d.status==='aceito'&&!charge.exists){const fin=(await tx.get(ref('pedidosFinanceiro',pRef.id))).data()||{};const taxaPedido=p.taxaPedidoCentavos||299,taxaEntrega=fin.taxaEntregaPlataformaCentavos||0;tx.create(cRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome||'',pedidoId:pRef.id,tipo:'pedido',taxaPedidoCentavos:taxaPedido,taxaEntregaPlataformaCentavos:taxaEntrega,totalCentavos:B.platformFeeCents(taxaPedido,taxaEntrega),periodo:B.periodKey(),status:p.pagamentoOnline?.status==='pago'?'paga_gateway':'aberta',criadoEm:now(),atualizadoEm:now()})}
       if(['cancelado','recusado'].includes(d.status)&&charge.exists&&charge.data().status==='aberta')tx.update(cRef,{status:'cancelada',atualizadoEm:now()});
-      if(d.status==='entregue'&&p.codigoEntrega&&d.codigoEntrega&&String(d.codigoEntrega)!==String(p.codigoEntrega))need(false,'PIN de entrega incorreto.','permission-denied');tx.update(pRef,{status:d.status,statusEm:now(),...(d.entregaId?{entregaId:d.entregaId}:{}),eventos:FieldValue.arrayUnion(evento(d.status)),atualizadoEm:now()});
+      // Cancelar pedido PAGO não conclui reembolso: nasce solicitação
+      // idempotente; só webhook/consulta MP confirma (billing.cjs).
+      let reembolsoSolicitado=false;
+      if(['cancelado','recusado'].includes(d.status)&&p.pagamentoOnline?.status==='pago'){reembolsoSolicitado=true;tx.set(ref('reembolsos',pRef.id),{pedidoId:pRef.id,estabelecimentoId:storeId,status:'solicitado',solicitadoPor:a.uid,solicitadoEm:now(),atualizadoEm:now()},{merge:true})}
+      // PIN obrigatório p/ concluir ENTREGA com PIN (ausente ou errado
+      // rejeita). Retirada é fluxo distinto: loja confirma a retirada sem
+      // PIN de entrega. Override só ADM, explícito e auditado.
+      if(d.status==='entregue'&&p.tipoEntrega!=='retirada'&&p.codigoEntrega){
+        const pinOk=String(d.codigoEntrega||'')===String(p.codigoEntrega);
+        const override=a.papel==='adm'&&d.overridePin===true&&D.clean(d.motivoOverride,200).length>=3;
+        need(pinOk||override,'Informe o PIN de entrega correto do cliente.','permission-denied');
+        if(override&&!pinOk)audit(tx,a.uid,'override_pin_entrega',pRef.id);
+      }tx.update(pRef,{status:d.status,statusEm:now(),...(reembolsoSolicitado?{pagamentoOnline:{...(p.pagamentoOnline||{}),status:'reembolso_solicitado'}}:{}),...(d.entregaId?{entregaId:d.entregaId}:{}),eventos:FieldValue.arrayUnion(evento(d.status)),atualizadoEm:now()});
       audit(tx,a.uid,'pedido_'+d.status,pRef.id);return {ok:true,status:d.status,clienteUid:p.clienteUid||null};
     }).then(r=>{if(pushTo&&r.clienteUid)pushTo([r.clienteUid],'Seu pedido atualizou','Status: '+r.status,'/cliente');return {ok:true,status:r.status}});
   });

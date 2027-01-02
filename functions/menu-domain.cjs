@@ -77,7 +77,8 @@ function projection(m,urls){
   const combos=m.combos.filter(c=>c.ativo&&c.componentes.every(x=>productMap.has(x.produtoId))).map(({imagem,ativo,componentes,...c})=>({...c,imagemUrl:image(imagem),componentes:componentes.map(x=>({nome:productMap.get(x.produtoId).nome,quantidade:x.quantidade}))}));
   const comboIds=new Set(combos.map(c=>c.id));
   const promocoes=m.promocoes.filter(p=>p.ativo&&(p.tipo==='produto'?productMap.has(p.alvoId):comboIds.has(p.alvoId))).map(({ativo,...p})=>p);
-  return {nome:m.nome,slug:m.slug,descricao:m.descricao,cor:m.cor,logoUrl:image(m.logo),capaUrl:image(m.capa),contato:m.contato,cadastroClientes:m.cadastroClientes,pagamentos:m.pagamentos,produtos,combos,promocoes,horario:m.horario||{pausado:false,dias:[]},tempoPreparoMinutos:m.tempoPreparoMinutos||30};
+  const resumoVitrine={totalProdutos:produtos.length,categoriasProdutos:[...new Set(produtos.map(x=>x.categoria).filter(Boolean))].slice(0,30),buscaProdutos:produtos.map(x=>x.nome+' '+x.categoria).join(' ').slice(0,4000)};
+  return {resumoVitrine,nome:m.nome,slug:m.slug,descricao:m.descricao,cor:m.cor,logoUrl:image(m.logo),capaUrl:image(m.capa),contato:m.contato,cadastroClientes:m.cadastroClientes,pagamentos:m.pagamentos,produtos,combos,promocoes,horario:m.horario||{pausado:false,dias:[]},tempoPreparoMinutos:m.tempoPreparoMinutos||30};
 }
 function address(a){
   const uf=str(a.uf,2,'UF',true).toUpperCase();check(/^(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)$/.test(uf),'UF inválida.');

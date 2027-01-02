@@ -336,3 +336,28 @@ test('produção: loja sem producaoAtiva não recebe pedido; ADM ativa e inativa
   assert.equal(pub2.producaoAtiva,false);assert.equal(pub2.vitrine,false);
   await assert.rejects(f.criarPedidoPublico.run({data:{...data,requestId:'prod-req-0002'},rawRequest:{ip:'127.0.0.30'}}),/ativação/i);
 });
+
+test('segurança: PIN da loja, retirada sem PIN, reembolso só solicitado e liberar entregador sem saldo',async()=>{
+  const key='sec-'+Date.now(),storeId=key+'-store',storeUid=key+'-user',adminUid=key+'-admin';
+  await db.doc('acessos/'+storeUid).set({papel:'estabelecimento',ativo:true,entidadeId:storeId});
+  await db.doc('acessos/'+adminUid).set({papel:'adm',ativo:true});
+  await db.doc('estabelecimentos/'+storeId).set({nome:'Loja sec',ativo:true,producaoAtiva:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:0,financeiroRevisado:true,mpConectado:true});
+  const mk=async(id,extra)=>db.doc('pedidos/'+id).set({estabelecimentoId:storeId,slug:key,cliente:{nome:'Cliente Completo',celular:'5516988887777'},itens:[],totalCentavos:2299,taxaPedidoCentavos:299,formaPagamento:'pix_online',codigoEntrega:'4321',status:'saiu_para_entrega',pagamentoOnline:{status:'pago'},...extra});
+  await mk(key+'-entrega',{tipoEntrega:'entrega'});
+  await assert.rejects(f.atualizarPedido.run(req(storeUid,{id:key+'-entrega',status:'entregue'})),/PIN/);
+  await assert.rejects(f.atualizarPedido.run(req(storeUid,{id:key+'-entrega',status:'entregue',codigoEntrega:'0000'})),/PIN/);
+  await f.atualizarPedido.run(req(storeUid,{id:key+'-entrega',status:'entregue',codigoEntrega:'4321'}));
+  await mk(key+'-retirada',{tipoEntrega:'retirada',status:'pronto'});
+  await f.atualizarPedido.run(req(storeUid,{id:key+'-retirada',status:'entregue'})); // retirada: fluxo distinto, sem PIN de entrega
+  await mk(key+'-cancelar',{tipoEntrega:'entrega',status:'aceito'});
+  await f.atualizarPedido.run(req(storeUid,{id:key+'-cancelar',status:'cancelado'}));
+  assert.equal((await db.doc('pedidos/'+key+'-cancelar').get()).data().pagamentoOnline.status,'reembolso_solicitado');
+  assert.equal((await db.doc('reembolsos/'+key+'-cancelar').get()).data().status,'solicitado');
+  // Entrega aceita SEM saldo reservado: cancelar libera o motoboy da plataforma.
+  const motoId=key+'-moto';
+  await db.doc('motoboys/'+motoId).set({ativo:true,entregaAtualId:key+'-corrida'});
+  await db.doc('entregas/'+key+'-corrida').set({estabelecimentoId:storeId,status:'aceita',motoboyId:motoId,motoboyUid:motoId,saldoReservadoCentavos:0,coleta:'Rua A',destinos:['Rua B'],criadoEm:Timestamp.now()});
+  await f.cancelarEntrega.run(req(adminUid,{id:key+'-corrida',motivo:'cancelamento teste'},true));
+  assert.equal((await db.doc('motoboys/'+motoId).get()).data().entregaAtualId,undefined);
+  assert.equal((await db.doc('entregas/'+key+'-corrida').get()).data().status,'cancelada');
+});

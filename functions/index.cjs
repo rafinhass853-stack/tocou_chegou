@@ -468,7 +468,7 @@ exports.confirmarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
     tx.create(ref('lancamentos','reserva_'+rRef.id),{tipo:'repasse_autorizado_mp',estabelecimentoId:storeId,entregaId:rRef.id,valorCentavos:reservaCentavos,criadoEm:now()});
     tx.create(ref('ofertas',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade,distanciaMetros:r.distanciaMetros,repasseCentavos:fin.repasseCentavos,paradas:r.destinos.length,totalVolumes:r.totalVolumes||r.destinos.length,criadoEm:now()});
     return {ok:true,notify:{nome:r.estabelecimentoNome,repasseCentavos:fin.repasseCentavos}};
-  }).then(async result=>{if(result.notify){try{const pres=await db.collection('presencas').where('online','==',true).get();const fresh=pres.docs.filter(x=>D.presenceFresh(x.data()));await pushTo(fresh.map(x=>x.id),'Nova entrega Tocou, Chegou',result.notify.nome+' · você recebe R$ '+(result.notify.repasseCentavos/100).toFixed(2).replace('.',','),'/motoboy')}catch(_){}}return {ok:true}});
+  }).then(async result=>{if(result.notify){try{const pres=await db.collection('presencas').where('online','==',true).limit(500).get();const fresh=pres.docs.filter(x=>D.presenceFresh(x.data()));await pushTo(fresh.map(x=>x.id),'Nova entrega Tocou, Chegou',result.notify.nome+' · você recebe R$ '+(result.notify.repasseCentavos/100).toFixed(2).replace('.',','),'/motoboy')}catch(_){}}return {ok:true}});
 });
 exports.aceitarEntrega=op(['motoboy'],async(a,d)=>{
   const rRef=ref('entregas',id(d.id)),mRef=ref('motoboys',a.entidadeId);
@@ -516,15 +516,16 @@ exports.cancelarEntrega=op(['adm','estabelecimento'],async(a,d)=>{
     if(r.status==='cancelada')return {ok:true};
     need(['cotacao_pendente','cotada','aguardando_motoboy','aceita'].includes(r.status)&&(a.papel==='adm'||r.status!=='aceita'),'Não é possível cancelar nesta etapa.','failed-precondition');
     const refund=r.tipo!=='propria'&&['aguardando_motoboy','aceita'].includes(r.status)&&D.safeMoney(r.saldoReservadoCentavos)&&r.saldoReservadoCentavos>0;const estornoCentavos=refund?r.saldoReservadoCentavos:0;
+    // Libera o entregador atribuído na MESMA transação, com ou sem saldo
+    // reservado p/ estornar (plataforma e própria).
+    if(r.motoboyId){const mRef2=ref(r.tipo==='propria'?'motoboysProprios':'motoboys',r.motoboyId),m2=(await tx.get(mRef2)).data();if(m2?.entregaAtualId===rRef.id)tx.update(mRef2,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()})}
     if(refund){
       const eRef=ref('estabelecimentos',r.estabelecimentoId),e=(await tx.get(eRef)).data();
       need(D.safeMoney(e?.saldoCentavos)&&D.safeMoney(e.saldoCentavos+estornoCentavos),'Saldo inválido.','failed-precondition');
-      let mRef=null,m=null;if(r.motoboyId){mRef=ref('motoboys',r.motoboyId);m=(await tx.get(mRef)).data()}
       tx.update(eRef,{saldoCentavos:e.saldoCentavos+estornoCentavos,atualizadoEm:now()});
-      if(m?.entregaAtualId===rRef.id)tx.update(mRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
       tx.create(ref('lancamentos','estorno_'+rRef.id),{tipo:'estorno',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:estornoCentavos,criadoEm:now()});
     }
-    if(r.tipo==='propria'&&r.motoboyId){const mpRef=ref('motoboysProprios',r.motoboyId),mp=(await tx.get(mpRef)).data();if(mp?.entregaAtualId===rRef.id)tx.update(mpRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()})}tx.delete(ref('ofertas',rRef.id));if(r.pedidoId)tx.update(ref('pedidos',r.pedidoId),{entregaId:FieldValue.delete(),status:'pronto',statusEm:now(),atualizadoEm:now()});tx.update(rRef,{status:'cancelada',motivoCancelamento:reason,eventos:FieldValue.arrayUnion(evento('cancelada',{motivo:reason,...(refund?{estornoCentavos}:{})})),atualizadoEm:now()});courierView(tx,rRef,r,'cancelada',{});
+    tx.delete(ref('ofertas',rRef.id));if(r.pedidoId)tx.update(ref('pedidos',r.pedidoId),{entregaId:FieldValue.delete(),status:'pronto',statusEm:now(),atualizadoEm:now()});tx.update(rRef,{status:'cancelada',motivoCancelamento:reason,eventos:FieldValue.arrayUnion(evento('cancelada',{motivo:reason,...(refund?{estornoCentavos}:{})})),atualizadoEm:now()});courierView(tx,rRef,r,'cancelada',{});
     audit(tx,a.uid,'cancelar_entrega',rRef.id);return {ok:true};
   });
 });
@@ -725,8 +726,9 @@ async function pushTo(uids,title,body,url='/'){
     const toks=await Promise.all(list.map(u=>ref('pushTokens',u).get()));
     const fcm=toks.filter(t=>t.exists&&t.data().tipo!=='expo').map(t=>t.data().token);
     const expo=toks.filter(t=>t.exists&&t.data().tipo==='expo').map(t=>({to:t.data().token,title,body,sound:'default'}));
-    if(fcm.length){const {getMessaging}=require('firebase-admin/messaging');await getMessaging().sendEachForMulticast({tokens:fcm,notification:{title,body},webpush:{fcmOptions:{link:url}}}).catch(()=>{})}
-    if(expo.length)await fetch('https://exp.host/--/api/v2/push/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(expo),signal:AbortSignal.timeout(8000)}).catch(()=>{});
+    const {chunk}=require('./billing-domain.cjs');
+    if(fcm.length){const {getMessaging}=require('firebase-admin/messaging');for(const lote of chunk(fcm,500)){const r=await getMessaging().sendEachForMulticast({tokens:lote,notification:{title,body},webpush:{fcmOptions:{link:url}}}).catch(()=>null);if(r&&r.failureCount)require('./observability.cjs').log('WARN',{event:'push_fcm_falhas',falhas:r.failureCount,total:lote.length})}}
+    for(const lote of chunk(expo,100))await fetch('https://exp.host/--/api/v2/push/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(lote),signal:AbortSignal.timeout(8000)}).catch(()=>{});
   }catch(_){}
 }
 // Foto de comprovação da entrega: motoboy envia, arquivo privado no Storage.
