@@ -408,5 +408,9 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     const r=await tentarRepasse(repRef);audit2(a.uid,'processar_repasse',repRef.id);return r;
   });
   // Sem trigger Firestore (deploy Eventarc): repasse nasce pendente e o ADM processa pelo botão; com Payouts liberado, processarRepasseMotoboy envia o Pix.
-  return {criarRecargaSaldo,processarRepasseMotoboy,salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,verificarConexaoMercadoPago,painelMercadoPago,desconectarMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
+  // Stub de compatibilidade: a carteira Asaas foi removida na Fase 2, mas
+  // excluir a função no deploy não-interativo trava o workflow. Mantém o
+  // endpoint respondendo erro claro, sem reabrir escrita Asaas.
+  const definirCarteiraLoja=admin(async()=>{need(false,'Carteira Asaas removida. Use a conexão Mercado Pago da loja.','failed-precondition')});
+  return {definirCarteiraLoja,criarRecargaSaldo,processarRepasseMotoboy,salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,verificarConexaoMercadoPago,painelMercadoPago,desconectarMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
 };
