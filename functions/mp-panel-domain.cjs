@@ -29,4 +29,8 @@ function balanceView(b){
   if(disp==null&&pend==null)return null;
   return {disponivelCentavos:disp==null?null:cents(disp),indisponivelCentavos:pend==null?null:cents(pend),moeda:String(b.currency_id||'BRL')};
 }
-module.exports={paymentRow,summarize,balanceView,cents};
+// Só transação real da plataforma: external_reference precisa ser um
+// pedido nosso daquela loja. Movimentação pessoal da conta MP conectada
+// (sem referência nossa) nunca entra como pedido/valor da loja.
+function onlyPlatformRows(rows,pedidoIds){const ids=new Set([...pedidoIds].map(String));return rows.filter(r=>r.referencia&&ids.has(String(r.referencia)))}
+module.exports={paymentRow,summarize,balanceView,cents,onlyPlatformRows};

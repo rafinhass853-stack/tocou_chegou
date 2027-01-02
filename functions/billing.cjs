@@ -251,10 +251,15 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     let rows=[],total=0,pagamentosErro='';
     try{
       const data=await mp('/v1/payments/search?sort=date_created&criteria=desc&range=date_created&begin_date='+encodeURIComponent(begin)+'&end_date='+encodeURIComponent(new Date().toISOString())+'&limit=100&offset=0',null,cred.mpAccessToken);
-      rows=(data.results||[]).map(MP.paymentRow);total=Number(data.paging?.total||rows.length);
+      // A conta conectada pode ter movimentação pessoal: só entra pagamento
+      // cuja referência é um pedido real da plataforma desta loja.
+      const paysSnap=await db.collection('pagamentosOnline').where('estabelecimentoId','==',storeId).get();
+      const pedidoIds=new Set(paysSnap.docs.map(x=>x.data().pedidoId).filter(Boolean));
+      rows=MP.onlyPlatformRows((data.results||[]).map(MP.paymentRow),pedidoIds);total=rows.length;
     }catch(_){pagamentosErro='A API de pagamentos do Mercado Pago não respondeu agora. Tente atualizar em instantes.'}
-    let saldo=null,saldoEstado='indisponivel';
-    try{const b=await mp('/v1/account/balance',null,cred.mpAccessToken);saldo=MP.balanceView(b);saldoEstado=saldo?'ok':'nao_liberado'}catch(_){saldoEstado='nao_liberado'}
+    // Saldo da conta é da conta inteira (inclui uso pessoal): não exibimos
+    // como valor da loja. Valores aqui são só dos pedidos da plataforma.
+    const saldo=null,saldoEstado='somente_plataforma';
     await ref('estabelecimentos',storeId).update({mpConectado:true,mpUserId:conta.userId,mpConta:conta,mpVerificadoEm:now(),atualizadoEm:now()});
     return {ok:true,valida:true,loja:{id:storeId,nome:store.nome||''},conta,dias,total,rows,resumo:MP.summarize(rows),saldo,saldoEstado,pagamentosErro,atualizadoEm:Date.now()};
   });

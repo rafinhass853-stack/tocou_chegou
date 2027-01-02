@@ -89,7 +89,7 @@ export function MpContaPanel({estabelecimentoId,titulo}){
   {data&&!data.valida&&<Empty>{data.mensagem}</Empty>}
   {data?.pagamentosErro&&<Notice message={{error:true,text:data.pagamentosErro}}/>}
   {res&&<><div className="metrics">
-    <Metric label="Saldo disponível na conta MP" value={data.saldo?brl(data.saldo.disponivelCentavos):'Não liberado pela API'} detail={data.saldo?'Direto da conta conectada':'A conta não liberou saldo via API — confira no app Mercado Pago; liberações abaixo vêm dos pagamentos'}/>
+    <Metric label="Pedidos da plataforma no período" value={data.total||0} detail="Só pagamentos de pedidos reais do Tocou, Chegou desta loja — movimentação pessoal da conta MP não entra"/>
     <Metric label="Líquido aprovado no período" value={brl(res.liquidoCentavos)} detail={res.aprovadosQtd+' pagamentos aprovados'}/>
     <Metric label="Já liberado (money release)" value={brl(res.liberadoCentavos)}/>
     <Metric label="A liberar" value={brl(res.aLiberarCentavos)} detail={res.proximaLiberacao?'Próxima liberação '+new Date(res.proximaLiberacao).toLocaleDateString('pt-BR'):'Sem liberação pendente'}/>
@@ -98,10 +98,10 @@ export function MpContaPanel({estabelecimentoId,titulo}){
     <Metric label="Pendentes / em análise" value={res.pendentesQtd}/>
   </div>
   {res.porDia.length>0&&<div className="mp-chart" aria-label="Líquido aprovado por dia">{res.porDia.map(x=><div key={x.dia} className="mp-bar"><span style={{height:Math.max(6,Math.round(x.liquidoCentavos/max*100))+'%'}} title={x.dia+' · '+brl(x.liquidoCentavos)}/><small>{x.dia.slice(8,10)}/{x.dia.slice(5,7)}</small></div>)}</div>}
-  <div className="toolbar"><label>Status <select value={filtro} onChange={e=>setFiltro(e.target.value)}><option value="">Todos</option>{Object.entries(mpStatus).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><span className="muted">{rows.length} de {data.total} pagamentos no período (até 100 mais recentes)</span></div>
+  <div className="toolbar"><label>Status <select value={filtro} onChange={e=>setFiltro(e.target.value)}><option value="">Todos</option>{Object.entries(mpStatus).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><span className="muted">{rows.length} de {data.total} pagamentos de pedidos da plataforma no período</span></div>
   {rows.length?<div className="table-wrap"><table><thead><tr><th>Data</th><th>Pagamento MP</th><th>Método</th><th>Total</th><th>Líquido loja</th><th>Taxas</th><th>Liberação</th><th>Status</th></tr></thead><tbody>
   {rows.map(r=><tr key={r.id}><td>{r.aprovadoEm||r.criadoEm?new Date(r.aprovadoEm||r.criadoEm).toLocaleString('pt-BR'):'—'}</td><td>#{String(r.id).slice(-10)}{r.referencia&&<><br/><small>ref. {String(r.referencia).slice(-12)}</small></>}</td><td>{r.metodo||r.tipo}{r.parcelas>1?' · '+r.parcelas+'x':''}</td><td>{brl(r.totalCentavos)}</td><td><strong>{brl(r.liquidoCentavos)}</strong></td><td>{brl(r.taxasCentavos)}</td><td>{r.liberacaoEm?new Date(r.liberacaoEm).toLocaleDateString('pt-BR'):'—'}</td><td><span className={'status '+(r.status==='approved'?'green':['refunded','charged_back','rejected','cancelled'].includes(r.status)?'red':'amber')}>{mpStatus[r.status]||r.status}</span>{r.statusDetalhe&&<><br/><small>{r.statusDetalhe}</small></>}</td></tr>)}
-  </tbody></table></div>:<Empty>Nenhum pagamento na conta neste período. Assim que a loja receber online, aparece aqui direto da API.</Empty>}
+  </tbody></table></div>:<Empty>Nenhum pedido pago online neste período — valores zerados. Movimentação pessoal da conta Mercado Pago não aparece aqui; só pedido real da plataforma.</Empty>}
   <p className="muted">Relatórios de conciliação (dinheiro liberado / dinheiro em conta) e logs detalhados ficam em Suas integrações no painel do Mercado Pago; aqui mostramos o que a API entrega em tempo real para esta conta.</p></>}
   </section>;
 }
