@@ -111,7 +111,7 @@ test('adversário: vitrine não vaza loja inativa/pausada e dados alheios ficam 
     await setDoc(doc(d,'pedidos/pedido-0001'),{estabelecimentoId:'store-0001',cliente:{celular:'5516999999999'}});
     await setDoc(doc(d,'cobrancasPlataforma/cob-0001'),{estabelecimentoId:'store-0001',totalCentavos:299});
     await setDoc(doc(d,'pushTokens/courier'),{token:'segredo'});
-    await setDoc(doc(d,'pagamentosOnline/pag-0001'),{totalCentavos:100});
+    await setDoc(doc(d,'pagamentosOnline/pag-0001'),{estabelecimentoId:'store-0001',totalCentavos:100});
     await setDoc(doc(d,'webhookEventos/wh-0001'),{gateway:'mercadopago',resultado:'confirmado'});
   });
   const anon=env.unauthenticatedContext().firestore(),other=db('loja-2'),courier=db('courier');
@@ -124,6 +124,7 @@ test('adversário: vitrine não vaza loja inativa/pausada e dados alheios ficam 
   await assertFails(getDoc(doc(other,'pushTokens/courier')));
   await assertFails(getDoc(doc(courier,'pagamentosOnline/pag-0001')));
   await assertFails(getDoc(doc(other,'pagamentosOnline/pag-0001')));
+  await assertSucceeds(getDoc(doc(db('loja-1'),'pagamentosOnline/pag-0001'))); // loja monitora só as transações dela
   await assertFails(getDoc(doc(other,'webhookEventos/wh-0001')));
   await assertFails(getDoc(doc(courier,'webhookEventos/wh-0001')));
   await assertFails(getDoc(doc(other,'acessos/loja-1')));
