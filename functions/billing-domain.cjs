@@ -15,7 +15,7 @@ function grossUp(baseCentavos,metodo,g=defaultGateway){
   if(g.gateway&&g.gateway!=='mercadopago')throw Error('Pagamento online é somente pelo Mercado Pago.');
   const bps=metodo==='pix_online'?(g.pixBps??99):metodo==='debito_online'?(g.debitoBps??199):metodo==='cartao_online'?g.cartaoBps:null;
   if(bps==null)throw Error('Método online inválido.');
-  const total=Math.ceil((baseCentavos+(metodo==='cartao_online'?g.cartaoFixoCentavos||0:0))/(1-bps/10000));
+  const fixo=metodo==='pix_online'?g.pixFixoCentavos||0:metodo==='cartao_online'?g.cartaoFixoCentavos||0:0;const total=Math.ceil((baseCentavos+fixo)/(1-bps/10000));
   return {totalCentavos:total,taxaGatewayCentavos:total-baseCentavos};
 }
 function periodKey(ms=Date.now()){const d=new Date(ms-3*3600000);return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')}

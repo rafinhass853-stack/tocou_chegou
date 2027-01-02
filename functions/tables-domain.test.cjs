@@ -37,5 +37,6 @@ test('mesas: plano fixo R$ 99,90, trial, vencimento e renovação',()=>{
   const renovacao=T.tablesPlanInput({acao:'ativar',dias:30},now,{status:'ativo',vencimentoEm:now+10*86400000});
   assert.equal(renovacao.cobrar,true);assert.equal(renovacao.vencimentoMs,now+40*86400000);
   assert.equal(T.tablesPlanInput({acao:'desativar'},now,{status:'ativo',vencimentoEm:now+86400000}).status,'inativo');
-  assert.throws(()=>T.tablesPlanInput({acao:'ativar',dias:0},now,{}),/1 e 366/);
+  assert.throws(()=>T.tablesPlanInput({acao:'ativar',dias:0},now,{}),/1 e 31/);
+  assert.throws(()=>T.tablesPlanInput({acao:'ativar',dias:366},now,{}),/1 e 31/);
 });

@@ -16,7 +16,7 @@ service cloud.firestore {
       allow write: if false;
     }
     match /usuarios/{id} { allow read: if admin(); allow write: if false; }
-    match /estabelecimentos/{id} { allow read: if admin() || ownStore(id) || ownWaiterStore(id); allow write: if false; }
+    match /estabelecimentos/{id} { allow read: if admin() || ownStore(id); allow write: if false; }
     match /motoboys/{id} { allow read: if admin() || ownCourier(id); allow write: if false; }
     match /motoboysProprios/{id} { allow read: if admin() || ownStore(resource.data.estabelecimentoId) || (role('motoboy_proprio') && get(accessPath()).data.entidadeId == id); allow write: if false; }
     // Entrega completa (com total) só ADM e a própria loja. Motoboy usa entregasMotoboy.
@@ -38,7 +38,8 @@ service cloud.firestore {
       allow write: if false;
     }
     match /presencas/{uid} { allow read: if admin() || ('estabelecimentoId' in resource.data && ownStore(resource.data.estabelecimentoId)) || ((role('motoboy') || role('motoboy_proprio')) && request.auth.uid == uid); allow write: if false; }
-    match /config/{id} { allow read: if admin(); allow write: if false; }
+    match /config/{id} { allow read: if admin() || (id == 'tarifasV2' && role('estabelecimento')); allow write: if false; }
+    match /reembolsos/{id} { allow read: if admin() || ownStore(resource.data.estabelecimentoId); allow write: if false; }
     match /auditoria/{id} { allow read: if admin(); allow write: if false; }
     match /corridas/{id} { allow read: if admin(); allow write: if false; }
     match /movimentos/{id} { allow read: if admin(); allow write: if false; }
@@ -60,7 +61,7 @@ service cloud.firestore {
       allow get, list: if (resource.data.completo == true && resource.data.publicado == true && resource.data.vitrine == true && resource.data.producaoAtiva == true) || admin();
       allow write: if false;
     }
-    match /cardapios/{storeId} { allow read: if admin() || ownStore(storeId) || ownWaiterStore(storeId); allow write: if false; }
+    match /cardapios/{storeId} { allow read: if admin() || ownStore(storeId); allow write: if false; }
     // Salão presencial: loja e garçom vinculado veem só as mesas da própria loja.
     match /mesas/{id} { allow read: if admin() || ownStore(resource.data.estabelecimentoId) || ownWaiterStore(resource.data.estabelecimentoId); allow write: if false; }
     match /comandasMesa/{id} { allow read: if admin() || ownStore(resource.data.estabelecimentoId) || ownWaiterStore(resource.data.estabelecimentoId); allow write: if false; }

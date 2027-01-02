@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {onAuthStateChanged,signInWithEmailAndPassword,signOut,sendPasswordResetEmail} from 'firebase/auth';
 import {collection,doc,limit,onSnapshot,orderBy,query,where} from 'firebase/firestore';
 import {httpsCallable} from 'firebase/functions';
@@ -51,7 +51,7 @@ export const login=async(identifier,password,contexto)=>{
   try{return await signInWithEmailAndPassword(ctx(contexto).auth,email,password)}
   catch(e){if(e.code==='auth/network-request-failed'||e.code==='auth/too-many-requests')throw Error(friendlyError(e));throw Error('Login ou senha inválidos. Confira os dados ou procure a administração.')}
 };
-export const logout=contexto=>signOut(ctx(contexto).auth);
+export const logout=async contexto=>{try{await httpsCallable(ctx(contexto).functions,'removerPushToken')({})}catch{}return signOut(ctx(contexto).auth)};
 export const reset=(email,contexto)=>sendPasswordResetEmail(ctx(contexto).auth,email.trim().toLowerCase());
 export const brl=v=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format((Number(v)||0)/100);
 export const date=v=>v?.toDate?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(v.toDate()):'—';
@@ -84,12 +84,12 @@ export function useSession(contexto){
 }
 export function useRecords(name,field='',value='',sort='criadoEm',size=100,enabled=true,contexto){
   const contextoSessao=contexto||routeContext();
-  const [state,set]=useState({items:[],loading:true,error:''});
+  const [state,set]=useState({items:[],loading:true,error:'',truncated:false,hasMore:false});
   useEffect(()=>{
-    if(!enabled){set({items:[],loading:false,error:''});return;}
-    set({items:[],loading:true,error:''});
+    if(!enabled){set({items:[],loading:false,error:'',truncated:false,hasMore:false});return;}
+    set({items:[],loading:true,error:'',truncated:false,hasMore:false});
     const rules=[];if(field)rules.push(where(field,'==',value));if(sort)rules.push(orderBy(sort,'desc'));rules.push(limit(size));
-    return onSnapshot(query(collection(ctx(contextoSessao).db,name),...rules),s=>set({items:s.docs.map(d=>({...d.data(),id:d.id})),loading:false,error:''}),e=>set({items:[],loading:false,error:e.message}));
+    return onSnapshot(query(collection(ctx(contextoSessao).db,name),...rules),s=>set({items:s.docs.map(d=>({...d.data(),id:d.id})),loading:false,error:'',truncated:s.size>=size,hasMore:s.size>=size}),e=>set(old=>({...old,loading:false,error:e.message})));
   },[name,field,value,sort,size,enabled,contextoSessao]);
   return state;
 }
@@ -99,7 +99,7 @@ export function useDoc(name,id,contexto){
   useEffect(()=>{set({item:null,loading:true,error:''});if(!id)return;return onSnapshot(doc(ctx(contextoSessao).db,name,id),s=>set({item:s.exists()?{...s.data(),id:s.id}:null,loading:false,error:''}),e=>set({item:null,loading:false,error:e.message}))},[name,id,contextoSessao]);return state;
 }
 export function useAction(){
-  const [busy,setBusy]=useState(false),[message,setMessage]=useState(null);
-  const run=async(fn,success='Operação concluída.')=>{if(busy)return;setBusy(true);setMessage(null);try{const result=await fn();setMessage({text:result?.mensagem||success,error:!!result?.pendente});return result}catch(e){setMessage({text:friendlyError(e),error:true});return undefined}finally{setBusy(false)}};
+  const [busy,setBusy]=useState(false),[message,setMessage]=useState(null),lock=useRef(false);
+  const run=async(fn,success='Operação concluída.')=>{if(lock.current)return;lock.current=true;setBusy(true);setMessage(null);try{const result=await fn();setMessage({text:result?.mensagem||success,error:!!result?.pendente});return result}catch(e){setMessage({text:friendlyError(e),error:true});return undefined}finally{lock.current=false;setBusy(false)}};
   return {busy,message,run,setMessage};
 }

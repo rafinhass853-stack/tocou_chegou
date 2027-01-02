@@ -32,6 +32,16 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
   // taxas de delivery, sem inventar pagamento automático); trial não cobra.
   // ID determinístico por loja+período: reativar/renovar no mesmo mês não
   // duplica a mensalidade daquele período.
+  // Projeção enxuta do salão p/ garçom: sem documento completo da loja nem
+  // rascunho integral do cardápio (custos, contatos e financeiro fora).
+  const obterSalaoGarcom=floorOps(async(a,d)=>{
+    const storeId=storeIdOf(a,d);
+    const [storeSnap,draftSnap]=await Promise.all([ref('estabelecimentos',storeId).get(),ref('cardapios',storeId).get()]);
+    const store=storeSnap.data();need(store?.ativo===true,'Estabelecimento indisponível.','permission-denied');
+    const dados=draftSnap.data()?.dados||{};
+    const slimItem=i=>({id:i.id,nome:i.nome,categoria:i.categoria||'',descricao:i.descricao||'',precoCentavos:i.precoCentavos,ativo:i.ativo!==false,esgotado:i.esgotado===true,adicionais:(i.adicionais||[]).filter(x=>x.ativo!==false).map(x=>({id:x.id,nome:x.nome,precoCentavos:x.precoCentavos,ativo:true}))});
+    return {ok:true,store:{id:storeId,nome:store.nome||'',mesasConfig:T.tableConfig(store.mesasConfig||{}),planoMesas:store.planoMesas||{}},menu:{produtos:(dados.produtos||[]).map(slimItem),combos:(dados.combos||[]).map(slimItem)}};
+  });
   const alterarPlanoMesas=adminOps(async(a,d)=>{
     const storeId=id(d.estabelecimentoId);
     return db.runTransaction(async tx=>{
@@ -117,7 +127,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     const g=(await gRef.get()).data();
     need(g&&g.estabelecimentoId===storeId,'Garçom não autorizado.','permission-denied');
     const storePlan=(await ref('estabelecimentos',storeId).get()).data();
-    need(T.tablesPlanState(storePlan?.planoMesas||{}).ativo,'Gestão de mesas é plano de R$ 99,90/mês e não está ativo para esta loja. Fale com a administração para ativar.','failed-precondition');
+    if(d.ativo!==false)need(T.tablesPlanState(storePlan?.planoMesas||{}).ativo,'Gestão de mesas é plano de R$ 99,90/mês e não está ativo para esta loja. Fale com a administração para ativar.','failed-precondition');
     if(d.dados){
       const data=waiterForm(d.dados);
       if(d.senha)need(D.validPassword(d.senha)&&d.senha!==data.celular&&d.senha!==data.celular.slice(2),'Defina uma senha de 10 a 128 caracteres, diferente do telefone.');
@@ -299,7 +309,8 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
       const comanda=(await tx.get(cRef)).data();
       need(comanda&&comanda.estabelecimentoId===storeId,'Comanda não encontrada.','not-found');
       need(['aberta','conta'].includes(comanda.status),'Comanda já encerrada.','failed-precondition');
-      const launches=await tx.get(db.collection('pedidosMesa').where('comandaId','==',cRef.id));
+      const launches=await tx.get(db.collection('pedidosMesa').where('comandaId','==',cRef.id).limit(200));
+      need(!launches.docs.some(doc=>doc.data().status==='entregue'),'Comanda com item entregue não pode ser cancelada; feche a conta ou registre o ajuste com a administração.','failed-precondition');
       for(const doc of launches.docs)if(!['entregue','cancelado'].includes(doc.data().status))tx.update(doc.ref,{status:'cancelado',motivoCancelamento:motivo,atualizadoEm:now()});
       tx.update(cRef,{status:'cancelada',motivoCancelamento:motivo,eventos:FieldValue.arrayUnion(event('cancelada',a,{motivo})),fechadoEm:now(),atualizadoEm:now()});
       tx.update(ref('mesas',comanda.mesaId),{status:'livre',comandaAtualId:null,atualizadoEm:now()});
@@ -308,5 +319,5 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     return {ok:true,status:'cancelada'};
   });
 
-  return {alterarPlanoMesas,salvarConfigMesas,salvarMesa,cadastrarGarcom,alterarGarcom,abrirComandaMesa,lancarItensMesa,atualizarPedidoMesa,cancelarLancamentoMesa,pedirContaMesa,fecharComandaMesa,cancelarComandaMesa};
+  return {obterSalaoGarcom,alterarPlanoMesas,salvarConfigMesas,salvarMesa,cadastrarGarcom,alterarGarcom,abrirComandaMesa,lancarItensMesa,atualizarPedidoMesa,cancelarLancamentoMesa,pedirContaMesa,fecharComandaMesa,cancelarComandaMesa};
 };

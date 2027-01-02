@@ -63,11 +63,11 @@ function form(t,d,{legado=false}={}){
   need(cnh&&cnhCategoria.includes('A')&&D.validPlate(placa),'Confira CNH, categoria e placa (Mercosul ABC1D23 ou antiga ABC1234).');
   need(d.elegibilidadeVerificada===true,'Confirme que a documentação e a elegibilidade do adulto foram verificadas.');
   const pix=D.clean(d.pix,160);need(pix.length>=3,'Informe a chave Pix para repasse.');
-  return {nome,cpf:numero,documentoNorm:numero,email,celular,celularNorm:celular,cnh,cnhCategoria,cnhValidade,placa,modelo:D.clean(d.modelo,80),pix,elegibilidadeVerificada:true,testeSemAnexos:d.testeSemAnexos===true};
+  return {nome,cpf:numero,documentoNorm:numero,email,celular,celularNorm:celular,cnh,cnhCategoria,cnhValidade,placa,modelo:D.clean(d.modelo,80),pix,elegibilidadeVerificada:true,testeSemAnexos:d.testeSemAnexos===true&&D.testBypassAllowed()};
 }
 // Exceção de teste (só ADM marca no cadastro): libera acesso sem os 4 anexos.
 // Regra geral de produção continua exigindo foto, CNH, endereço e documento do veículo.
-const anexosOk=e=>e?.testeSemAnexos===true||['fotoPerfil','habilitacao','comprovanteEndereco','documentoVeiculo'].every(k=>e?.anexos?.[k]?.estado==='recebido');
+const anexosOk=e=>(e?.testeSemAnexos===true&&D.testBypassAllowed())||['fotoPerfil','habilitacao','comprovanteEndereco','documentoVeiculo'].every(k=>e?.anexos?.[k]?.estado==='recebido');
 // Login do motoboy é o telefone, único entre motoboys da plataforma e
 // motoboys próprios de loja (mesmo PWA /motoboy). Loja/cliente podem ter o
 // mesmo telefone: não são credencial de motoboy. A reserva em
@@ -78,8 +78,8 @@ async function courierPhoneOwners(phone,exclude){
   const owners=new Map();
   for(const collName of ['motoboys','motoboysProprios']){
     const snaps=await Promise.all([
-      db.collection(collName).where('celularNorm','==',phone).get(),
-      db.collection(collName).where('celular','in',D.phoneVariants(phone)).get(),
+      db.collection(collName).where('celularNorm','==',phone).limit(5).get(),
+      db.collection(collName).where('celular','in',D.phoneVariants(phone)).limit(5).get(),
     ]);
     for(const snap of snaps)for(const doc of snap.docs){
       if(exclude&&exclude.coll===collName&&exclude.id===doc.id)continue;
@@ -125,6 +125,13 @@ async function migrateCourierLogin(collName,entityId,opts={}){
     audit(tx,e.authUid,'migrar_login_telefone',entityId);
   });
   return {ok:true};
+}
+async function assertNoDuplicateCadastro(t,entityId,data){
+  const queries=[db.collection(coll(t)).where('documentoNorm','==',data.documentoNorm).limit(2).get(),db.collection(coll(t)).where('documento','==',data.documentoNorm).limit(2).get()];
+  if(t==='motoboy')queries.push(db.collection(coll(t)).where('cpf','==',data.documentoNorm).limit(2).get());
+  if(t==='estabelecimento')queries.push(db.collection(coll(t)).where('slug','==',data.slug).limit(2).get());
+  const snaps=await Promise.all(queries);
+  need(!snaps.some(snap=>snap.docs.some(x=>x.id!==entityId)),t==='estabelecimento'?'Documento ou slug já cadastrado.':'Documento já cadastrado.','already-exists');
 }
 async function provision(actor,t,entityId){
   need(t==='motoboy','Para estabelecimentos, utilize Definir senha.','failed-precondition');
@@ -180,8 +187,7 @@ async function setPassword(actor,t,entityId,password){
   const migrating=t==='estabelecimento'&&!!initial.authUid&&initial.acessoLogin!=='documento';
   const uid=t==='estabelecimento'&&(!initial.authUid||migrating)?'tc_doc_'+createHash('sha256').update(entityId).digest('hex'):initial.authUid||'tc_'+entityId;
   const oldRef=migrating?ref('acessos',initial.authUid):null,aRef=ref('acessos',uid),lock=randomBytes(16).toString('hex');
-  const legacy=await db.collection(coll(t)).get();
-  need(!legacy.docs.some(x=>x.id!==entityId&&D.digits(x.data().documentoNorm||x.data().documento||x.data().cpf)===data.documentoNorm),'Documento duplicado. Revise os cadastros antes de habilitar o acesso.','already-exists');
+  await assertNoDuplicateCadastro(t,entityId,data);
   await db.runTransaction(async tx=>{
     const current=(await tx.get(eRef)).data(),a=(await tx.get(aRef)).data(),oldAccess=oldRef?(await tx.get(oldRef)).data():a;
     const key=ref('identificadores',publicKey(t,data.documentoNorm)),keySnap=await tx.get(key);
@@ -250,9 +256,7 @@ exports.salvarCadastro=admin(async (a,d)=>{
   if(t==='motoboy')await assertCourierPhoneFree(data.celular,{coll:coll(t),id:eRef.id});
   const before=d.id?(await eRef.get()).data():null;
   // Legacy records lack documentoNorm; compare canonical values during transition.
-  const legacy=await db.collection(coll(t)).get();
-  need(!legacy.docs.some(x=>x.id!==eRef.id&&D.digits(x.data().documentoNorm||x.data().documento||x.data().cpf)===data.documentoNorm),'Documento já cadastrado.','already-exists');
-  if(t==='estabelecimento')need(!legacy.docs.some(x=>x.id!==eRef.id&&x.data().slug===data.slug),'Slug já utilizado.','already-exists');
+  await assertNoDuplicateCadastro(t,eRef.id,data);
   await db.runTransaction(async tx=>{
     const old=(await tx.get(eRef)).data();
     if(d.id)need(old,'Cadastro não encontrado.','not-found');
@@ -353,8 +357,9 @@ exports.prepararLoginMotoboy=onCall({region:'us-central1',timeoutSeconds:30,maxI
 exports.alterarAtivo=admin(async(a,d)=>{
   const t=type(d.tipo),entityId=id(d.id),eRef=ref(coll(t),entityId);
   need(typeof d.ativo==='boolean','Status inválido.');
+  let authUid=null;
   await db.runTransaction(async tx=>{
-    const e=(await tx.get(eRef)).data();need(e,'Cadastro não encontrado.','not-found');
+    const e=(await tx.get(eRef)).data();need(e,'Cadastro não encontrado.','not-found');authUid=e.authUid||null;
     need(!operacaoAtiva(e),'Outra alteração de acesso está em andamento.','aborted');
     if(d.ativo&&t==='motoboy')form(t,e,{legado:true});
     const ar=e.authUid?ref('acessos',e.authUid):null,as=ar?await tx.get(ar):null;
@@ -364,7 +369,9 @@ exports.alterarAtivo=admin(async(a,d)=>{
     if(as?.exists)tx.update(ar,{ativo:d.ativo,atualizadoEm:now()});
     if(t==='motoboy'&&e.authUid&&!d.ativo)tx.delete(ref('presencas',e.authUid));
     audit(tx,a.uid,d.ativo?'reativar':'suspender',entityId);
-  });return {ok:true};
+  });
+  if(!d.ativo&&authUid)await auth.revokeRefreshTokens(authUid).catch(()=>{});
+  return {ok:true};
 });
 // Interruptor de produção da loja (ADM): inativa = fora da vitrine e sem pedido.
 // Campo ausente conta como inativa, então lojas antigas nascem fora do ar.
@@ -469,7 +476,7 @@ exports.confirmarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
     const reservaCentavos=fin.repasseCentavos;need(D.safeMoney(reservaCentavos)&&reservaCentavos>0,'Repasse inválido.','failed-precondition');
     tx.update(rRef,{status:'aguardando_motoboy',fontePagamento:'mercado_pago_loja',repasseAutorizadoCentavos:reservaCentavos,saldoReservadoCentavos:0,eventos:FieldValue.arrayUnion(evento('confirmada',{totalCentavos:r.totalCentavos,reservaCentavos,fontePagamento:'mercado_pago_loja'})),atualizadoEm:now()});
     tx.create(ref('lancamentos','reserva_'+rRef.id),{tipo:'repasse_autorizado_mp',estabelecimentoId:storeId,entregaId:rRef.id,valorCentavos:reservaCentavos,criadoEm:now()});
-    tx.create(ref('ofertas',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade,distanciaMetros:r.distanciaMetros,repasseCentavos:fin.repasseCentavos,paradas:r.destinos.length,totalVolumes:r.totalVolumes||r.destinos.length,criadoEm:now()});
+    audit(tx,a.uid,'confirmar_entrega',rRef.id);tx.create(ref('ofertas',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade,distanciaMetros:r.distanciaMetros,repasseCentavos:fin.repasseCentavos,paradas:r.destinos.length,totalVolumes:r.totalVolumes||r.destinos.length,criadoEm:now()});
     return {ok:true,notify:{nome:r.estabelecimentoNome,repasseCentavos:fin.repasseCentavos}};
   }).then(async result=>{if(result.notify){try{const pres=await db.collection('presencas').where('online','==',true).limit(500).get();const fresh=pres.docs.filter(x=>D.presenceFresh(x.data()));await pushTo(fresh.map(x=>x.id),'Nova entrega Tocou, Chegou',result.notify.nome+' · você recebe R$ '+(result.notify.repasseCentavos/100).toFixed(2).replace('.',','),'/motoboy')}catch(_){}}return {ok:true}});
 });
@@ -478,7 +485,7 @@ exports.aceitarEntrega=op(['motoboy'],async(a,d)=>{
   return db.runTransaction(async tx=>{
     const r=(await tx.get(rRef)).data(),m=(await tx.get(mRef)).data(),p=(await tx.get(ref('presencas',a.uid))).data();
     if(r?.motoboyUid===a.uid&&r.status==='aceita')return {ok:true};
-    need(m?.ativo===true&&m.elegibilidadeVerificada===true&&m.cnhValidade&&new Date(m.cnhValidade+'T23:59:59-03:00')>new Date()&&D.presenceFresh(p)&&!m.entregaAtualId,'Você não está disponível para aceitar.','failed-precondition');
+    need(m?.ativo===true&&D.courierEligible(m)&&anexosOk(m)&&D.presenceFresh(p)&&!m.entregaAtualId,'Você não está disponível para aceitar.','failed-precondition');
     need(r?.status==='aguardando_motoboy','Oferta não está mais disponível.','failed-precondition');
     const fin=(await tx.get(ref('entregasFinanceiro',rRef.id))).data()||r;tx.update(rRef,{status:'aceita',motoboyUid:a.uid,motoboyId:a.entidadeId,aceitaEm:now(),eventos:FieldValue.arrayUnion(evento('aceita')),atualizadoEm:now()});courierView(tx,rRef,r,'aceita',{motoboyUid:a.uid,repasseCentavos:fin.repasseCentavos});
     tx.update(mRef,{entregaAtualId:rRef.id,atualizadoEm:now()});
@@ -487,6 +494,25 @@ exports.aceitarEntrega=op(['motoboy'],async(a,d)=>{
 });
 exports.avancarEntrega=op(['motoboy','motoboy_proprio'],async(a,d)=>{
   const rRef=ref('entregas',id(d.id)),mRef=ref(coll(a.papel),a.entidadeId);
+  if(d.status==='entregue'){
+    const before=(await rRef.get()).data();need(before?.motoboyUid===a.uid,'Entrega não autorizada.','permission-denied');
+    if(before.pedidoId){
+      const result=await db.runTransaction(async tx=>{
+        const ped=(await tx.get(ref('pedidos',before.pedidoId))).data(),fin=(await tx.get(ref('pedidosFinanceiro',before.pedidoId))).data()||{};
+        if(!ped?.codigoEntrega&&!fin.codigoEntregaHash)return {ok:true};
+        const state=D.pinAttemptState(fin);
+        if(state.bloqueado)return {ok:false,code:'resource-exhausted',message:'PIN temporariamente bloqueado por tentativas. Aguarde 15 minutos.'};
+        if(D.deliveryPinMatches(before.pedidoId,d.codigoEntrega,fin.codigoEntregaHash,ped.codigoEntrega)){
+          if(state.tentativas||state.bloqueadoAteMs)tx.set(ref('pedidosFinanceiro',before.pedidoId),{pinTentativas:0,pinBloqueadoAteMs:0,atualizadoEm:now()},{merge:true});
+          return {ok:true};
+        }
+        const tentativas=state.tentativas+1;
+        tx.set(ref('pedidosFinanceiro',before.pedidoId),{pinTentativas:tentativas,pinBloqueadoAteMs:tentativas>=5?Date.now()+15*60000:0,atualizadoEm:now()},{merge:true});
+        return {ok:false,code:'permission-denied',message:tentativas>=5?'PIN bloqueado por 15 minutos após tentativas inválidas.':'Informe o PIN de entrega correto do cliente.'};
+      });
+      if(!result.ok)need(false,result.message,result.code);
+    }
+  }
   let fotoEntrega=null;
   if(d.status==='entregue'&&d.fotoBase64){
     const before=(await rRef.get()).data();need(before?.motoboyUid===a.uid,'Entrega não autorizada.','permission-denied');
@@ -502,14 +528,14 @@ exports.avancarEntrega=op(['motoboy','motoboy_proprio'],async(a,d)=>{
     need(D.canTransition(r.status,d.status),'Transição não permitida.','failed-precondition');
     const update={status:d.status,eventos:FieldValue.arrayUnion(evento(d.status)),atualizadoEm:now()};
     if(d.status==='entregue'){
-      const comprovacao=D.clean(d.comprovacao,250);need(comprovacao.length>=3,'Registre a confirmação de entrega.');if(r.pedidoId){const ped=(await tx.get(ref('pedidos',r.pedidoId))).data();if(ped?.codigoEntrega)need(String(d.codigoEntrega||'')===String(ped.codigoEntrega),'Informe o PIN de entrega correto do cliente.','permission-denied');update.pinConfirmado=!!(ped?.codigoEntrega&&String(d.codigoEntrega)===String(ped.codigoEntrega))}
+      const comprovacao=D.clean(d.comprovacao,250);need(comprovacao.length>=3,'Registre a confirmação de entrega.');if(r.pedidoId){const ped=(await tx.get(ref('pedidos',r.pedidoId))).data();const finPin=(await tx.get(ref('pedidosFinanceiro',r.pedidoId))).data()||{};if(ped?.codigoEntrega||finPin.codigoEntregaHash)need(D.deliveryPinMatches(r.pedidoId,d.codigoEntrega,finPin.codigoEntregaHash,ped.codigoEntrega),'Informe o PIN de entrega correto do cliente.','permission-denied');update.pinConfirmado=!!((ped?.codigoEntrega||finPin.codigoEntregaHash)&&D.deliveryPinMatches(r.pedidoId,d.codigoEntrega,finPin.codigoEntregaHash,ped.codigoEntrega))}
       update.entregueEm=now();update.comprovacao=comprovacao;if(fotoEntrega)update.fotoEntrega=fotoEntrega;
       tx.update(mRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
       if(r.tipo!=='propria'){tx.create(ref('lancamentos','repasse_'+rRef.id),{tipo:'repasse_a_pagar',estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,criadoEm:now()});tx.create(ref('repassesMotoboy',rRef.id),{estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,motoboyId:a.entidadeId,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,fontePagamento:r.fontePagamento||'legado_saldo',status:'pendente',motivo:'aguardando_liberacao_payouts_mp',criadoEm:now(),atualizadoEm:now()});
       tx.create(ref('lancamentos','taxa_'+rRef.id),{tipo:'taxa_plataforma',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:fin.taxaCentavos,criadoEm:now()});if(!r.pedidoId){const B=require('./billing-domain.cjs');tx.set(ref('cobrancasPlataforma','entrega_'+rRef.id),{estabelecimentoId:r.estabelecimentoId,estabelecimentoNome:r.estabelecimentoNome||'',entregaId:rRef.id,tipo:'entrega',taxaPedidoCentavos:0,taxaEntregaPlataformaCentavos:fin.taxaCentavos,totalCentavos:fin.taxaCentavos,periodo:B.periodKey(),status:'aberta',criadoEm:now(),atualizadoEm:now()})}}
     }
     if(r.pedidoId&&(d.status==='em_transporte'||d.status==='entregue'))tx.update(ref('pedidos',r.pedidoId),{status:d.status==='entregue'?'entregue':'saiu_para_entrega',statusEm:now(),eventos:FieldValue.arrayUnion(evento(d.status==='entregue'?'entregue':'saiu_para_entrega')),atualizadoEm:now()});
-    tx.update(rRef,update);courierView(tx,rRef,r,d.status,{repasseCentavos:fin.repasseCentavos,comprovacao:update.comprovacao});return {ok:true};
+    tx.update(rRef,update);courierView(tx,rRef,r,d.status,{repasseCentavos:fin.repasseCentavos,comprovacao:update.comprovacao});audit(tx,a.uid,'entrega_'+d.status,rRef.id);return {ok:true};
   });
 });
 exports.cancelarEntrega=op(['adm','estabelecimento'],async(a,d)=>{
@@ -539,9 +565,9 @@ exports.atualizarPresenca=op(['motoboy','motoboy_proprio'],async(a,d)=>{
   need(typeof d.online==='boolean','Status inválido.');
   const mRef=ref(coll(a.papel),a.entidadeId),pRef=ref('presencas',a.uid);
   return db.runTransaction(async tx=>{
-    const m=(await tx.get(mRef)).data();need(m?.ativo===true&&(a.papel==='motoboy_proprio'||m.elegibilidadeVerificada===true),'Cadastro indisponível.','permission-denied');
+    const m=(await tx.get(mRef)).data();need(m?.ativo===true&&D.courierEligible(m),'Cadastro/elegibilidade indisponível. Complete CPF, CNH categoria A vigente, placa e verificação.','permission-denied');
     if(!d.online){tx.delete(pRef);return {ok:true}}
-    need(a.papel==='motoboy_proprio'||(m.cnhValidade&&new Date(m.cnhValidade+'T23:59:59-03:00')>new Date()),'CNH precisa ser revisada.','failed-precondition');
+    need(D.courierEligible(m),'CNH/elegibilidade precisa ser revisada.','failed-precondition');
     const old=(await tx.get(pRef)).data();
     if(old?.atualizadoEm?.toMillis()>Date.now()-10000)return {ok:true};
     // Heartbeat sem mudança (mesma posição arredondada/compartilhamento) e
@@ -583,7 +609,7 @@ exports.enviarAnexoMotoboy=admin(async(a,d)=>{
 exports.abrirAnexoMotoboy=admin(async(a,d)=>{
   const entityId=id(d.id),typeName=String(d.tipo||''),rule=attachmentTypes[typeName],m=(await ref('motoboys',entityId).get()).data(),attachment=m?.anexos?.[typeName];
   need(rule&&m&&attachment?.estado==='recebido'&&attachment.path,'Anexo não encontrado.','not-found');
-  try{const [url]=await getStorage().bucket(process.env.GCLOUD_PROJECT==='demo-tocou-chegou'?'demo-tocou-chegou.appspot.com':'tocouchegou.firebasestorage.app').file(attachment.path).getSignedUrl({action:'read',version:'v4',expires:Date.now()+5*60*1000});return {url,expiraEm:Date.now()+5*60*1000}}catch{throw new HttpsError('internal','Não foi possível abrir o anexo.')}
+  try{await db.collection('auditoria').add({uid:a.uid,acao:'abrir_anexo_motoboy',alvo:entityId+':'+typeName,criadoEm:now()});const [url]=await getStorage().bucket(process.env.GCLOUD_PROJECT==='demo-tocou-chegou'?'demo-tocou-chegou.appspot.com':'tocouchegou.firebasestorage.app').file(attachment.path).getSignedUrl({action:'read',version:'v4',expires:Date.now()+5*60*1000});return {url,expiraEm:Date.now()+5*60*1000}}catch{throw new HttpsError('internal','Não foi possível abrir o anexo.')}
 });
 
 
@@ -602,7 +628,7 @@ exports.salvarEntregaPropria=op(['estabelecimento','adm'],async(a,d)=>{
 });
 // Motoboy próprio: mesmo login do motoboy da plataforma (telefone + senha no
 // PWA), telefone único entre os dois cadastros. E-mail é contato opcional;
-// CPF e placa são opcionais e, quando informados, validados e espelhados.
+// CPF, CNH categoria A vigente, placa e elegibilidade conferida são obrigatórios.
 function proprioForm(d){
   const nome=D.clean(d.nome,120),email=D.clean(d.email,254).toLowerCase();
   need(nome.length>=2,'Informe o nome do motoboy.');
@@ -610,10 +636,14 @@ function proprioForm(d){
   const celular=D.normalizePhone(d.celular);
   need(celular,'Informe o telefone brasileiro com DDD do motoboy — é o login dele no app.');
   const cpf=D.digits(d.cpf);
-  need(!cpf||D.validDocument(cpf,'motoboy'),'CPF inválido.');
+  need(D.validDocument(cpf,'motoboy'),'Informe o CPF válido do motoboy próprio.');
   const placa=D.normalizePlate(D.clean(d.placa,10));
-  need(!placa||D.validPlate(placa),'Placa inválida (Mercosul ABC1D23 ou antiga ABC1234).');
-  return {nome,email,celular,celularNorm:celular,cpf,documentoNorm:cpf,placa};
+  need(D.validPlate(placa),'Informe a placa válida (Mercosul ABC1D23 ou antiga ABC1234).');
+  const cnh=D.clean(d.cnh,30),cnhCategoria=D.clean(d.cnhCategoria,10).toUpperCase(),cnhValidade=D.clean(d.cnhValidade,10);
+  need(cnh&&cnhCategoria.includes('A'),'Confira a CNH e a categoria A do motoboy próprio.');
+  need(/^\d{4}-\d{2}-\d{2}$/.test(cnhValidade)&&new Date(cnhValidade+'T23:59:59-03:00')>new Date(),'Informe validade da CNH vigente (AAAA-MM-DD).');
+  need(d.elegibilidadeVerificada===true,'Confirme que a loja verificou documentação e elegibilidade do motoboy próprio.');
+  return {nome,email,celular,celularNorm:celular,cpf,documentoNorm:cpf,placa,cnh,cnhCategoria,cnhValidade,elegibilidadeVerificada:true};
 }
 exports.cadastrarMotoboyProprio=op(['estabelecimento','adm'],async(a,d)=>{
   const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId;
@@ -694,6 +724,7 @@ exports.atribuirMotoboyProprio=op(['estabelecimento','adm'],async(a,d)=>{
     need(store?.ativo===true&&store.pausadaCobranca!==true,'Loja inativa ou pausada por cobrança.','permission-denied');
     need(['aceito','preparando','pronto'].includes(p.status)&&!p.entregaId,'Aceite o pedido antes de atribuir o motoboy próprio.','failed-precondition');
     need(m&&m.estabelecimentoId===storeId&&m.ativo===true&&m.authUid&&!m.entregaAtualId,'Motoboy próprio indisponível.','failed-precondition');
+    need(D.courierEligible(m),'Complete CPF, CNH categoria A vigente, placa e elegibilidade do motoboy próprio antes de atribuir.','failed-precondition');
     const r={estabelecimentoId:storeId,estabelecimentoNome:store.nome,coleta:store.endereco,pedidoId:pRef.id,tipo:'propria',cidade:store.cidade||'',destinos:[p.endereco.completo],detalhesDestinos:[{numero:p.endereco.numero||'',complemento:p.endereco.complemento||'',...(p.endereco.lat!=null?{lat:p.endereco.lat,lng:p.endereco.lng}:{})}],volumesPorDestino:[{quantidade:1,descricao:'Pedido #'+pRef.id.slice(-8)+' · '+p.cliente.nome}],totalVolumes:1,observacoes:'Entrega própria · '+p.cliente.nome+' · '+p.cliente.celular,distanciaMetros:p.distanciaMetros||null,totalCentavos:p.taxaEntregaCentavos,status:'aceita',motoboyUid:m.authUid,motoboyId:mRef.id,eventos:[evento('atribuida_propria')],criadoEm:now(),atualizadoEm:now()};
     tx.create(rRef,r);
     courierView(tx,rRef,r,'aceita',{motoboyUid:m.authUid});
@@ -733,6 +764,7 @@ exports.criarEntregaPropria=op(['estabelecimento','adm'],async(a,d)=>{
     const store=(await tx.get(eRef)).data(),m=(await tx.get(mRef)).data(),rates=await readRates(tx);
     need(store?.ativo===true&&store.pausadaCobranca!==true,'Loja inativa ou pausada por cobrança.','permission-denied');
     need(m&&m.estabelecimentoId===storeId&&m.ativo===true&&m.authUid&&!m.entregaAtualId,'Motoboy próprio indisponível.','failed-precondition');
+    need(D.courierEligible(m),'Complete CPF, CNH categoria A vigente, placa e elegibilidade do motoboy próprio antes de atribuir.','failed-precondition');
     const taxaCentavos=rates.taxaEntregaPropriaCentavos??100;
     need(D.safeMoney(taxaCentavos),'Taxa de monitoramento inválida.','failed-precondition');
     const r={estabelecimentoId:storeId,estabelecimentoNome:store.nome,coleta:store.endereco,tipo:'propria',cidade:store.cidade||'',destinos:destinosCompletos,detalhesDestinos,volumesPorDestino,totalVolumes,observacoes:D.clean(d.observacoes,500),distanciaMetros:null,totalCentavos:taxaCentavos,status:'aceita',motoboyUid:m.authUid,motoboyId:mRef.id,eventos:[evento('atribuida_propria')],criadoEm:now(),atualizadoEm:now()};
@@ -775,7 +807,7 @@ exports.mapaOperacional=op(['adm','estabelecimento'],async(a,d)=>{
   const motoboys=presSnap.docs.map(x=>x.data()).filter(p=>p.online===true&&p.atualizadoEm?.toMillis()>Date.now()-120000)
     .filter(p=>adm||!p.estabelecimentoId||p.estabelecimentoId===storeId)
     .map(p=>({nome:adm?(p.nome||'Motoboy'):String(p.nome||'Motoboy').trim().split(/\s+/)[0],proprio:p.proprio===true,...(adm&&p.estabelecimentoId?{estabelecimentoNome:nomeLoja[p.estabelecimentoId]||'Loja'}:{}),...(p.lat!=null?{lat:p.lat,lng:p.lng}:{}),atualizadoEm:p.atualizadoEm.toMillis()}));
-  return {ok:true,lojas,motoboys,em:Date.now()};
+  return {ok:true,lojas,motoboys,lojasTruncadas:storesSnap.size>=300,motoboysTruncados:presSnap.size>=300,em:Date.now()};
 });
 // Push real: FCM web (loja/cliente/motoboy PWA) e Expo (app). Sem token, nada quebra.
 async function pushTo(uids,title,body,url='/'){

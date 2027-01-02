@@ -211,5 +211,6 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     await ref('pushTokens',a.uid).set({token,tipo,papel:a.papel,entidadeId:a.entidadeId||null,atualizadoEm:now()},{merge:true});
     return {ok:true};
   });
-  return {salvarCupom,excluirCupom,validarCupomPublico,avaliarPedidoPublico,verificarAcessoCliente,cadastrarContaCliente,salvarPerfilCliente,registrarPushToken,findCoupon};
+  const removerPushToken=op(['cliente','estabelecimento','adm','motoboy','motoboy_proprio','garcom'],async(a)=>{await ref('pushTokens',a.uid).delete();return {ok:true}});
+  return {salvarCupom,excluirCupom,validarCupomPublico,avaliarPedidoPublico,verificarAcessoCliente,cadastrarContaCliente,salvarPerfilCliente,registrarPushToken,removerPushToken,findCoupon};
 };

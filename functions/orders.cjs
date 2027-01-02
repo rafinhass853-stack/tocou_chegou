@@ -2,11 +2,30 @@ const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall:rawOnCall,HttpsError}=require('firebase-functions/v2/https');
 const onCall=require('./observability.cjs').guardedOnCall(rawOnCall);
 const D=require('./domain.cjs'),M=require('./menu-domain.cjs'),B=require('./billing-domain.cjs'),OS=require('./order-state.cjs');
-// Pedidos do cardápio: pagamento direto ao restaurante (Pix/dinheiro/cartão na entrega/vale).
-// A plataforma nunca custodia o dinheiro do pedido; só contabiliza taxa do pedido e entrega.
+// Pedidos novos do cardápio: somente Mercado Pago online (Pix/débito/crédito),
+// split loja/plataforma. Histórico antigo permanece legível, sem nova cobrança direta.
 module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
   const checked=fn=>{try{return fn()}catch(e){throw new HttpsError('invalid-argument',e instanceof TypeError?'Dados do pedido inválidos.':e.message)}};
   const evento=(tipo,extra={})=>({tipo,em:Timestamp.now(),...extra});
+  async function assertDeliveryPin(orderId,pin,override=false){
+    const result=await db.runTransaction(async tx=>{
+      const pSnap=await tx.get(ref('pedidos',orderId)),finSnap=await tx.get(ref('pedidosFinanceiro',orderId));
+      const p=pSnap.data(),fin=finSnap.data()||{};
+      if(!p?.codigoEntrega&&!fin.codigoEntregaHash)return {ok:true};
+      const state=D.pinAttemptState(fin);
+      if(state.bloqueado)return {ok:false,code:'resource-exhausted',message:'PIN temporariamente bloqueado por tentativas. Aguarde 15 minutos ou peça ajuda à administração.'};
+      if(D.deliveryPinMatches(orderId,pin,fin.codigoEntregaHash,p.codigoEntrega)){
+        if(state.tentativas||state.bloqueadoAteMs)tx.set(ref('pedidosFinanceiro',orderId),{pinTentativas:0,pinBloqueadoAteMs:0,atualizadoEm:now()},{merge:true});
+        return {ok:true};
+      }
+      if(override)return {ok:false,override:true};
+      const tentativas=state.tentativas+1;
+      tx.set(ref('pedidosFinanceiro',orderId),{pinTentativas:tentativas,pinBloqueadoAteMs:tentativas>=5?Date.now()+15*60000:0,atualizadoEm:now()},{merge:true});
+      return {ok:false,code:'permission-denied',message:tentativas>=5?'PIN bloqueado por 15 minutos após tentativas inválidas.':'Informe o PIN de entrega correto do cliente.'};
+    });
+    if(!result.ok&&!result.override)need(false,result.message,result.code);
+    return result.ok;
+  }
   const haversine=(a,b)=>{const R=6371000,d=x=>x*Math.PI/180,dLat=d(b.lat-a.lat),dLng=d(b.lng-a.lng),h=Math.sin(dLat/2)**2+Math.cos(d(a.lat))*Math.cos(d(b.lat))*Math.sin(dLng/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
   const point=v=>{const lat=Number(v?.lat),lng=Number(v?.lng);return v?.lat!=null&&v?.lng!=null&&Number.isFinite(lat)&&Math.abs(lat)<=90&&Number.isFinite(lng)&&Math.abs(lng)<=180?{lat,lng}:null};
   // Cerca da loja pode ser círculo ou polígono desenhado pelo ADM: no
@@ -81,16 +100,16 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
       for(const r of [ref('cupons',storeId+'_'+codigo),ref('cupons','plataforma_'+codigo)]){const snap=await r.get();if(snap.exists){cupom={ref:r,...snap.data()};break}}
       need(cupom,'Cupom não encontrado para esta loja.','not-found');
       descontoCentavos=checked(()=>M.couponDiscount(cupom,subtotalCentavos));}
+    await rateLimit(storeId,String(request.rawRequest?.ip||'desconhecido').slice(0,100),[200,10]);
     const q=tipoEntrega==='retirada'?{endereco:null,distanciaMetros:0,taxaEntregaCentavos:0,taxaEntregaLojaCentavos:0,repasseMotoboyCentavos:0,taxaEntregaPlataformaCentavos:0,modoEntrega:'retirada',origemCotacao:'retirada'}:await deliveryQuote(store,d.endereco,rates);
     const totalCentavos=subtotalCentavos-descontoCentavos+q.taxaEntregaCentavos+taxaPedidoCentavos;
     need(!trocoParaCentavos||trocoParaCentavos>=totalCentavos,'O troco deve ser para um valor igual ou maior que o total.');
     const requestId=id(d.requestId),pRef=ref('pedidos',storeId+'_'+requestId);
     const existing=await pRef.get();
-    if(existing.exists){need(existing.data().cliente?.celular===celular&&existing.data().slug===slug,'Pedido não encontrado para este celular.','not-found');return {ok:true,id:pRef.id,status:existing.data().status,totalCentavos:existing.data().totalCentavos}}
-    await rateLimit(storeId,String(request.rawRequest?.ip||'desconhecido').slice(0,100),[200,10]);
+    if(existing.exists){need(existing.data().cliente?.celular===celular&&existing.data().slug===slug,'Pedido não encontrado para este celular.','not-found');const fin=(await ref('pedidosFinanceiro',pRef.id).get()).data()||{};return {ok:true,id:pRef.id,status:existing.data().status,totalCentavos:existing.data().totalCentavos,codigoEntrega:fin.codigoEntregaPrivado||existing.data().codigoEntrega||'',existente:true}}
     const cliente={nome,tipoContato:'telefone',contato:celular,formaPagamento:d.formaPagamento};
     let clienteUid=null;if(request.auth?.uid){const acc=(await ref('acessos',request.auth.uid).get()).data();const conta=acc?.papel==='cliente'?(await ref('clientesConta',request.auth.uid).get()).data():null;if(conta?.ativo===true&&conta.celular===celular)clienteUid=request.auth.uid;}
-    const cRef=ref('clientesCardapio',M.customerId(storeId,cliente));
+    const cRef=ref('clientesCardapio',M.customerId(storeId,cliente)),codigoEntrega=D.deliveryPin();
     await db.runTransaction(async tx=>{
       const again=await tx.get(pRef);if(again.exists){need(again.data().cliente?.celular===celular,'Pedido não encontrado para este celular.','not-found');return}
       const cupomAtual=cupom?(await tx.get(cupom.ref)).data():null;if(cupom)checked(()=>M.couponDiscount(cupomAtual,subtotalCentavos));
@@ -103,10 +122,10 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
       // Cliente logado: endereço do pedido (com coordenadas) vira o salvo da conta única.
       if(contaRef&&q.endereco){const salvos=(contaAtual?.enderecos||[]).filter(e=>e.texto!==q.endereco.texto);tx.set(contaRef,{nome,enderecos:[{rotulo:'Casa',texto:q.endereco.texto,numero:q.endereco.numero,complemento:q.endereco.complemento,bairro:q.endereco.bairro||'',cidade:q.endereco.cidade||'',uf:q.endereco.uf||'',cep:q.endereco.cep||'',...(q.endereco.lat!=null?{lat:q.endereco.lat,lng:q.endereco.lng}:{})},...salvos].slice(0,5),atualizadoEm:now()},{merge:true})}
       if(cupom)tx.update(cupom.ref,{usos:(cupomAtual.usos||0)+1,atualizadoEm:now()});
-      tx.create(pRef,{...(clienteUid?{clienteUid}:{}),...(cupom?{cupom:{codigo:cupom.codigo,escopo:cupom.escopo,descontoCentavos}}:{}),descontoCentavos,codigoEntrega:String(Math.floor(1000+Math.random()*9000)),statusEm:now(),estabelecimentoId:storeId,estabelecimentoNome:store.nome,slug,clienteId:cRef.id,cliente:{nome,celular},itens,tipoEntrega,modoEntrega:q.modoEntrega,endereco:q.endereco,distanciaMetros:q.distanciaMetros,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,totalCentavos,formaPagamento:d.formaPagamento,pagamentoDiretoRestaurante:false,trocoParaCentavos,observacoes:D.clean(d.observacoes,300),status:'novo',eventos:[evento('novo')],criadoEm:now(),atualizadoEm:now()});
-      tx.create(ref('pedidosFinanceiro',pRef.id),{descontoCentavos,cupomEscopo:cupom?.escopo||null,estabelecimentoId:storeId,modoEntrega:q.modoEntrega,taxaEntregaLojaCentavos:q.taxaEntregaLojaCentavos||0,taxaMinimaLojaCentavos:q.taxaMinimaLojaCentavos||0,porKmLojaCentavos:q.porKmLojaCentavos||0,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,taxaEntregaPlataformaCentavos:q.taxaEntregaPlataformaCentavos,repasseMotoboyCentavos:q.repasseMotoboyCentavos,totalCentavos,formaPagamento:d.formaPagamento,criadoEm:now()});
+      tx.create(pRef,{...(clienteUid?{clienteUid}:{}),...(cupom?{cupom:{codigo:cupom.codigo,escopo:cupom.escopo,descontoCentavos}}:{}),descontoCentavos,codigoEntregaDefinido:true,statusEm:now(),estabelecimentoId:storeId,estabelecimentoNome:store.nome,slug,clienteId:cRef.id,cliente:{nome,celular},itens,tipoEntrega,modoEntrega:q.modoEntrega,endereco:q.endereco,distanciaMetros:q.distanciaMetros,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,totalCentavos,formaPagamento:d.formaPagamento,pagamentoDiretoRestaurante:false,trocoParaCentavos,observacoes:D.clean(d.observacoes,300),status:'novo',eventos:[evento('novo')],criadoEm:now(),atualizadoEm:now()});
+      tx.create(ref('pedidosFinanceiro',pRef.id),{descontoCentavos,cupomEscopo:cupom?.escopo||null,estabelecimentoId:storeId,modoEntrega:q.modoEntrega,taxaEntregaLojaCentavos:q.taxaEntregaLojaCentavos||0,taxaMinimaLojaCentavos:q.taxaMinimaLojaCentavos||0,porKmLojaCentavos:q.porKmLojaCentavos||0,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,taxaEntregaPlataformaCentavos:q.taxaEntregaPlataformaCentavos,repasseMotoboyCentavos:q.repasseMotoboyCentavos,totalCentavos,formaPagamento:d.formaPagamento,codigoEntregaPrivado:codigoEntrega,codigoEntregaHash:D.deliveryPinHash(pRef.id,codigoEntrega),pinTentativas:0,criadoEm:now()});
     });
-    const criado=(await pRef.get()).data();if(pushTo&&store.authUid)pushTo([store.authUid],'Novo pedido Tocou, Chegou',nome+' · '+store.nome,'/loja/pedidos');return {ok:true,id:pRef.id,status:'novo',totalCentavos,descontoCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,subtotalCentavos,codigoEntrega:criado?.codigoEntrega||'',tempoPreparoMinutos:menu.tempoPreparoMinutos||30};
+    const criado=(await pRef.get()).data(),finCriado=(await ref('pedidosFinanceiro',pRef.id).get()).data()||{};if(pushTo&&store.authUid)pushTo([store.authUid],'Novo pedido Tocou, Chegou',nome+' · '+store.nome,'/loja/pedidos');return {ok:true,id:pRef.id,status:'novo',totalCentavos,descontoCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,subtotalCentavos,codigoEntrega:finCriado.codigoEntregaPrivado||criado?.codigoEntrega||codigoEntrega,tempoPreparoMinutos:menu.tempoPreparoMinutos||30};
   });
   const consultarPedidoPublico=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{},celular=checked(()=>M.normalizeContact('telefone',d.celular)),slugConsulta=checked(()=>M.slug(d.slug));
@@ -122,13 +141,21 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
     if(entregaId){const ent=(await ref('entregas',entregaId).get()).data();temFotoEntrega=!!ent?.fotoEntrega?.path;
       if(ent?.motoboyUid&&['aceita','coletada','em_transporte'].includes(ent.status)){const pres=(await ref('presencas',ent.motoboyUid).get()).data();
         if(pres?.online&&pres.lat!=null&&pres.atualizadoEm?.toMillis()>Date.now()-180000)motoboyLocal={lat:pres.lat,lng:pres.lng,em:pres.atualizadoEm.toMillis()};}}
-    const storeDoc=(await ref('estabelecimentos',p.estabelecimentoId).get()).data();
+    const finDoc=(await ref('pedidosFinanceiro',d.id).get()).data()||{};const storeDoc=(await ref('estabelecimentos',p.estabelecimentoId).get()).data();
     const lojaLocal=storeDoc?.cerca?.lat!=null?{lat:storeDoc.cerca.lat,lng:storeDoc.cerca.lng}:null;
-    return {id:d.id,descontoCentavos:p.descontoCentavos||0,cupom:p.cupom||null,avaliado:!!p.avaliadoEm,entregaId,temFotoEntrega,motoboyLocal,lojaLocal,destinoLocal:p.endereco?.lat!=null?{lat:p.endereco.lat,lng:p.endereco.lng}:null,status:p.status,pagamentoOnline:p.pagamentoOnline||null,totalCentavos:p.totalCentavos,itens:p.itens,tipoEntrega:p.tipoEntrega,formaPagamento:p.formaPagamento,criadoEm:p.criadoEm?.toMillis?.()||null,codigoEntrega:p.codigoEntrega||'',timeline:etapas.map(e=>({status:e,em:(p.eventos||[]).find(x=>x.tipo===e)?.em?.toMillis?.()||null,concluida:etapas.indexOf(p.status)>=etapas.indexOf(e)&&!['recusado','cancelado'].includes(p.status)})),eventos:(p.eventos||[]).map(x=>({tipo:x.tipo,em:x.em?.toMillis?.()||null}))};
+    return {id:d.id,descontoCentavos:p.descontoCentavos||0,cupom:p.cupom||null,avaliado:!!p.avaliadoEm,entregaId,temFotoEntrega,motoboyLocal,lojaLocal,destinoLocal:p.endereco?.lat!=null?{lat:p.endereco.lat,lng:p.endereco.lng}:null,status:p.status,pagamentoOnline:p.pagamentoOnline||null,totalCentavos:p.totalCentavos,itens:p.itens,tipoEntrega:p.tipoEntrega,formaPagamento:p.formaPagamento,criadoEm:p.criadoEm?.toMillis?.()||null,codigoEntrega:finDoc.codigoEntregaPrivado||p.codigoEntrega||'',timeline:etapas.map(e=>({status:e,em:(p.eventos||[]).find(x=>x.tipo===e)?.em?.toMillis?.()||null,concluida:etapas.indexOf(p.status)>=etapas.indexOf(e)&&!['recusado','cancelado'].includes(p.status)})),eventos:(p.eventos||[]).map(x=>({tipo:x.tipo,em:x.em?.toMillis?.()||null}))};
   });
   const transitions=OS.ORDER_TRANSITIONS;
   const atualizarPedido=op(['estabelecimento','adm'],async(a,d)=>{
     const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId,pRef=ref('pedidos',id(d.id));
+    if(d.status==='entregue'){
+      const before=(await pRef.get()).data();
+      need(before&&before.estabelecimentoId===storeId,'Pedido não autorizado.','permission-denied');
+      if(before.tipoEntrega!=='retirada'&&(before.codigoEntrega||before.codigoEntregaDefinido)){
+        const override=a.papel==='adm'&&d.overridePin===true&&D.clean(d.motivoOverride,200).length>=3;
+        await assertDeliveryPin(pRef.id,d.codigoEntrega,override);
+      }
+    }
     return db.runTransaction(async tx=>{
       const p=(await tx.get(pRef)).data();
       need(p&&p.estabelecimentoId===storeId,'Pedido não autorizado.','permission-denied');
@@ -140,8 +167,10 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
       if(p.status===d.status&&!d.entregaId)return {ok:true,status:p.status};
       need(p.status===d.status||transitions[p.status]?.includes(d.status),'Transição não permitida para este pedido.','failed-precondition');
       const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),charge=await tx.get(cRef);
+      const cupomRef=p.cupom?.codigo?ref('cupons',(p.cupom.escopo==='plataforma'?'plataforma':storeId)+'_'+p.cupom.codigo):null,cupomSnap=cupomRef?await tx.get(cupomRef):null;
       if(d.status==='aceito'&&!charge.exists){const fin=(await tx.get(ref('pedidosFinanceiro',pRef.id))).data()||{};const taxaPedido=p.taxaPedidoCentavos||299,taxaEntrega=fin.taxaEntregaPlataformaCentavos||0;tx.create(cRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome||'',pedidoId:pRef.id,tipo:'pedido',taxaPedidoCentavos:taxaPedido,taxaEntregaPlataformaCentavos:taxaEntrega,totalCentavos:B.platformFeeCents(taxaPedido,taxaEntrega),periodo:B.periodKey(),status:p.pagamentoOnline?.status==='pago'?'paga_gateway':'aberta',criadoEm:now(),atualizadoEm:now()})}
       if(['cancelado','recusado'].includes(d.status)&&charge.exists&&charge.data().status==='aberta')tx.update(cRef,{status:'cancelada',atualizadoEm:now()});
+      if(['cancelado','recusado'].includes(d.status)&&cupomSnap?.exists&&!p.cupomLiberado)tx.update(cupomRef,{usos:Math.max(0,(cupomSnap.data().usos||0)-1),atualizadoEm:now()});
       // Cancelar pedido PAGO não conclui reembolso: nasce solicitação
       // idempotente; só webhook/consulta MP confirma (billing.cjs).
       let reembolsoSolicitado=false;
@@ -149,12 +178,13 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
       // PIN obrigatório p/ concluir ENTREGA com PIN (ausente ou errado
       // rejeita). Retirada é fluxo distinto: loja confirma a retirada sem
       // PIN de entrega. Override só ADM, explícito e auditado.
-      if(d.status==='entregue'&&p.tipoEntrega!=='retirada'&&p.codigoEntrega){
-        const pinOk=String(d.codigoEntrega||'')===String(p.codigoEntrega);
+      if(d.status==='entregue'&&p.tipoEntrega!=='retirada'&&(p.codigoEntrega||p.codigoEntregaDefinido)){
+        const finPin=(await tx.get(ref('pedidosFinanceiro',pRef.id))).data()||{};
+        const pinOk=D.deliveryPinMatches(pRef.id,d.codigoEntrega,finPin.codigoEntregaHash,p.codigoEntrega);
         const override=a.papel==='adm'&&d.overridePin===true&&D.clean(d.motivoOverride,200).length>=3;
         need(pinOk||override,'Informe o PIN de entrega correto do cliente.','permission-denied');
         if(override&&!pinOk)audit(tx,a.uid,'override_pin_entrega',pRef.id);
-      }tx.update(pRef,{status:d.status,statusEm:now(),...(reembolsoSolicitado?{pagamentoOnline:{...(p.pagamentoOnline||{}),status:'reembolso_solicitado'}}:{}),...(d.entregaId?{entregaId:d.entregaId}:{}),eventos:FieldValue.arrayUnion(evento(d.status)),atualizadoEm:now()});
+      }tx.update(pRef,{status:d.status,statusEm:now(),...(reembolsoSolicitado?{pagamentoOnline:{...(p.pagamentoOnline||{}),status:'reembolso_solicitado'}}:{}),...(d.entregaId?{entregaId:d.entregaId}:{}),eventos:FieldValue.arrayUnion(evento(d.status)),...(['cancelado','recusado'].includes(d.status)&&p.cupom?{cupomLiberado:true}:{}),atualizadoEm:now()});
       audit(tx,a.uid,'pedido_'+d.status,pRef.id);return {ok:true,status:d.status,clienteUid:p.clienteUid||null};
     }).then(r=>{if(pushTo&&r.clienteUid)pushTo([r.clienteUid],'Seu pedido atualizou','Status: '+r.status,'/cliente');return {ok:true,status:r.status}});
   });

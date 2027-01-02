@@ -4,16 +4,18 @@
     "slug": "tocou-chegou-motoboy",
     "version": "0.1.0",
     "android": {
-      "package": "br.com.tocouchegou.motoboy"
+      "package": "br.com.tocouchegou.motoboy",
+      "versionCode": 1
     },
     "ios": {
-      "bundleIdentifier": "br.com.tocouchegou.motoboy"
+      "bundleIdentifier": "br.com.tocouchegou.motoboy",
+      "buildNumber": "1"
     },
     "plugins": [
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Permitir compartilhamento opcional da localiza\u00e7\u00e3o aproximada enquanto dispon\u00edvel para entregas."
+          "locationWhenInUsePermission": "Permitir compartilhamento opcional da localização aproximada enquanto disponível para entregas."
         }
       ],
       "expo-notifications"
@@ -22,6 +24,9 @@
       "eas": {
         "projectId": "SUBSTITUIR_PELO_PROJECT_ID_EAS"
       }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
     }
   }
 }

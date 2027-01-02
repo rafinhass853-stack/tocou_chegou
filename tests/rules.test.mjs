@@ -148,7 +148,9 @@ test('garçom lê só mesas/comandas/cardápio da própria loja e não escreve d
   await assertFails(getDoc(doc(garcom,'mesas/mesa-2')));
   await assertSucceeds(getDoc(doc(garcom,'comandasMesa/comanda-1')));
   await assertSucceeds(getDoc(doc(garcom,'pedidosMesa/pedido-mesa-1')));
-  await assertSucceeds(getDoc(doc(garcom,'cardapios/store-0001')));
+  await assertFails(getDoc(doc(garcom,'cardapios/store-0001'))); // projeção enxuta via obterSalaoGarcom
+  await assertFails(getDoc(doc(garcom,'estabelecimentos/store-0001')));
+  await assertFails(getDoc(doc(garcom,'pedidosFinanceiro/pedido-1')));
   await assertFails(getDoc(doc(garcom,'cardapios/store-0002')));
   await assertFails(getDoc(doc(garcom,'pagamentosOnline/pag-0001')));
   await assertFails(setDoc(doc(garcom,'mesas/mesa-9'),{estabelecimentoId:'store-0001',numero:9}));

@@ -86,4 +86,26 @@ function validId(s){return typeof s==='string'&&/^[A-Za-z0-9_-]{8,128}$/.test(s)
 function safeMoney(v){return Number.isSafeInteger(v)&&v>=0&&v<=1000000000}
 function available(balance,charge){return safeMoney(balance)&&safeMoney(charge)&&balance>=charge}
 function presenceFresh(row,now=Date.now()){return row?.online===true&&row.atualizadoEm?.toMillis?.()>now-120000}
-module.exports={digits,clean,validDocument,emailValid,loginEmail,normalizePhone,phoneVariants,courierLoginEmail,waiterLoginEmail,customerLoginEmail,parseCustomerIdentifier,normalizePlate,validPlate,validPassword,slug,defaultRates,ratesValid,quote,ownDeliveryConfig,ownDeliveryFee,canTransition,validId,safeMoney,available,presenceFresh};
+// PIN de entrega: 6 dígitos de fonte criptográfica, guardado só como hash
+// fora do documento legível pela loja/motoboy. Tentativas têm trava temporal.
+function deliveryPin(){return String(require('node:crypto').randomInt(100000,1000000))}
+function deliveryPinHash(orderId,pin){return require('node:crypto').createHash('sha256').update('pin-entrega:'+String(orderId)+':'+String(pin||'')).digest('hex')}
+function deliveryPinMatches(orderId,pin,hash,legacyPin){
+  const given=String(pin||'');
+  if(!/^\d{4,6}$/.test(given))return false;
+  if(hash){const a=Buffer.from(deliveryPinHash(orderId,given)),b=Buffer.from(String(hash));return a.length===b.length&&require('node:crypto').timingSafeEqual(a,b)}
+  return !!legacyPin&&given===String(legacyPin);
+}
+function pinAttemptState(row={},nowMs=Date.now()){
+  const lockedUntil=Number(row.pinBloqueadoAteMs)||0;
+  return {bloqueado:lockedUntil>nowMs,tentativas:Number(row.pinTentativas)||0,bloqueadoAteMs:lockedUntil};
+}
+// Elegibilidade mínima também do motoboy próprio: adulto/documentação
+// conferida pela loja, CNH categoria A vigente e placa válida.
+function courierEligible(row={},nowMs=Date.now()){
+  const validade=String(row.cnhValidade||'');
+  return row.ativo!==false&&row.elegibilidadeVerificada===true&&validDocument(row.cpf||row.documentoNorm,'motoboy')&&String(row.cnhCategoria||'').toUpperCase().includes('A')&&/^\d{4}-\d{2}-\d{2}$/.test(validade)&&new Date(validade+'T23:59:59-03:00').getTime()>nowMs&&validPlate(row.placa);
+}
+// Bypass de anexos só existe em emulador/projeto demo; produção nunca.
+function testBypassAllowed(env=process.env){return env.FUNCTIONS_EMULATOR==='true'||String(env.GCLOUD_PROJECT||'').startsWith('demo-')}
+module.exports={deliveryPin,deliveryPinHash,deliveryPinMatches,pinAttemptState,courierEligible,testBypassAllowed,digits,clean,validDocument,emailValid,loginEmail,normalizePhone,phoneVariants,courierLoginEmail,waiterLoginEmail,customerLoginEmail,parseCustomerIdentifier,normalizePlate,validPlate,validPassword,slug,defaultRates,ratesValid,quote,ownDeliveryConfig,ownDeliveryFee,canTransition,validId,safeMoney,available,presenceFresh};

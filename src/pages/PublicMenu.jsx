@@ -41,14 +41,15 @@ function PublicCustomerForm({menu}){
   </form></section>;
 }
 
-const savedCustomer=slug=>{try{return JSON.parse(localStorage.getItem('tc-cliente-'+slug)||'null')}catch{return null}};
+// Privacidade: dados pessoais/histórico não ficam em localStorage; legado é apagado.
+const clearLegacyCustomerStorage=slug=>{try{localStorage.removeItem('tc-cliente-'+slug);localStorage.removeItem('tc-pedidos-'+slug)}catch{}};
 function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
-  const saved=savedCustomer(menu.slug);const {user,access}=useSession('cliente');const conta=useDoc('clientesConta',access?.papel==='cliente'?user?.uid:null);
+  clearLegacyCustomerStorage(menu.slug);const saved=null;const {user,access}=useSession('cliente');const conta=useDoc('clientesConta',access?.papel==='cliente'?user?.uid:null);
   const [nome,setNome]=useState(saved?.nome||''),[celular,setCelular]=useState(saved?.celular||''),[tipoEntrega,setTipoEntrega]=useState('entrega'),
     [endereco,setEndereco]=useState(normalizeAddress(saved?.endereco)),filledFor=useRef(null),
     [formaPagamento,setFormaPagamento]=useState('pix_online'),[observacoes,setObservacoes]=useState(''),
     [aceite,setAceite]=useState(false),[website,setWebsite]=useState(''),[quote,setQuote]=useState(null),[done,setDone]=useState(null),
-    [online,setOnline]=useState(null),[quoting,setQuoting]=useState(false),lastQuoteSignature=useRef(''),[payStatus,setPayStatus]=useState(''),[cupomCodigo,setCupomCodigo]=useState(''),[cupom,setCupom]=useState(null),[nota,setNota]=useState(5),[notaEntrega,setNotaEntrega]=useState(5),[comentario,setComentario]=useState(''),[history,setHistory]=useState(()=>{try{return JSON.parse(localStorage.getItem('tc-pedidos-'+menu.slug)||'[]')}catch{return []}}),action=useAction();
+    [online,setOnline]=useState(null),[quoting,setQuoting]=useState(false),lastQuoteSignature=useRef(''),[payStatus,setPayStatus]=useState(''),[cupomCodigo,setCupomCodigo]=useState(''),[cupom,setCupom]=useState(null),[nota,setNota]=useState(5),[notaEntrega,setNotaEntrega]=useState(5),[comentario,setComentario]=useState(''),[history,setHistory]=useState([]),action=useAction();
   // Logado: nome, celular e endereço salvo (com localização) autopreenchem,
   // sem apagar o que já foi digitado neste checkout.
   useEffect(()=>{const c=conta.item;if(c&&filledFor.current!==user?.uid){filledFor.current=user?.uid;setNome(n=>n||c.nome||'');setCelular(n=>n||c.celular||'');setEndereco(x=>mergeSavedAddress(x,c.enderecos?.[0]))}},[conta.item,user?.uid]);
@@ -70,7 +71,7 @@ function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
   const submit=async e=>{e.preventDefault();
     const assinatura=menu.slug+':'+JSON.stringify(cartItems)+':'+tipoEntrega+':'+celular;let requestId;try{const salvo=JSON.parse(sessionStorage.getItem('tc-request-id')||'null');requestId=salvo?.assinatura===assinatura?salvo.id:crypto.randomUUID();sessionStorage.setItem('tc-request-id',JSON.stringify({assinatura,id:requestId}))}catch{requestId=crypto.randomUUID()}
     const r=await action.run(()=>call('criarPedidoPublico',{slug:menu.slug,requestId,itens:cartItems,tipoEntrega,endereco,cliente:{nome,celular},formaPagamento,trocoParaCentavos:0,observacoes,aceite,website,cupomCodigo:cupom?cupomCodigo.trim():''}),'Pedido enviado ao restaurante!');
-    if(r?.ok){try{localStorage.setItem('tc-cliente-'+menu.slug,JSON.stringify({nome,celular,endereco}));const h=[{id:r.id,totalCentavos:r.totalCentavos,em:Date.now()},...history].slice(0,10);localStorage.setItem('tc-pedidos-'+menu.slug,JSON.stringify(h));setHistory(h)}catch{}
+    if(r?.ok){clearLegacyCustomerStorage(menu.slug);setHistory(h=>[{id:r.id,totalCentavos:r.totalCentavos,em:Date.now()},...h].slice(0,10));
       {const pay=await action.run(()=>call('criarPagamentoOnline',{pedidoId:r.id,celular,metodo:formaPagamento}),'Pagamento gerado.');setDone({...r,pagamento:pay||null})}
       try{sessionStorage.removeItem('tc-request-id')}catch{}clearCart()}
   };

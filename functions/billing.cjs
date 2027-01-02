@@ -38,17 +38,17 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
   const fecharCobrancas=admin(async(a,d)=>{
     const storeId=id(d.estabelecimentoId),periodo=/^\d{4}-\d{2}$/.test(d.periodo||'')?d.periodo:B.periodKey();
     const fRef=ref('fechamentosPlataforma',storeId+'_'+periodo);
-    const snap=await db.collection('cobrancasPlataforma').where('estabelecimentoId','==',storeId).where('periodo','==',periodo).where('status','==','aberta').get();
-    need(snap.size>0,'Nenhuma cobrança aberta neste período.','failed-precondition');
-    const total=snap.docs.reduce((s,x)=>s+Number(x.data().totalCentavos||0),0);
-    await db.runTransaction(async tx=>{
+    return db.runTransaction(async tx=>{
       const f=await tx.get(fRef);need(!f.exists||f.data().status==='cancelado','Fechamento já existe para este período.','already-exists');
+      const snap=await tx.get(db.collection('cobrancasPlataforma').where('estabelecimentoId','==',storeId).where('periodo','==',periodo).where('status','==','aberta').limit(500));
+      need(snap.size>0,'Nenhuma cobrança aberta neste período.','failed-precondition');
+      const total=snap.docs.reduce((s,x)=>s+Number(x.data().totalCentavos||0),0);
       const store=(await tx.get(ref('estabelecimentos',storeId))).data();need(store,'Loja não encontrada.','not-found');
       tx.set(fRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome,periodo,totalCentavos:total,quantidade:snap.size,status:'aguardando_pagamento',vencimentoEm:Timestamp.fromMillis(Date.now()+7*86400000),criadoEm:now(),atualizadoEm:now()});
       snap.docs.forEach(x=>tx.update(x.ref,{status:'fechada',fechamentoId:fRef.id,atualizadoEm:now()}));
       audit(tx,a.uid,'fechar_cobrancas',fRef.id);
+      return {ok:true,id:fRef.id,totalCentavos:total,quantidade:snap.size};
     });
-    return {ok:true,id:fRef.id,totalCentavos:total,quantidade:snap.size};
   });
   const registrarBaixaCobranca=admin(async(a,d)=>{
     const fRef=ref('fechamentosPlataforma',id(d.id)),forma=D.clean(d.formaPagamento,40)||'pix';
@@ -67,16 +67,20 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     });
   });
   const verificarAtrasos=admin(async(a)=>{
-    const snap=await db.collection('fechamentosPlataforma').where('status','==','aguardando_pagamento').get();
-    const overdue=snap.docs.filter(x=>(x.data().vencimentoEm?.toMillis?.()||0)<Date.now());
-    const stores=[...new Set(overdue.map(x=>x.data().estabelecimentoId))];
-    await db.runTransaction(async tx=>{const drafts=await Promise.all(stores.map(s=>tx.get(ref('cardapios',s))));stores.forEach((s,i)=>{tx.update(ref('estabelecimentos',s),{pausadaCobranca:true,atualizadoEm:now()});const slug=drafts[i].data()?.slugReservado;if(slug){tx.set(ref('cardapiosPublicos',slug),{vitrine:false},{merge:true});tx.set(ref('vitrinePublica',slug),{vitrine:false},{merge:true})}});audit(tx,a.uid,'pausar_atraso',stores.join(',')||'nenhuma')});
-    return {ok:true,pausadas:stores.length};
+    return db.runTransaction(async tx=>{
+      const snap=await tx.get(db.collection('fechamentosPlataforma').where('status','==','aguardando_pagamento').orderBy('criadoEm','asc').limit(500));
+      const overdue=snap.docs.filter(x=>(x.data().vencimentoEm?.toMillis?.()||0)<Date.now());
+      const stores=[...new Set(overdue.map(x=>x.data().estabelecimentoId))];
+      const drafts=await Promise.all(stores.map(s=>tx.get(ref('cardapios',s))));
+      stores.forEach((s,i)=>{tx.update(ref('estabelecimentos',s),{pausadaCobranca:true,atualizadoEm:now()});const slug=drafts[i].data()?.slugReservado;if(slug){tx.set(ref('cardapiosPublicos',slug),{vitrine:false},{merge:true});tx.set(ref('vitrinePublica',slug),{vitrine:false},{merge:true})}});
+      audit(tx,a.uid,'pausar_atraso',stores.join(',')||'nenhuma');
+      return {ok:true,pausadas:stores.length};
+    });
   });
   // Pagamento online do pedido: só funciona com o botão ADM ligado.
   const criarPagamentoOnline=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{},g=await readGateway();
-    need(g.ativo===true,'Pagamento online desligado. Pague direto ao restaurante.','failed-precondition');
+    need(g.ativo===true,'Pagamento online Mercado Pago desligado na plataforma. A loja precisa ativar/configurar para receber pedidos.','failed-precondition');
     need(['pix_online','debito_online','cartao_online'].includes(d.metodo),'Método online inválido.');
     let celular;try{celular=M.normalizeContact('telefone',d.celular)}catch(e){throw new HttpsError('invalid-argument',e.message)}
     const ip=String(request.rawRequest?.ip||'desconhecido').slice(0,100),hour=Math.floor(Date.now()/3600000);
@@ -155,7 +159,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       const pRef=ref('pedidos',payment.externalReference);let confirmado=null;
       await db.runTransaction(async tx=>{
         const p=(await tx.get(pRef)).data();if(!p)return;
-        const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef.id));
+        const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef.id).limit(50));
         // Só confirma se o pagamento do gateway é o que nós criamos, pelo valor exato.
         const match=pays.docs.find(x=>x.data().gateway==='asaas'&&x.data().gatewayId===payment.id&&Math.round(Number(payment.value)*100)===x.data().totalCentavos);
         if(!match||match.data().status==='pago')return; // idempotente: replay não reescreve pagoEm
@@ -200,7 +204,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     const url='https://auth.mercadolivre.com.br/authorization?response_type=code&client_id='+encodeURIComponent(mpClientId.value())+'&redirect_uri='+encodeURIComponent(mpRedirectUri())+'&state='+encodeURIComponent(state);
     return {ok:true,url};
   });
-  const callbackMercadoPago=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
+  const callbackMercadoPago=onRequest({region:'us-central1',invoker:'public',maxInstances:5},async(req,res)=>{
     try{
       const code=String(req.query.code||''),state=String(req.query.state||'');
       if(!code||!state)return res.status(400).send('Link inválido.');
@@ -216,7 +220,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
         tx.update(ref('estabelecimentos',s.estabelecimentoId),{mpConectado:true,mpUserId:conta.userId,mpConta:conta,mpConectadoEm:now(),atualizadoEm:now()});
         tx.delete(sRef);audit(tx,s.uid,'conectar_mercado_pago',s.estabelecimentoId);
       });
-      const quem=[conta.nome,conta.nickname&&'@'+conta.nickname,conta.emailMascarado].filter(Boolean).join(' · ');
+      const esc=v=>String(v||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const quem=[conta.nome,conta.nickname&&'@'+conta.nickname,conta.emailMascarado].filter(Boolean).map(esc).join(' · ');
       return res.send('Mercado Pago conectado na conta: '+quem+' (ID '+conta.userId+'). Confira se é a conta da loja. Pode fechar esta página e voltar ao Tocou, Chegou.');
     }catch(ex){require('./observability.cjs').log('ERROR',{event:'webhook_erro',code:ex?.code||ex?.name||'desconhecido'});return res.status(500).send('Falha ao conectar. Tente novamente.')}
   });
@@ -271,7 +275,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     });
     return {ok:true};
   });
-  const webhookMercadoPago=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
+  const webhookMercadoPago=onRequest({region:'us-central1',invoker:'public',maxInstances:10},async(req,res)=>{
     try{
       const secret=mpWebhookSecret.value(),sig=String(req.get('x-signature')||''),reqId=String(req.get('x-request-id')||'');
       const dataId=String(req.body?.data?.id||req.query['data.id']||'');
@@ -282,8 +286,8 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       // pago sozinho) — mas evento sem re-consulta (mp-connect) exige
       // assinatura, e a ausência do segredo fica registrada p/ correção.
       const assinaturaValida=B.mpWebhookSignatureValid(secret,sig,reqId,dataId);
-      if(secret&&!assinaturaValida)return res.status(401).json({erro:'nao autorizado'});
-      if(!secret)require('./observability.cjs').log('ERROR',{event:'webhook_mp_sem_segredo_configurado'});
+      if(!secret){require('./observability.cjs').log('ERROR',{event:'webhook_mp_sem_segredo_configurado'});return res.status(503).json({erro:'webhook nao configurado'})}
+      if(!assinaturaValida)return res.status(401).json({erro:'nao autorizado'});
       const tipo=String(req.body?.type||''),acao=String(req.body?.action||'');
       if(tipo==='mp-connect'||acao.startsWith('application.')){
         if(!assinaturaValida)return res.status(401).json({erro:'nao autorizado'}); // desvincular conta exige webhook autenticado
@@ -351,14 +355,14 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
           return res.json({ok:true});
         }
         let hintDocs=[];
-        if(pedidoHint)hintDocs=(await db.collection('pagamentosOnline').where('pedidoId','==',pedidoHint).get()).docs;
+        if(pedidoHint)hintDocs=(await db.collection('pagamentosOnline').where('pedidoId','==',pedidoHint).limit(50).get()).docs;
         else hintDocs=(await db.collection('pagamentosOnline').where('gatewayId','==',dataId).limit(1).get()).docs;
         const hintLojaId=hintDocs[0]?.data()?.estabelecimentoId;
         const credHint=hintLojaId?(await ref('pagamentosCredenciaisLoja',hintLojaId).get()).data():null;
         const payment=await mp('/v1/payments/'+encodeURIComponent(dataId),null,credHint?.mpAccessToken);
         if(!D.validId(payment.external_reference))return res.json({ok:true,ignorado:true});
         if(pedidoHint&&payment.external_reference!==pedidoHint)return res.json({ok:true,ignorado:true});
-        const docs=hintDocs.length&&hintDocs[0].data().pedidoId===payment.external_reference?hintDocs:(await db.collection('pagamentosOnline').where('pedidoId','==',payment.external_reference).get()).docs;
+        const docs=hintDocs.length&&hintDocs[0].data().pedidoId===payment.external_reference?hintDocs:(await db.collection('pagamentosOnline').where('pedidoId','==',payment.external_reference).limit(50).get()).docs;
         const totalPayment=Math.round(Number(payment.transaction_amount)*100);
         const metodoPorTipo={bank_transfer:'pix_online',debit_card:'debito_online',credit_card:'cartao_online'}[payment.payment_type_id]||'';
         const candidato=docs.find(x=>x.data().gateway==='mercadopago'&&String(x.data().gatewayId||'')===String(dataId))
@@ -402,7 +406,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       const pRef=ref('pedidos',pedidoId);let confirmado=null;
       await db.runTransaction(async tx=>{
         const p=(await tx.get(pRef)).data();if(!p)return;
-        const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef.id));
+        const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef.id).limit(50));
         const match=pays.docs.find(x=>x.data().gateway==='mercadopago'&&gatewayPaymentId&&String(x.data().gatewayId||'')===gatewayPaymentId)
           ||pays.docs.find(x=>x.data().gateway==='mercadopago'&&['payments','checkout_pro'].includes(x.data().api)&&x.data().totalCentavos===totalEsperado&&(!metodoGateway||x.data().metodo===metodoGateway))
           ||pays.docs.find(x=>x.data().gateway==='mercadopago'&&x.data().totalCentavos===totalEsperado);

@@ -28,7 +28,7 @@ function tablesPlanInput(raw={},nowMs=Date.now(),current={}){
   check(['ativar','trial','desativar'].includes(acao),'Ação do plano de mesas inválida.');
   if(acao==='desativar')return {acao,status:'inativo',dias:0,vencimentoMs:timestampMs(current?.vencimentoEm),cobrar:false};
   const dias=raw.dias==null?30:Number(raw.dias);
-  check(Number.isSafeInteger(dias)&&dias>=1&&dias<=366,'Período do plano deve ficar entre 1 e 366 dias.');
+  check(Number.isSafeInteger(dias)&&dias>=1&&dias<=31,'Período do plano deve ficar entre 1 e 31 dias por mensalidade de R$ 99,90.');
   const atual=tablesPlanState(current,nowMs);
   const base=atual.ativo&&atual.vencimentoMs>nowMs?atual.vencimentoMs:nowMs;
   return {acao,status:acao==='trial'?'trial':'ativo',dias,vencimentoMs:base+dias*86400000,cobrar:acao==='ativar'};

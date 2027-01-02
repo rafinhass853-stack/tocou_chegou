@@ -39,3 +39,17 @@ test('entrega própria: taxa mínima ou km, legado fixo',()=>{
   assert.throws(()=>d.ownDeliveryFee(cfg,null),/distância/);
   assert.equal(d.ownDeliveryConfig({ativa:false,taxaCentavos:500}),null);
 });
+
+test('PIN entrega criptográfico, hash e trava de tentativas',()=>{
+  const {deliveryPin,deliveryPinHash,deliveryPinMatches,pinAttemptState,courierEligible,testBypassAllowed}=require('./domain.cjs');
+  const pin=deliveryPin();assert.match(pin,/^\d{6}$/);
+  const hash=deliveryPinHash('pedido123',pin);
+  assert.equal(deliveryPinMatches('pedido123',pin,hash),true);
+  assert.equal(deliveryPinMatches('pedido123','000000',hash),false);
+  assert.equal(deliveryPinMatches('pedido123','4321',null,'4321'),true);
+  assert.equal(pinAttemptState({pinTentativas:5,pinBloqueadoAteMs:2000},1000).bloqueado,true);
+  assert.equal(courierEligible({ativo:true,elegibilidadeVerificada:true,cpf:'39053344705',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23'}),true);
+  assert.equal(courierEligible({ativo:true,elegibilidadeVerificada:false,cpf:'39053344705',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23'}),false);
+  assert.equal(testBypassAllowed({GCLOUD_PROJECT:'tocouchegou'}),false);
+  assert.equal(testBypassAllowed({FUNCTIONS_EMULATOR:'true'}),true);
+});

@@ -1,4 +1,4 @@
-import React,{useMemo,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {call,brl,date,useAction,useRecords,useDoc} from '../services';
 import {Page,Button,Notice,State,Empty,Metric,Field} from '../components/UI';
 import {maskPhone} from '../credentials';
@@ -10,13 +10,16 @@ export const presencialLabels={dinheiro:'Dinheiro (presencial)',cartao_credito_p
 const reqId=()=>crypto.randomUUID().replaceAll('-','').slice(0,24);
 const statusClass=s=>s==='livre'?'green':s==='conta'?'amber':'red';
 
-export function useTableData(storeId){
-  const store=useDoc('estabelecimentos',storeId||null);
+export function useTableData(storeId,garcom=false){
+  const storeDoc=useDoc('estabelecimentos',garcom?null:storeId||null);
+  const [projection,setProjection]=useState(null);
+  useEffect(()=>{if(!garcom||!storeId)return;let alive=true;const load=()=>call('obterSalaoGarcom',{}).then(r=>alive&&setProjection(r)).catch(()=>{});load();const i=setInterval(()=>{if(!document.hidden)load()},30000);return()=>{alive=false;clearInterval(i)}},[garcom,storeId]);
+  const store=garcom?{item:projection?.store||null,loading:!projection,error:''}:storeDoc;
   const mesas=useRecords('mesas','estabelecimentoId',storeId||'x','criadoEm',200,!!storeId);
   const comandas=useRecords('comandasMesa','estabelecimentoId',storeId||'x','criadoEm',200,!!storeId);
   const pedidos=useRecords('pedidosMesa','estabelecimentoId',storeId||'x','criadoEm',200,!!storeId);
-  const draft=useDoc('cardapios',storeId||null);
-  return {store,mesas:{...mesas,items:[...mesas.items].sort((a,b)=>a.numero-b.numero)},comandas,pedidos,menu:draft.item?.dados||null,draft};
+  const draftDoc=useDoc('cardapios',garcom?null:storeId||null);const draft=garcom?{item:projection?{dados:projection.menu}:null}:draftDoc;
+  return {store,mesas:{...mesas,items:[...mesas.items].sort((a,b)=>a.numero-b.numero)},comandas,pedidos,menu:garcom?(projection?.menu||null):(draft.item?.dados||null),draft};
 }
 function insights(comandas,mesas){
   const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date());
@@ -31,7 +34,7 @@ function insights(comandas,mesas){
 }
 
 function MenuLaunch({menu,comanda,action}){
-  const [search,setSearch]=useState(''),[categoria,setCategoria]=useState(''),[cart,setCart]=useState({});
+  const [search,setSearch]=useState(''),[categoria,setCategoria]=useState(''),[cart,setCart]=useState({}),pendingLaunch=useRef(null);
   const produtos=(menu?.produtos||[]).filter(p=>p.ativo&&!p.esgotado);
   const combos=(menu?.combos||[]).filter(c=>c.ativo);
   const categorias=[...new Set(produtos.map(p=>p.categoria).filter(Boolean))];
@@ -47,17 +50,17 @@ function MenuLaunch({menu,comanda,action}){
     <select aria-label="Categoria" value={categoria} onChange={e=>setCategoria(e.target.value)}><option value="">Todas as categorias</option>{categorias.map(c=><option key={c} value={c}>{c}</option>)}</select></div>
     <div className="mesa-menu-grid">{visible.map(p=>{const row=cart[keyOf('produto',p.id)];return <article className="mesa-menu-item" key={p.id}>
       <strong>{p.nome}</strong><small>{p.categoria}{p.descricao?' · '+p.descricao:''}</small><span>{brl(p.precoCentavos)}</span>
-      <div className="qty-controls" aria-label={'Quantidade de '+p.nome}><button type="button" aria-label="Diminuir" onClick={()=>setQty('produto',p,(row?.quantidade||0)-1)}>−</button><strong>{row?.quantidade||0}</strong><button type="button" aria-label="Aumentar" onClick={()=>setQty('produto',p,(row?.quantidade||0)+1)}>+</button></div>
+      <div className="qty-controls" aria-label={'Quantidade de '+p.nome}><button type="button" aria-label={"Diminuir "+p.nome} onClick={()=>setQty('produto',p,(row?.quantidade||0)-1)}>−</button><strong>{row?.quantidade||0}</strong><button type="button" aria-label={"Aumentar "+p.nome} onClick={()=>setQty('produto',p,(row?.quantidade||0)+1)}>+</button></div>
       {row&&(p.adicionais||[]).filter(a=>a.ativo!==false).map(a=><label className="check" key={a.id}><input type="checkbox" checked={row.adicionais.some(x=>x.id===a.id)} onChange={e=>setCart(old=>({...old,[keyOf('produto',p.id)]:{...row,adicionais:e.target.checked?[...row.adicionais,a]:row.adicionais.filter(x=>x.id!==a.id)}}))}/> {a.nome} (+{brl(a.precoCentavos)})</label>)}
       {row&&<input aria-label={'Observação de '+p.nome} placeholder="Observação (ex.: sem cebola)" value={row.observacao} onChange={e=>setCart(old=>({...old,[keyOf('produto',p.id)]:{...row,observacao:e.target.value}}))}/>}
     </article>})}
     {combos.filter(c=>!search||c.nome.toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR'))).map(c=>{const row=cart[keyOf('combo',c.id)];return <article className="mesa-menu-item" key={c.id}><strong>{c.nome}</strong><small>Combo{c.descricao?' · '+c.descricao:''}</small><span>{brl(c.precoCentavos)}</span>
-      <div className="qty-controls" aria-label={'Quantidade de '+c.nome}><button type="button" aria-label="Diminuir" onClick={()=>setQty('combo',c,(row?.quantidade||0)-1)}>−</button><strong>{row?.quantidade||0}</strong><button type="button" aria-label="Aumentar" onClick={()=>setQty('combo',c,(row?.quantidade||0)+1)}>+</button></div>
+      <div className="qty-controls" aria-label={'Quantidade de '+c.nome}><button type="button" aria-label={"Diminuir "+c.nome} onClick={()=>setQty('combo',c,(row?.quantidade||0)-1)}>−</button><strong>{row?.quantidade||0}</strong><button type="button" aria-label={"Aumentar "+c.nome} onClick={()=>setQty('combo',c,(row?.quantidade||0)+1)}>+</button></div>
       {row&&<input aria-label={'Observação de '+c.nome} placeholder="Observação do combo" value={row.observacao} onChange={e=>setCart(old=>({...old,[keyOf('combo',c.id)]:{...row,observacao:e.target.value}}))}/>}
     </article>})}</div>
     {!visible.length&&!combos.length&&<Empty>Nenhum item ativo no cardápio para lançar.</Empty>}
     <div className="toolbar"><strong>{rows.length?rows.reduce((n,r)=>n+r.quantidade,0)+' item(ns) · estimativa '+brl(estimated):'Selecione os itens'}</strong>
-    <Button disabled={action.busy||!rows.length} onClick={()=>action.run(async()=>{await call('lancarItensMesa',{comandaId:comanda.id,requestId:reqId(),itens:rows.map(r=>({tipo:r.tipo,id:r.id,quantidade:r.quantidade,adicionais:r.adicionais.map(a=>a.id),observacao:r.observacao}))});setCart({})},'Itens lançados na comanda e enviados para a cozinha.')}>Lançar na comanda</Button></div>
+    <Button disabled={action.busy||!rows.length} onClick={()=>action.run(async()=>{const itens=rows.map(r=>({tipo:r.tipo,id:r.id,quantidade:r.quantidade,adicionais:r.adicionais.map(a=>a.id),observacao:r.observacao})),assinatura=comanda.id+JSON.stringify(itens);if(pendingLaunch.current?.assinatura!==assinatura)pendingLaunch.current={assinatura,requestId:reqId()};await call('lancarItensMesa',{comandaId:comanda.id,requestId:pendingLaunch.current.requestId,itens});pendingLaunch.current=null;setCart({})},'Itens lançados na comanda e enviados para a cozinha.')}>Lançar na comanda</Button></div>
     <small>Preço final é recalculado no servidor pelo cardápio, com promoções e adicionais.</small>
   </section>;
 }
@@ -94,26 +97,26 @@ function ComandaPanel({comanda,menu,pedidos,action,canManage,config}){
   </section>;
 }
 
-export function FloorTables({storeId,canManage=false}){
-  const data=useTableData(storeId),action=useAction();
+export function FloorTables({storeId,canManage=false,garcom=false}){
+  const data=useTableData(storeId,garcom),action=useAction();
+  const [selected,setSelected]=useState(null),[pessoas,setPessoas]=useState(''),[clienteNome,setClienteNome]=useState(''),pendingOpen=useRef(null);
   const plano=tablesPlanState(data.store.item?.planoMesas||{});
   if(data.store.item&&!plano.ativo)return <section className="panel" role="alert"><h2>Gestão de mesas — plano de {brl(9990)}/mês</h2><p>Este módulo não está ativo para a loja ({tablesPlanLabels[plano.status].toLowerCase()}{plano.vencimentoMs?' · venceu em '+date({toDate:()=>new Date(plano.vencimentoMs)}):''}). Mesas e garçom ficam bloqueados até a administração ativar; delivery e cardápio seguem normais.</p></section>;
-  const [selected,setSelected]=useState(null),[pessoas,setPessoas]=useState(''),[clienteNome,setClienteNome]=useState('');
   const mesas=data.mesas.items.filter(m=>m.ativa!==false);
   const mesa=mesas.find(m=>m.id===selected)||null;
   const comanda=mesa?.comandaAtualId?data.comandas.items.find(c=>c.id===mesa.comandaAtualId):null;
   const config=data.store.item?.mesasConfig||{ativa:true,taxaServicoPercentual:10,taxaServicoPadrao:true};
-  return <><Notice message={action.message}/>
+  return <><Notice message={action.message}/>{(data.comandas.truncated||data.pedidos.truncated||data.mesas.truncated)&&<p className="notice">Janela de 200 registros cheia: comandas/pedidos antigos podem não aparecer aqui.</p>}
     {config.ativa===false&&<div className="notice error" role="alert">Gestão de mesas desativada para esta loja. {canManage?'Ative em Configuração.':'Peça para a loja ativar.'}</div>}
     <State state={data.mesas}>{!mesas.length?<Empty>Nenhuma mesa cadastrada. {canManage?'Cadastre em Mesas e configuração.':'Peça para a loja cadastrar as mesas.'}</Empty>:
-    <div className="mesa-grid" role="list" aria-label="Mesas do salão">{mesas.map(m=>{const c=data.comandas.items.find(x=>x.id===m.comandaAtualId);return <button type="button" role="listitem" key={m.id} className={'mesa-card '+(selected===m.id?'selected':'')} aria-pressed={selected===m.id} onClick={()=>setSelected(m.id)}>
+    <div className="mesa-grid" aria-label="Mesas do salão">{mesas.map(m=>{const c=data.comandas.items.find(x=>x.id===m.comandaAtualId);return <button type="button" key={m.id} className={'mesa-card '+(selected===m.id?'selected':'')} aria-pressed={selected===m.id} onClick={()=>{setSelected(m.id);setPessoas('');setClienteNome('');pendingOpen.current=null}}>
       <strong>Mesa {m.numero}</strong>{m.nome&&<span>{m.nome}</span>}<span className={'status '+statusClass(m.status)}>{mesaStatus[m.status]||m.status}</span>
       <small>{m.capacidade||4} lugares{c?' · '+brl(c.totalCentavos)+' · '+(c.garcomNome||'Loja'):''}</small></button>})}</div>}</State>
     {mesa&&!comanda&&<section className="panel"><h2>Abrir comanda — Mesa {mesa.numero}</h2>
       <div className="form-grid"><Field label="Pessoas (opcional)"><input type="number" min="1" max="100" value={pessoas} onChange={e=>setPessoas(e.target.value)}/></Field>
       <Field label="Nome do cliente (opcional)"><input value={clienteNome} onChange={e=>setClienteNome(e.target.value)}/></Field></div>
-      <Button disabled={action.busy||config.ativa===false} onClick={()=>action.run(()=>call('abrirComandaMesa',{mesaId:mesa.id,requestId:reqId(),...(pessoas?{pessoas:Number(pessoas)}:{}),clienteNome}),'Comanda aberta. Lance os itens pelo cardápio.')}>Abrir comanda</Button></section>}
-    <ComandaPanel comanda={comanda} menu={data.menu} pedidos={data.pedidos.items} action={action} canManage={canManage} config={config}/>
+      <Button disabled={action.busy||config.ativa===false} onClick={()=>action.run(async()=>{const assinatura=mesa.id+pessoas+clienteNome;if(pendingOpen.current?.assinatura!==assinatura)pendingOpen.current={assinatura,requestId:reqId()};const r=await call('abrirComandaMesa',{mesaId:mesa.id,requestId:pendingOpen.current.requestId,...(pessoas?{pessoas:Number(pessoas)}:{}),clienteNome});pendingOpen.current=null;setPessoas('');setClienteNome('');return r},'Comanda aberta. Lance os itens pelo cardápio.')}>Abrir comanda</Button></section>}
+    <ComandaPanel key={comanda?.id||'sem-comanda'} comanda={comanda} menu={data.menu} pedidos={data.pedidos.items} action={action} canManage={canManage} config={config}/>
   </>;
 }
 
@@ -121,7 +124,7 @@ function Kitchen({storeId}){
   const data=useTableData(storeId),action=useAction(),[cancel,setCancel]=useState(null),[motivo,setMotivo]=useState('');
   const cols=[['novo','Novos'],['preparando','Preparando'],['pronto','Prontos']];
   const next={novo:[['preparando','Começar preparo'],['pronto','Marcar pronto']],preparando:[['pronto','Marcar pronto']],pronto:[['entregue','Entregue na mesa']]};
-  return <><Notice message={action.message}/><div className="orders-kanban">{cols.map(([status,label])=>{const rows=data.pedidos.items.filter(p=>p.status===status).sort((a,b)=>(a.criadoEm?.toMillis?.()||0)-(b.criadoEm?.toMillis?.()||0));
+  return <><Notice message={action.message}/>{data.pedidos.truncated&&<p className="notice">Janela de 200 pedidos cheia: pedidos antigos podem não aparecer na cozinha.</p>}<div className="orders-kanban">{cols.map(([status,label])=>{const rows=data.pedidos.items.filter(p=>p.status===status).sort((a,b)=>(a.criadoEm?.toMillis?.()||0)-(b.criadoEm?.toMillis?.()||0));
     return <section className="order-column" key={status}><div className="order-column-head"><h2>{label}</h2><span>{rows.length}</span></div>
     {rows.length?rows.map(p=><article className="order-card" key={p.id}><div className="order-card-head"><div><strong>Mesa {p.mesaNumero}</strong><small>{p.garcomNome||'Loja'} · {date(p.criadoEm)}</small></div><span className="status amber">{kitchenStatus[p.status]}</span></div>
       <ul className="order-items">{(p.itens||[]).map((i,j)=><li key={j}>{i.quantidade}× {i.nome}{(i.adicionais||[]).length?' + '+i.adicionais.map(a=>a.nome).join(', '):''}{i.observacao?' ('+i.observacao+')':''}</li>)}</ul>
