@@ -1,10 +1,11 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {useParams} from 'react-router-dom';
 import {call,brl,useAction,useDoc,useSession} from '../services';
 import {Button,Notice} from '../components/UI';
 import {AddressFields,ContactFields} from '../components/CustomerFields';
 import {AddressInput,MapPanel} from '../components/Maps';
 import {paymentLabels,promotionActive,promotionFor,promotionTerms} from '../menuUtils';
+import {emptyAddress,normalizeAddress,mergeSavedAddress,addressFromPlace,hasCoords} from '../customerAddress';
 
 export function useMenuClock(){
   const [ms,set]=useState(Date.now());useEffect(()=>{const i=setInterval(()=>set(Date.now()),15000);return()=>clearInterval(i)},[]);return ms;
@@ -42,11 +43,13 @@ const savedCustomer=slug=>{try{return JSON.parse(localStorage.getItem('tc-client
 function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
   const saved=savedCustomer(menu.slug);const {user,access}=useSession('cliente');const conta=useDoc('clientesConta',access?.papel==='cliente'?user?.uid:null);
   const [nome,setNome]=useState(saved?.nome||''),[celular,setCelular]=useState(saved?.celular||''),[tipoEntrega,setTipoEntrega]=useState('entrega'),
-    [endereco,setEndereco]=useState(saved?.endereco||{texto:'',numero:'',complemento:'',lat:null,lng:null}),
+    [endereco,setEndereco]=useState(normalizeAddress(saved?.endereco)),filledFor=useRef(null),
     [formaPagamento,setFormaPagamento]=useState((menu.pagamentos||[])[0]||'pix'),[troco,setTroco]=useState(''),[observacoes,setObservacoes]=useState(''),
     [aceite,setAceite]=useState(false),[website,setWebsite]=useState(''),[quote,setQuote]=useState(null),[done,setDone]=useState(null),
     [cupomCodigo,setCupomCodigo]=useState(''),[cupom,setCupom]=useState(null),[nota,setNota]=useState(5),[notaEntrega,setNotaEntrega]=useState(5),[comentario,setComentario]=useState(''),[history,setHistory]=useState(()=>{try{return JSON.parse(localStorage.getItem('tc-pedidos-'+menu.slug)||'[]')}catch{return []}}),action=useAction();
-  useEffect(()=>{const c=conta.item;if(c){if(!nome)setNome(c.nome||'');if(!celular)setCelular(c.celular||'');const e=c.enderecos?.[0];if(e&&!endereco.texto)setEndereco({texto:e.texto||'',numero:e.numero||'',complemento:e.complemento||'',lat:e.lat??null,lng:e.lng??null})}},[conta.item?.nome]);
+  // Logado: nome, celular e endereço salvo (com localização) autopreenchem,
+  // sem apagar o que já foi digitado neste checkout.
+  useEffect(()=>{const c=conta.item;if(c&&filledFor.current!==user?.uid){filledFor.current=user?.uid;setNome(n=>n||c.nome||'');setCelular(n=>n||c.celular||'');setEndereco(x=>mergeSavedAddress(x,c.enderecos?.[0]))}},[conta.item,user?.uid]);
   const priceOf=x=>{const item=(x.tipo==='produto'?menu.produtos:menu.combos).find(i=>i.id===x.id);if(!item)return 0;return (promotionFor(promos,x.tipo,x.id,ms)?.precoCentavos||item.precoCentavos)+(item.adicionais||[]).filter(a=>(x.adicionais||[]).includes(a.id)).reduce((n,a)=>n+a.precoCentavos,0)};
   const subtotal=cartItems.reduce((n,x)=>n+priceOf(x)*x.quantidade,0);
   const taxaPedido=quote?.taxaPedidoCentavos??299,taxaEntrega=tipoEntrega==='retirada'?0:(quote?.taxaEntregaCentavos??null);
@@ -73,9 +76,14 @@ function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
         {formaPagamento==='dinheiro'&&<label>Troco para (R$, opcional)<input inputMode="decimal" value={troco} onChange={e=>setTroco(e.target.value)} placeholder="100,00"/></label>}
       </div>
       {tipoEntrega==='entrega'&&<><h3 className="checkout-step"><span>3</span> Endereço de entrega</h3><div className="form-grid">
-        <label>Endereço de entrega<AddressInput value={endereco.texto} placeholder="Digite rua e bairro" onChange={v=>{setEndereco(x=>({...x,texto:v}));setQuote(null)}} onSelect={s=>{setEndereco(x=>({...x,texto:s.endereco,lat:s.lat,lng:s.lng}));setQuote(null)}}/></label>
+        <label>Endereço de entrega (escolha na lista para salvar a localização)<AddressInput value={endereco.texto} placeholder="Digite rua e bairro e escolha na lista" onChange={v=>{setEndereco(x=>({...x,texto:v,lat:null,lng:null}));setQuote(null)}} onSelect={sel=>{setEndereco(x=>addressFromPlace(sel,x));setQuote(null)}}/></label>
         <label>Número<input required value={endereco.numero} onChange={e=>{setEndereco(x=>({...x,numero:e.target.value}));setQuote(null)}}/></label>
         <label>Complemento (apto, bloco, referência)<input value={endereco.complemento} onChange={e=>setEndereco(x=>({...x,complemento:e.target.value}))}/></label>
+        <label>Bairro<input value={endereco.bairro} onChange={e=>setEndereco(x=>({...x,bairro:e.target.value}))}/></label>
+        <label>Cidade/UF<input value={[endereco.cidade,endereco.uf].filter(Boolean).join('/')} onChange={e=>{const [cidade,uf]=e.target.value.split('/');setEndereco(x=>({...x,cidade:(cidade||'').trim(),uf:(uf||'').trim().toUpperCase()}))}} placeholder="São Carlos/SP"/></label>
+        <label>CEP<input value={endereco.cep} onChange={e=>setEndereco(x=>({...x,cep:e.target.value}))}/></label>
+        {endereco.texto&&!hasCoords(endereco)&&<small>⚠️ Escolha seu endereço na lista do Google para salvar a localização certinha da entrega. Dá para comprar digitando, mas a rota fica menos precisa.</small>}
+        {hasCoords(endereco)&&<small>✓ Localização do endereço salva — taxa e rota do motoboy usam este ponto.</small>}
       </div></>}
       <label>Observações do pedido<textarea maxLength={300} value={observacoes} onChange={e=>setObservacoes(e.target.value)}/></label>
       <div className="honeypot" aria-hidden="true"><label>Site<input value={website} onChange={e=>setWebsite(e.target.value)} tabIndex={-1} autoComplete="off"/></label></div>

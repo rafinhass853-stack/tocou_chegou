@@ -175,7 +175,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
   });
   const salvarPerfilCliente=op(['cliente'],async(a,d)=>{
     const nome=D.clean(d.nome,100);need(nome.length>=2,'Informe seu nome.');
-    const enderecos=Array.isArray(d.enderecos)?d.enderecos.slice(0,5).map(e=>({rotulo:D.clean(e.rotulo,35)||'Endereço',texto:D.clean(e.texto,300),numero:D.clean(e.numero,20),complemento:D.clean(e.complemento,120),...(Number.isFinite(Number(e.lat))&&e.lat!=null?{lat:Number(e.lat),lng:Number(e.lng)}:{})})).filter(e=>e.texto):[];
+    const enderecos=Array.isArray(d.enderecos)?d.enderecos.slice(0,5).map(e=>({rotulo:D.clean(e.rotulo,35)||'Endereço',texto:D.clean(e.texto,300),numero:D.clean(e.numero,20),complemento:D.clean(e.complemento,120),bairro:D.clean(e.bairro,80),cidade:D.clean(e.cidade,80),uf:D.clean(e.uf,2).toUpperCase(),cep:D.clean(e.cep,12),...(e.lat!=null&&e.lng!=null&&Number.isFinite(Number(e.lat))&&Number.isFinite(Number(e.lng))&&Math.abs(Number(e.lat))<=90&&Math.abs(Number(e.lng))<=180?{lat:Number(e.lat),lng:Number(e.lng)}:{})})).filter(e=>e.texto):[];
     const favoritos=Array.isArray(d.favoritos)?[...new Set(d.favoritos.filter(x=>/^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(x)))].slice(0,50):[];
     // CPF opcional no perfil: vincula como login alternativo da mesma conta.
     let cpfUpdate={};

@@ -7,11 +7,13 @@ export function courierRoute(current){
   const coleta=String(current?.coleta||'').trim();
   const destinos=(current?.destinos||[]).map(x=>String(x||'').trim()).filter(Boolean);
   if(!current?.id||!coleta||!destinos.length)return null;
+  // Destino com coordenadas salvas (Places) manda no trajeto; texto é reserva.
+  const pontos=destinos.map((texto,i)=>{const d=current.detalhesDestinos?.[i];return d?.lat!=null&&d?.lng!=null&&Number.isFinite(Number(d.lat))&&Number.isFinite(Number(d.lng))?{lat:Number(d.lat),lng:Number(d.lng)}:texto});
   return {
     key:[current.id,coleta,...destinos].join('|'),
     origin:coleta,
-    destination:destinos[destinos.length-1],
-    waypoints:destinos.slice(0,-1),
+    destination:pontos[pontos.length-1],
+    waypoints:pontos.slice(0,-1),
     destinos,
   };
 }

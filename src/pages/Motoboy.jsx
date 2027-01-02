@@ -7,11 +7,12 @@ import {LogoMark} from '../components/Logo';
 // Mapa sob demanda: o PWA abre sem baixar o módulo de mapas.
 const CourierMap=lazy(()=>import('../components/Maps').then(m=>({default:m.CourierMap})));
 import {courierRoute,courierStageLabel} from '../courierMap';
+import {saveOnlineIntent,clearOnlineIntent,readOnlineIntent} from '../presence';
 
 export function Motoboy(){
   const {loading,user,access}=useSession('motoboy');
   const [tab,setTab]=useState('inicio'),[online,setOnline]=useState(false),[sharing,setSharing]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejected,setRejected]=useState([]),[proof,setProof]=useState(''),[foto,setFoto]=useState(null),[install,setInstall]=useState(null),[position,setPosition]=useState(null),[geoMsg,setGeoMsg]=useState('');
-  const pos=useRef(null),watch=useRef(null),beat=useRef(null),sharingRef=useRef(false),lastPub=useRef(0);
+  const pos=useRef(null),watch=useRef(null),beat=useRef(null),sharingRef=useRef(false),lastPub=useRef(0),resumed=useRef(false),onlineRef=useRef(false);
   const proprio=access?.papel==='motoboy_proprio';
   const perfil=useDoc(proprio?'motoboysProprios':'motoboys',access?.entidadeId||null);
   const offers=useRecords('ofertas','','','criadoEm',50,online&&!proprio&&!!user);
@@ -37,13 +38,27 @@ export function Motoboy(){
   },[access?.papel]);
   useEffect(()=>()=>{clearInterval(beat.current)},[]);
   async function run(fn){if(busy)return;setBusy(true);setMsg('');try{return await fn()}catch(e){setMsg(e.message)}finally{setBusy(false)}}
-  async function publish(){lastPub.current=Date.now();await call('atualizarPresenca',{online:true,compartilhar:sharingRef.current&&!!pos.current,...(sharingRef.current&&pos.current?pos.current:{})})}
-  async function goOnline(){await run(async()=>{await call('atualizarPresenca',{online:true,compartilhar:false});setOnline(true);beat.current=setInterval(()=>publish().catch(()=>{}),20000);enablePush().then(r=>{if(!r.ok)setMsg(r.mensagem)}).catch(()=>{})})}
-  async function goOffline(){clearInterval(beat.current);sharingRef.current=false;setSharing(false);setOnline(false);try{await call('atualizarPresenca',{online:false})}catch{}}
+  async function publish(){lastPub.current=Date.now();await call('atualizarPresenca',{online:true,compartilhar:sharingRef.current&&!!pos.current,...(sharingRef.current&&pos.current?pos.current:{})});if(user?.uid)saveOnlineIntent(localStorage,user.uid,sharingRef.current)}
+  function startBeat(){clearInterval(beat.current);beat.current=setInterval(()=>publish().catch(()=>{}),20000)}
+  async function goOnline(retomarSharing=false){await run(async()=>{await call('atualizarPresenca',{online:true,compartilhar:false});onlineRef.current=true;setOnline(true);startBeat();if(user?.uid)saveOnlineIntent(localStorage,user.uid,retomarSharing);if(retomarSharing){sharingRef.current=true;setSharing(true);if(user?.uid)saveOnlineIntent(localStorage,user.uid,true);if(pos.current)publish().catch(()=>{})}enablePush().then(r=>{if(!r.ok)setMsg(r.mensagem)}).catch(()=>{})})}
+  async function goOffline(){clearInterval(beat.current);sharingRef.current=false;setSharing(false);onlineRef.current=false;setOnline(false);if(user?.uid)clearOnlineIntent(localStorage,user.uid);try{await call('atualizarPresenca',{online:false})}catch{}}
+  // Refresh/reabrir o PWA: se ficou online, continua online (até 12h);
+  // sem heartbeat a presença no servidor expira em 2 min para ofertas.
+  useEffect(()=>{
+    if(!user?.uid||!access||access.ativo!==true||!['motoboy','motoboy_proprio'].includes(access.papel)||resumed.current)return;
+    resumed.current=true;
+    const intent=readOnlineIntent(localStorage,user.uid);
+    if(intent){setMsg('Você estava online — disponibilidade retomada.');goOnline(intent.sharing)}
+  },[user?.uid,access?.papel,access?.ativo]);
+  useEffect(()=>{
+    const wake=()=>{if(onlineRef.current&&document.visibilityState==='visible')publish().catch(()=>{})};
+    document.addEventListener('visibilitychange',wake);window.addEventListener('focus',wake);window.addEventListener('online',wake);
+    return()=>{document.removeEventListener('visibilitychange',wake);window.removeEventListener('focus',wake);window.removeEventListener('online',wake)};
+  },[user?.uid]);
   function share(){
-    if(sharing){sharingRef.current=false;setSharing(false);run(()=>call('atualizarPresenca',{online:true,compartilhar:false}));return}
+    if(sharing){sharingRef.current=false;setSharing(false);if(user?.uid)saveOnlineIntent(localStorage,user.uid,false);run(()=>call('atualizarPresenca',{online:true,compartilhar:false}));return}
     if(!navigator.geolocation){setMsg('GPS não disponível neste aparelho.');return}
-    sharingRef.current=true;setSharing(true);
+    sharingRef.current=true;setSharing(true);if(user?.uid)saveOnlineIntent(localStorage,user.uid,true);
     if(pos.current)publish().catch(()=>{});
     else navigator.geolocation.getCurrentPosition(p=>{const pt={lat:p.coords.latitude,lng:p.coords.longitude};pos.current=pt;setPosition({...pt,heading:p.coords.heading,accuracy:p.coords.accuracy});setGeoMsg('');publish().catch(()=>{})},e=>{sharingRef.current=false;setSharing(false);setMsg(e.code===1?'Permissão de localização negada. Ative a localização deste site no navegador para compartilhar sua posição.':'Não consegui obter sua localização agora (sinal de GPS).');},{enableHighAccuracy:true,timeout:20000});
   }
@@ -58,7 +73,7 @@ export function Motoboy(){
     <header className="moto-head"><LogoMark size={46}/><div className="moto-head-text"><strong>Tocou, Chegou</strong><small>{access.nome}{proprio?' · entrega própria':''}</small></div><button className="btn secondary" onClick={async()=>{await goOffline();logout('motoboy')}}>Sair</button></header>
     {msg&&<p className="moto-msg" role="alert">{msg}</p>}{(offers.error||deliveries.error)&&<p className="moto-msg" role="alert">Não foi possível carregar ofertas/entregas. Verifique a conexão e recarregue.</p>}
     {install&&<button className="btn moto-install" onClick={async()=>{install.prompt();await install.userChoice;setInstall(null)}}>Instalar app na tela inicial</button>}
-    {tab==='inicio'&&<section className="moto-card"><h1>{online?'Disponível':'Indisponível'}</h1>{mapa}<p>{proprio?'Fique online para a loja acompanhar sua entrega.':'Fique online para receber ofertas.'}</p>
+    {tab==='inicio'&&<section className="moto-card"><h1>{online?'Disponível':'Indisponível'}</h1>{mapa}<p>{online?'Online: atualizar a página ou reabrir o app mantém você disponível. Sem sinal por 2 minutos, você sai das ofertas até voltar.':proprio?'Fique online para a loja acompanhar sua entrega.':'Fique online para receber ofertas.'}</p>
       <button className="btn" disabled={busy} onClick={online?goOffline:goOnline}>{online?'Ficar offline':'Ficar online'}</button>
       {online&&<button className="btn secondary" onClick={share}>{sharing?'Parar de compartilhar posição':'Compartilhar posição (GPS)'}</button>}
       <p>{current?'Entrega em andamento: '+statusLabel[current.status]:'Sem entrega em andamento.'}</p>{perfil.item&&<p><small>Login: {maskPhone(perfil.item.celularNorm||perfil.item.celular)}{perfil.item.placa?' · Placa '+maskPlate(perfil.item.placa):''}{(perfil.item.cpf||perfil.item.documentoNorm)?' · CPF '+maskDocumentPartial(perfil.item.cpf||perfil.item.documentoNorm):''}</small></p>}

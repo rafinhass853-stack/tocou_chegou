@@ -19,7 +19,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
       const a=point(store.cerca),b=point(endereco);
       if(a&&b){meters=Math.max(300,Math.round(haversine(a,b)*1.3));origem='distancia_aproximada'}
     }
-    const enderecoFinal={texto,numero,complemento,completo:destino,...(point(endereco)||{})};
+    const enderecoFinal={texto,numero,complemento,bairro:D.clean(endereco?.bairro,80),cidade:D.clean(endereco?.cidade,80),uf:D.clean(endereco?.uf,2).toUpperCase(),cep:D.clean(endereco?.cep,12),completo:destino,...(point(endereco)||{})};
     // Entrega própria: cliente vê total único (taxa da loja + R$1 da plataforma, editável ADM).
     if(store.entregaPropria?.ativa===true&&D.safeMoney(store.entregaPropria.taxaCentavos)){
       const extra=rates.taxaEntregaPropriaCentavos??100;
@@ -86,12 +86,14 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
     await db.runTransaction(async tx=>{
       const again=await tx.get(pRef);if(again.exists){need(again.data().cliente?.celular===celular,'Pedido não encontrado para este celular.','not-found');return}
       const cupomAtual=cupom?(await tx.get(cupom.ref)).data():null;if(cupom)checked(()=>M.couponDiscount(cupomAtual,subtotalCentavos));
-      const old=(await tx.get(cRef)).data();
+      const old=(await tx.get(cRef)).data();const contaRef=clienteUid?ref('clientesConta',clienteUid):null;const contaAtual=contaRef?(await tx.get(contaRef)).data():null;
       const enderecos=old?.enderecos||[];
       if(q.endereco&&!enderecos.some(e=>e.completo===q.endereco.completo||e.texto===q.endereco.texto))
-        enderecos.unshift({rotulo:'Entrega',logradouro:q.endereco.texto,numero:q.endereco.numero,bairro:'',cidade:store.cidade||'',uf:'SP',cep:'',complemento:q.endereco.complemento,texto:q.endereco.texto,completo:q.endereco.completo,...(q.endereco.lat!=null?{lat:q.endereco.lat,lng:q.endereco.lng}:{})});
+        enderecos.unshift({rotulo:'Entrega',logradouro:q.endereco.texto,numero:q.endereco.numero,bairro:q.endereco.bairro||'',cidade:q.endereco.cidade||store.cidade||'',uf:q.endereco.uf||'SP',cep:q.endereco.cep||'',complemento:q.endereco.complemento,texto:q.endereco.texto,completo:q.endereco.completo,...(q.endereco.lat!=null?{lat:q.endereco.lat,lng:q.endereco.lng}:{})});
       const record={...cliente,estabelecimentoId:storeId,nomeEstabelecimento:store.nome,enderecos:enderecos.slice(0,5),status:old?.status==='inativo'?'pendente':(old?.status||'confirmado'),origem:old?.origem||'cardapio',aceiteVersao:1,aceiteEm:old?.aceiteEm||now(),marketingSolicitado:old?.marketingSolicitado||false,marketingAutorizado:old?.marketingAutorizado||false,ultimoPedidoEm:now(),atualizadoEm:now(),...(old?{}:{criadoEm:now()})};
       tx.set(cRef,record,{merge:true});
+      // Cliente logado: endereço do pedido (com coordenadas) vira o salvo da conta única.
+      if(contaRef&&q.endereco){const salvos=(contaAtual?.enderecos||[]).filter(e=>e.texto!==q.endereco.texto);tx.set(contaRef,{nome,enderecos:[{rotulo:'Casa',texto:q.endereco.texto,numero:q.endereco.numero,complemento:q.endereco.complemento,bairro:q.endereco.bairro||'',cidade:q.endereco.cidade||'',uf:q.endereco.uf||'',cep:q.endereco.cep||'',...(q.endereco.lat!=null?{lat:q.endereco.lat,lng:q.endereco.lng}:{})},...salvos].slice(0,5),atualizadoEm:now()},{merge:true})}
       if(cupom)tx.update(cupom.ref,{usos:(cupomAtual.usos||0)+1,atualizadoEm:now()});
       tx.create(pRef,{...(clienteUid?{clienteUid}:{}),...(cupom?{cupom:{codigo:cupom.codigo,escopo:cupom.escopo,descontoCentavos}}:{}),descontoCentavos,codigoEntrega:String(Math.floor(1000+Math.random()*9000)),statusEm:now(),estabelecimentoId:storeId,estabelecimentoNome:store.nome,slug,clienteId:cRef.id,cliente:{nome,celular},itens,tipoEntrega,modoEntrega:q.modoEntrega,endereco:q.endereco,distanciaMetros:q.distanciaMetros,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,totalCentavos,formaPagamento:d.formaPagamento,pagamentoDiretoRestaurante:true,trocoParaCentavos,observacoes:D.clean(d.observacoes,300),status:'novo',eventos:[evento('novo')],criadoEm:now(),atualizadoEm:now()});
       tx.create(ref('pedidosFinanceiro',pRef.id),{descontoCentavos,cupomEscopo:cupom?.escopo||null,estabelecimentoId:storeId,modoEntrega:q.modoEntrega,taxaEntregaLojaCentavos:q.taxaEntregaLojaCentavos||0,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,taxaEntregaPlataformaCentavos:q.taxaEntregaPlataformaCentavos,repasseMotoboyCentavos:q.repasseMotoboyCentavos,totalCentavos,formaPagamento:d.formaPagamento,criadoEm:now()});

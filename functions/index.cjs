@@ -17,7 +17,7 @@ const coll=t=>t==='estabelecimento'?'estabelecimentos':t==='motoboy_proprio'?'mo
 const publicKey=(t,n)=>createHash('sha256').update(t+':'+n).digest('hex');
 const audit=(tx,uid,action,target)=>tx.set(db.collection('auditoria').doc(),{uid,acao:action,alvo:target,criadoEm:now()});
 // Visão do motoboy: somente o valor líquido dele; nunca total/taxa da plataforma.
-const courierView=(tx,rRef,r,status,extra={})=>{if(r.motoboyUid||extra.motoboyUid)tx.set(ref('entregasMotoboy',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade||'',coleta:r.coleta,destinos:r.destinos,volumesPorDestino:r.volumesPorDestino,totalVolumes:r.totalVolumes||r.destinos.length,observacoes:r.observacoes||'',distanciaMetros:r.distanciaMetros||null,repasseCentavos:r.tipo==='propria'?null:(extra.repasseCentavos??r.repasseCentavos??null),propria:r.tipo==='propria',pedidoId:r.pedidoId||null,motoboyUid:extra.motoboyUid||r.motoboyUid,status,criadoEm:r.criadoEm||now(),atualizadoEm:now(),...(extra.comprovacao?{comprovacao:extra.comprovacao}:{})},{merge:true})};
+const courierView=(tx,rRef,r,status,extra={})=>{if(r.motoboyUid||extra.motoboyUid)tx.set(ref('entregasMotoboy',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade||'',coleta:r.coleta,destinos:r.destinos,detalhesDestinos:r.detalhesDestinos||[],volumesPorDestino:r.volumesPorDestino,totalVolumes:r.totalVolumes||r.destinos.length,observacoes:r.observacoes||'',distanciaMetros:r.distanciaMetros||null,repasseCentavos:r.tipo==='propria'?null:(extra.repasseCentavos??r.repasseCentavos??null),propria:r.tipo==='propria',pedidoId:r.pedidoId||null,motoboyUid:extra.motoboyUid||r.motoboyUid,status,criadoEm:r.criadoEm||now(),atualizadoEm:now(),...(extra.comprovacao?{comprovacao:extra.comprovacao}:{})},{merge:true})};
 const evento=(tipo,extra={})=>({tipo,em:Timestamp.now(),...extra});
 async function role(request,allowed){
   need(request.auth,'Faça login.','unauthenticated');
@@ -407,7 +407,7 @@ exports.solicitarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
   const volumesPorDestino=rawVolumes.map(v=>{need(Number.isInteger(v?.quantidade)&&v.quantidade>=1&&v.quantidade<=50,'Informe entre 1 e 50 volumes por destino.');return {quantidade:v.quantidade,descricao:D.clean(v.descricao,180)}});
   const rawDetalhes=d.detalhesDestinos===undefined?stops.map(()=>({numero:'',complemento:''})):d.detalhesDestinos;
   need(Array.isArray(rawDetalhes)&&rawDetalhes.length===stops.length,'Informe número/complemento de cada destino.');
-  const detalhesDestinos=rawDetalhes.map(v=>({numero:D.clean(v?.numero,20),complemento:D.clean(v?.complemento,180)}));
+  const detalhesDestinos=rawDetalhes.map(v=>({numero:D.clean(v?.numero,20),complemento:D.clean(v?.complemento,180),...(v?.lat!=null&&v?.lng!=null&&Number.isFinite(Number(v.lat))&&Number.isFinite(Number(v.lng))?{lat:Number(v.lat),lng:Number(v.lng)}:{})}));
   const destinosCompletos=stops.map((x,i)=>x+(detalhesDestinos[i].numero?', nº '+detalhesDestinos[i].numero:'')+(detalhesDestinos[i].complemento?' - '+detalhesDestinos[i].complemento:''));
   const totalVolumes=volumesPorDestino.reduce((n,v)=>n+v.quantidade,0);
   need(totalVolumes<=100,'Limite de 100 volumes por solicitação. Confirme a capacidade de transporte.');
@@ -425,6 +425,7 @@ exports.solicitarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
       need(D.validId(d.pedidoId),'Pedido inválido.');
       const pedido=(await tx.get(ref('pedidos',d.pedidoId))).data();
       need(pedido&&pedido.estabelecimentoId===storeId&&['aceito','preparando','pronto'].includes(pedido.status),'Pedido não autorizado para chamar motoboy.','permission-denied');
+      if(pedido.endereco?.lat!=null&&detalhesDestinos[0]&&detalhesDestinos[0].lat==null){detalhesDestinos[0].lat=pedido.endereco.lat;detalhesDestinos[0].lng=pedido.endereco.lng}
       const linked=await tx.get(db.collection('entregas').where('pedidoId','==',d.pedidoId));
       need(!linked.docs.some(x=>x.id!==rRef.id&&x.data().status!=='cancelada'),'Este pedido já tem motoboy chamado.','already-exists');
     }
@@ -668,7 +669,7 @@ exports.atribuirMotoboyProprio=op(['estabelecimento','adm'],async(a,d)=>{
     need(store?.ativo===true&&store.pausadaCobranca!==true,'Loja inativa ou pausada por cobrança.','permission-denied');
     need(['aceito','preparando','pronto'].includes(p.status)&&!p.entregaId,'Aceite o pedido antes de atribuir o motoboy próprio.','failed-precondition');
     need(m&&m.estabelecimentoId===storeId&&m.ativo===true&&m.authUid&&!m.entregaAtualId,'Motoboy próprio indisponível.','failed-precondition');
-    const r={estabelecimentoId:storeId,estabelecimentoNome:store.nome,coleta:store.endereco,pedidoId:pRef.id,tipo:'propria',cidade:store.cidade||'',destinos:[p.endereco.completo],detalhesDestinos:[{numero:p.endereco.numero||'',complemento:p.endereco.complemento||''}],volumesPorDestino:[{quantidade:1,descricao:'Pedido #'+pRef.id.slice(-8)+' · '+p.cliente.nome}],totalVolumes:1,observacoes:'Entrega própria · '+p.cliente.nome+' · '+p.cliente.celular,distanciaMetros:p.distanciaMetros||null,totalCentavos:p.taxaEntregaCentavos,status:'aceita',motoboyUid:m.authUid,motoboyId:mRef.id,eventos:[evento('atribuida_propria')],criadoEm:now(),atualizadoEm:now()};
+    const r={estabelecimentoId:storeId,estabelecimentoNome:store.nome,coleta:store.endereco,pedidoId:pRef.id,tipo:'propria',cidade:store.cidade||'',destinos:[p.endereco.completo],detalhesDestinos:[{numero:p.endereco.numero||'',complemento:p.endereco.complemento||'',...(p.endereco.lat!=null?{lat:p.endereco.lat,lng:p.endereco.lng}:{})}],volumesPorDestino:[{quantidade:1,descricao:'Pedido #'+pRef.id.slice(-8)+' · '+p.cliente.nome}],totalVolumes:1,observacoes:'Entrega própria · '+p.cliente.nome+' · '+p.cliente.celular,distanciaMetros:p.distanciaMetros||null,totalCentavos:p.taxaEntregaCentavos,status:'aceita',motoboyUid:m.authUid,motoboyId:mRef.id,eventos:[evento('atribuida_propria')],criadoEm:now(),atualizadoEm:now()};
     tx.create(rRef,r);
     courierView(tx,rRef,r,'aceita',{motoboyUid:m.authUid});
     tx.update(mRef,{entregaAtualId:rRef.id,atualizadoEm:now()});

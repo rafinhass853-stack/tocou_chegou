@@ -73,7 +73,7 @@ export function AddressInput({value,onChange,onSelect,...props}){
       el.style.width='100%';
       onInput=()=>cb.current.onChange(el.value||'');
       onSelectEv=async e=>{try{const place=e.placePrediction.toPlace();await place.fetchFields({fields:['formattedAddress','location','displayName','addressComponents']});
-        if(place.location){const endereco=place.formattedAddress||place.displayName||el.value;el.value=endereco;cb.current.onChange(endereco);const comp=place.addressComponents||[],get=t=>comp.find(c=>c.types?.includes(t));const cidade=get('locality')?.longText||get('administrative_area_level_2')?.longText||'',uf=get('administrative_area_level_1')?.shortText||'';cb.current.onSelect?.({endereco,lat:place.location.lat(),lng:place.location.lng(),cidade,uf,cidadeUf:[cidade,uf].filter(Boolean).join('/')});}
+        if(place.location){const endereco=place.formattedAddress||place.displayName||el.value;el.value=endereco;cb.current.onChange(endereco);const comp=place.addressComponents||[],get=t=>comp.find(c=>c.types?.includes(t));const cidade=get('locality')?.longText||get('administrative_area_level_2')?.longText||'',uf=get('administrative_area_level_1')?.shortText||'',bairro=get('sublocality')?.longText||get('sublocality_level_1')?.longText||get('neighborhood')?.longText||'',cep=get('postal_code')?.longText||'',rua=get('route')?.longText||'',numero=get('street_number')?.longText||'';cb.current.onSelect?.({endereco,lat:place.location.lat(),lng:place.location.lng(),cidade,uf,bairro,cep,rua,numero,cidadeUf:[cidade,uf].filter(Boolean).join('/')});}
       }catch{setHint('Não consegui ler o endereço selecionado — confira e digite o número.');}};
       el.addEventListener('input',onInput);el.addEventListener('gmp-select',onSelectEv);
       host.current.replaceChildren(el);
@@ -193,7 +193,9 @@ export function CourierMap({position,route,stageLabel,height=320}){
     const fallback=async()=>{
       if(!g.Geocoder){if(alive)setNote('Rota indisponível no mapa agora. Use os botões de navegação abaixo.');return;}
       const geocoder=new g.Geocoder(),points=[];
-      for(const address of [route.origin,...route.destinos]){
+      const alvos=[route.origin,...(route.waypoints||[]),route.destination];
+      for(const address of alvos){
+        if(address&&typeof address==='object'){points.push({lat:Number(address.lat),lng:Number(address.lng)});continue}
         try{const r=await geocoder.geocode({address,region:'BR'});const loc=r.results?.[0]?.geometry?.location;points.push(loc?{lat:loc.lat(),lng:loc.lng()}:null);}catch{points.push(null);}
       }
       if(!alive)return;

@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {signInWithEmailAndPassword} from 'firebase/auth';
 import {firebaseContext} from '../firebase';
@@ -7,6 +7,8 @@ import {Notice} from '../components/UI';
 import {Logo} from '../components/Logo';
 import {enablePush} from '../push';
 import {maskPhone,maskDocument,parseCustomerIdentifier,maskCustomerIdentifier,customerLoginIdentifier} from '../credentials';
+import {AddressInput} from '../components/Maps';
+import {emptyAddress,normalizeAddress,addressFromPlace,hasCoords} from '../customerAddress';
 
 export function Cliente(){
   const {loading,user,access}=useSession('cliente');
@@ -15,8 +17,9 @@ export function Cliente(){
   const [form,setForm]=useState({identificador:'',nome:'',celular:'',cpf:'',senha:'',confirma:'',aceite:false}),action=useAction();
   const perfil=useDoc('clientesConta',access?.papel==='cliente'?user?.uid:null);
   const pedidos=useRecords('pedidos','clienteUid',user?.uid||'x','criadoEm',50,access?.papel==='cliente');
-  const [nome,setNome]=useState(''),[endereco,setEndereco]=useState(''),[cpfPerfil,setCpfPerfil]=useState('');
-  useEffect(()=>{if(perfil.item){setNome(perfil.item.nome||'');setEndereco(perfil.item.enderecos?.[0]?.texto||'');setCpfPerfil(perfil.item.cpf?maskDocument(perfil.item.cpf,11):'')}},[perfil.item?.nome]);
+  const [nome,setNome]=useState(''),[endereco,setEndereco]=useState(emptyAddress()),[cpfPerfil,setCpfPerfil]=useState(''),filledFor=useRef(null);
+  // Ao logar, perfil e endereço salvo (com localização) vêm preenchidos.
+  useEffect(()=>{const item=perfil.item;if(item&&filledFor.current!==user?.uid){filledFor.current=user?.uid;setNome(item.nome||'');setEndereco(normalizeAddress(item.enderecos?.[0]));setCpfPerfil(item.cpf?maskDocument(item.cpf,11):'')} },[perfil.item,user?.uid]);
   if(loading)return <main className="center"><div className="spinner"/><p>Verificando acesso…</p></main>;
   if(!user){
     const parsed=parseCustomerIdentifier(form.identificador);
@@ -88,12 +91,22 @@ export function Cliente(){
       {!favoritos.length?<p>Nenhum favorito salvo.</p>:<ul className="cart-list">{favoritos.map(s=><li key={s}><span>{s}</span><span className="toolbar"><Link className="btn secondary" to={'/cardapio/'+s}>Abrir</Link>
       <button className="btn secondary" disabled={action.busy} onClick={()=>action.run(()=>call('salvarPerfilCliente',{nome:nome||perfil.item.nome,enderecos:perfil.item.enderecos||[],favoritos:favoritos.filter(x=>x!==s)}),'Favorito removido.')}>Remover</button></span></li>)}</ul>}</section>
     <section className="panel"><h2>Meu perfil</h2>
-      <form className="form" onSubmit={e=>{e.preventDefault();action.run(()=>call('salvarPerfilCliente',{nome,cpf:cpfPerfil,enderecos:endereco?[{rotulo:'Casa',texto:endereco,numero:'',complemento:''}]:[],favoritos}),'Perfil salvo.')}}>
+      <form className="form" onSubmit={e=>{e.preventDefault();action.run(()=>call('salvarPerfilCliente',{nome,cpf:cpfPerfil,enderecos:endereco.texto?[{rotulo:'Casa',...endereco}]:[],favoritos}),hasCoords(endereco)?'Perfil e localização salvos.':'Perfil salvo. Escolha o endereço na lista do Google para salvar a localização certinha.')}}>
         <label>Nome completo<input value={nome} onChange={e=>setNome(e.target.value)}/></label>
-        <label>Endereço salvo<input value={endereco} onChange={e=>setEndereco(e.target.value)} placeholder="Rua, bairro, cidade"/></label>
+        <label>Endereço salvo (escolha na lista para salvar a localização)<AddressInput value={endereco.texto} placeholder="Digite rua e bairro e escolha na lista" onChange={v=>setEndereco(x=>({...x,texto:v,lat:null,lng:null}))} onSelect={sel=>setEndereco(x=>addressFromPlace(sel,x))}/></label>
+        <div className="form-grid">
+        <label>Número<input value={endereco.numero} onChange={e=>setEndereco(x=>({...x,numero:e.target.value}))}/></label>
+        <label>Complemento<input value={endereco.complemento} onChange={e=>setEndereco(x=>({...x,complemento:e.target.value}))} placeholder="Apto, bloco, referência"/></label>
+        <label>Bairro<input value={endereco.bairro} onChange={e=>setEndereco(x=>({...x,bairro:e.target.value}))}/></label>
+        <label>Cidade<input value={endereco.cidade} onChange={e=>setEndereco(x=>({...x,cidade:e.target.value}))}/></label>
+        <label>UF<input value={endereco.uf} maxLength={2} onChange={e=>setEndereco(x=>({...x,uf:e.target.value.toUpperCase()}))}/></label>
+        <label>CEP<input value={endereco.cep} onChange={e=>setEndereco(x=>({...x,cep:e.target.value}))}/></label>
+        </div>
+        {endereco.texto&&!hasCoords(endereco)&&<small>⚠️ Endereço digitado sem escolher na lista: escolha uma sugestão do Google para salvar a localização e amarrar a rota do motoboy.</small>}
+        {hasCoords(endereco)&&<small>✓ Localização salva neste endereço — a rota do motoboy usa este ponto.</small>}
         <label>Celular de acesso<input value={perfil.item?.celular?maskPhone(perfil.item.celular):''} readOnly/></label>
         <label>CPF para entrar também por ele (opcional)<input inputMode="numeric" value={cpfPerfil} onChange={e=>setCpfPerfil(maskDocument(e.target.value,11))} placeholder="000.000.000-00"/></label>
-        <button className="btn" disabled={action.busy}>Salvar perfil</button>
+        <Notice message={action.message}/><button className="btn" disabled={action.busy}>{action.busy?'Salvando…':'Salvar perfil e endereço'}</button>
       </form></section>
   </main>;
 }
