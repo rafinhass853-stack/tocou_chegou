@@ -27,7 +27,7 @@ export function Motoboy(){
     if(!navigator.geolocation){setGeoMsg('GPS não disponível neste aparelho. O mapa abre na região de São Carlos e os botões de navegação continuam valendo.');return;}
     watch.current=navigator.geolocation.watchPosition(p=>{
       const pt={lat:p.coords.latitude,lng:p.coords.longitude};
-      pos.current=pt;setPosition(pt);setGeoMsg('');
+      pos.current=pt;setPosition({...pt,heading:p.coords.heading,accuracy:p.coords.accuracy});setGeoMsg('');
       if(sharingRef.current&&Date.now()-lastPub.current>15000)publish().catch(()=>{});
     },e=>{
       setGeoMsg(e.code===1?'Permissão de localização negada. Ative a localização deste site no navegador para ver você no mapa e compartilhar sua posição; sem isso, use os botões de navegação dos endereços.':'Não consegui obter sua localização agora (sinal de GPS). O mapa continua disponível e os botões de navegação também.');
@@ -45,7 +45,7 @@ export function Motoboy(){
     if(!navigator.geolocation){setMsg('GPS não disponível neste aparelho.');return}
     sharingRef.current=true;setSharing(true);
     if(pos.current)publish().catch(()=>{});
-    else navigator.geolocation.getCurrentPosition(p=>{const pt={lat:p.coords.latitude,lng:p.coords.longitude};pos.current=pt;setPosition(pt);setGeoMsg('');publish().catch(()=>{})},e=>{sharingRef.current=false;setSharing(false);setMsg(e.code===1?'Permissão de localização negada. Ative a localização deste site no navegador para compartilhar sua posição.':'Não consegui obter sua localização agora (sinal de GPS).');},{enableHighAccuracy:true,timeout:20000});
+    else navigator.geolocation.getCurrentPosition(p=>{const pt={lat:p.coords.latitude,lng:p.coords.longitude};pos.current=pt;setPosition({...pt,heading:p.coords.heading,accuracy:p.coords.accuracy});setGeoMsg('');publish().catch(()=>{})},e=>{sharingRef.current=false;setSharing(false);setMsg(e.code===1?'Permissão de localização negada. Ative a localização deste site no navegador para compartilhar sua posição.':'Não consegui obter sua localização agora (sinal de GPS).');},{enableHighAccuracy:true,timeout:20000});
   }
   const route=courierRoute(current),stageLabel=current?courierStageLabel(current.status):'';
   const mapa=<><Suspense fallback={<div className="moto-map" style={{height:tab==='inicio'?340:300}} aria-label="Carregando mapa"/>}><CourierMap position={position} route={route} stageLabel={stageLabel} height={tab==='inicio'?340:300}/></Suspense>{geoMsg&&<p className="moto-msg" role="alert">{geoMsg}</p>}{!position&&!geoMsg&&<p className="muted">Buscando sua localização…</p>}</>;

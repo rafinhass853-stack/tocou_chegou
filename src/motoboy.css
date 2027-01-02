@@ -14,6 +14,6 @@
 .moto-map{width:100%;border-radius:12px;overflow:hidden;border:1px solid #E1E6ED;background:#DCE8F5}
 .moto-map-legend{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:13px;color:#40506B}
 .moto-map-legend .dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px;border:2px solid #fff;box-shadow:0 0 0 1px #B9C4D4}
-.moto-map-legend .dot.self{background:#2373C8}.moto-map-legend .dot.store{background:#B64324}.moto-map-legend .dot.dest{background:#14734C}
+.moto-map-legend .dot.self{background:#10233F;width:20px;height:20px;line-height:18px;text-align:center;font-style:normal;font-size:12px;vertical-align:-5px}.moto-map-legend .dot.store{background:#B64324}.moto-map-legend .dot.dest{background:#14734C}
 .moto-map-legend .small-link{margin-left:auto}
 .moto-map-stage{font-weight:700;color:#182339;margin:0}

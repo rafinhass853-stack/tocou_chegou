@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Button,Field} from './UI';
+import {courierMarkerIcon} from '../courierIcon.js';
 let loadPromise,authFailed=false;
 function onAuthFailure(cb){const h=()=>cb();window.addEventListener('tc-maps-auth-failure',h);if(authFailed)cb();return()=>window.removeEventListener('tc-maps-auth-failure',h);}
 function loadMaps(){
@@ -38,7 +39,7 @@ export function MapPanel({establishments=[],presence=[],draft,onClick,height=440
     };
     establishments.forEach(e=>draw(e.cerca,e.nome,'#B38A00'));
     if(draft)draw(draft,'','#2373C8');
-    presence.filter(validPoint).forEach(p=>overlays.push(new g.Circle({map,center:mapPoint(p),radius:100,fillColor:'#16A34A',fillOpacity:.6,strokeColor:'#166534',strokeWeight:2})));
+    presence.filter(validPoint).forEach(p=>{overlays.push(new g.Circle({map,center:mapPoint(p),radius:80,fillColor:'#2373C8',fillOpacity:.14,strokeColor:'#2373C8',strokeOpacity:.35,strokeWeight:1}));overlays.push(new g.Marker({map,position:mapPoint(p),title:'Motoboy',zIndex:10,icon:courierMarkerIcon(g,p.heading)}));});
     return()=>overlays.forEach(x=>x.setMap(null));
   },[map,establishments,presence,draft]);
   return <>{error?<div className="empty" style={{minHeight:120}}>{error}</div>:<div ref={el} className="map" style={{height}} aria-label="Mapa operacional"/>}</>;
@@ -137,7 +138,7 @@ export async function optimizeStops(origin,originAddress,stops){
 // entre abas e etapas); o GPS só move o marcador dele, sem recalcular rota.
 const courierRouteCache=new Map();
 export function CourierMap({position,route,stageLabel,height=320}){
-  const el=useRef(null),mapRef=useRef(null),selfRef=useRef(null),routeOverlays=useRef([]);
+  const el=useRef(null),mapRef=useRef(null),selfRef=useRef(null),haloRef=useRef(null),routeOverlays=useRef([]);
   const [ready,setReady]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[follow,setFollow]=useState(true),[summary,setSummary]=useState('');
   const followRef=useRef(true);followRef.current=follow;
   const routeKey=route?.key||'';
@@ -149,17 +150,22 @@ export function CourierMap({position,route,stageLabel,height=320}){
     mapRef.current=map;
     map.addListener('dragstart',()=>setFollow(false));
     setReady(true);
-  }).catch(e=>alive&&setError(e.message));return()=>{alive=false;routeOverlays.current.forEach(x=>x.setMap(null));routeOverlays.current=[];if(selfRef.current)selfRef.current.setMap(null);selfRef.current=null;if(mapRef.current&&window.google)window.google.maps.event.clearInstanceListeners(mapRef.current);mapRef.current=null}},[]);
+  }).catch(e=>alive&&setError(e.message));return()=>{alive=false;routeOverlays.current.forEach(x=>x.setMap(null));routeOverlays.current=[];if(selfRef.current)selfRef.current.setMap(null);selfRef.current=null;if(haloRef.current)haloRef.current.setMap(null);haloRef.current=null;if(mapRef.current&&window.google)window.google.maps.event.clearInstanceListeners(mapRef.current);mapRef.current=null}},[]);
   // Marcador dele + centralização: só posição, nenhum custo de rota.
   useEffect(()=>{
     if(!ready||!mapRef.current||!validPoint(position))return;
     const g=window.google.maps,pt=mapPoint(position);
+    const haloRadius=Math.min(150,Math.max(15,Number(position.accuracy)||0));
+    if(haloRadius>15){
+      if(!haloRef.current)haloRef.current=new g.Circle({map:mapRef.current,center:pt,radius:haloRadius,fillColor:'#2373C8',fillOpacity:.14,strokeColor:'#2373C8',strokeOpacity:.35,strokeWeight:1,zIndex:1});
+      else{haloRef.current.setCenter(pt);haloRef.current.setRadius(haloRadius);}
+    }else if(haloRef.current){haloRef.current.setMap(null);haloRef.current=null;}
     if(!selfRef.current){
-      selfRef.current=new g.Marker({map:mapRef.current,position:pt,title:'Você',zIndex:10,icon:{path:g.SymbolPath.CIRCLE,scale:9,fillColor:'#2373C8',fillOpacity:1,strokeColor:'#FFFFFF',strokeWeight:3}});
+      selfRef.current=new g.Marker({map:mapRef.current,position:pt,title:'Você (motoboy)',zIndex:10,icon:courierMarkerIcon(g,position.heading)});
       if(!routeKey){mapRef.current.setZoom(15);mapRef.current.panTo(pt);}
-    }else selfRef.current.setPosition(pt);
+    }else{selfRef.current.setPosition(pt);selfRef.current.setIcon(courierMarkerIcon(g,position.heading));}
     if(followRef.current&&!routeKey)mapRef.current.panTo(pt);
-  },[ready,position?.lat,position?.lng,routeKey]);
+  },[ready,position?.lat,position?.lng,position?.heading,position?.accuracy,routeKey]);
   // Rota: depende só da entrega/endereços (routeKey), nunca do GPS.
   useEffect(()=>{
     if(!ready||!mapRef.current)return;
@@ -212,7 +218,7 @@ export function CourierMap({position,route,stageLabel,height=320}){
   return <div className="moto-map-wrap">
     <div ref={el} className="map moto-map" style={{height}} aria-label="Mapa com sua localização e a rota da entrega"/>
     <div className="moto-map-legend">
-      <span><i className="dot self"/>Você</span>
+      <span><i className="dot self" aria-hidden="true">🏍</i>Você</span>
       {route&&<><span><i className="dot store"/>Coleta (loja)</span><span><i className="dot dest"/>Destino</span></>}
       <button type="button" className="small-link" onClick={()=>{setFollow(true);if(mapRef.current&&validPoint(position)){mapRef.current.setZoom(Math.max(mapRef.current.getZoom()||15,15));mapRef.current.panTo(mapPoint(position));}}}>Centralizar em mim</button>
     </div>
