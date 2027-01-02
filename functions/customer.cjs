@@ -66,38 +66,133 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     });
     return {ok:true};
   });
-  // Conta do cliente: celular único na plataforma (login celular+senha), e-mail opcional.
+  // Conta do cliente: celular único na plataforma, CPF único quando informado,
+  // login fácil por celular OU CPF + senha. A credencial no Auth é sempre
+  // derivada do celular (hash); e-mail é só contato opcional, nunca login.
+  const cpfRef=cpf=>ref('clientesCpf',M.hash('cliente-cpf:'+cpf));
+  async function accountByUid(uid){
+    if(!uid)return null;
+    const s=await ref('clientesConta',uid).get();
+    return s.exists?{uid,...s.data()}:null;
+  }
+  async function findByPhone(celular){
+    const reg=(await ref('clientesCelular',celular).get()).data();
+    const byReg=await accountByUid(reg?.uid);if(byReg)return byReg;
+    for(const variant of D.phoneVariants(celular)){
+      const q=await db.collection('clientesConta').where('celular','==',variant).limit(1).get();
+      if(!q.empty)return {uid:q.docs[0].id,...q.docs[0].data()};
+    }
+    return null;
+  }
+  async function findByCpf(cpf){
+    const reg=(await cpfRef(cpf).get()).data();
+    const byReg=await accountByUid(reg?.uid);if(byReg)return byReg;
+    const q=await db.collection('clientesConta').where('cpf','==',cpf).limit(1).get();
+    return q.empty?null:{uid:q.docs[0].id,...q.docs[0].data()};
+  }
+  // Resolve celular/CPF digitado para a conta, sem devolver dado pessoal.
+  // 11 dígitos ambíguos: procura nos dois cadastros; se forem contas
+  // diferentes, conflito claro sem revelar de quem são.
+  async function resolveIdentifier(raw,tipoEscolhido){
+    const parsed=D.parseCustomerIdentifier(raw);
+    need(parsed,'Informe seu celular com DDD ou seu CPF completo.');
+    const [byPhone,byCpf]=await Promise.all([parsed.celular?findByPhone(parsed.celular):null,parsed.cpf?findByCpf(parsed.cpf):null]);
+    need(!(byPhone&&byCpf&&byPhone.uid!==byCpf.uid),'Este celular e este CPF pertencem a contas diferentes. Entre com um deles e confira seu cadastro.','failed-precondition');
+    const account=byPhone||byCpf;
+    const tipo=byCpf&&!byPhone?'cpf':byPhone?'celular':(tipoEscolhido==='cpf'&&parsed.cpf?'cpf':parsed.ambiguo?'celular':parsed.tipo);
+    return {parsed,account,tipo};
+  }
+  // Garante credencial derivada do celular (migra conta antiga que logava
+  // pelo e-mail real ou pelo e-mail com o número, preservando UID e senha)
+  // e os registros de unicidade. Devolve só a credencial interna.
+  async function ensureLogin(account){
+    const celular=D.normalizePhone(account.celular);
+    need(celular,'Conta sem celular válido. Fale com a plataforma.','failed-precondition');
+    const loginEmail=D.customerLoginEmail(celular);
+    if(account.loginEmail!==loginEmail){
+      await auth.updateUser(account.uid,{email:loginEmail});
+      await db.runTransaction(async tx=>{
+        tx.update(ref('clientesConta',account.uid),{loginEmail,celular,atualizadoEm:now()});
+        tx.set(ref('acessos',account.uid),{email:loginEmail,atualizadoEm:now()},{merge:true});
+      });
+    }
+    await ref('clientesCelular',celular).set({celular,uid:account.uid,atualizadoEm:now()},{merge:true});
+    if(account.cpf&&D.validDocument(account.cpf))await cpfRef(account.cpf).set({uid:account.uid,atualizadoEm:now()},{merge:true});
+    return loginEmail;
+  }
+  // Primeiro passo do login fácil: existe conta? (decisão do Rafael pela
+  // facilidade; mitigado com limite por IP e por identificador)
+  const verificarAcessoCliente=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
+    const d=request.data||{};need(d.website?false:true,'Acesso inválido.');
+    const ip=String(request.rawRequest?.ip||'desconhecido').slice(0,100),hour=Math.floor(Date.now()/3600000);
+    const refs=[ref('cardapioLimites',M.hash('cliente-acesso:'+hour+':'+ip)),ref('cardapioLimites',M.hash('cliente-acesso-id:'+hour+':'+M.hash(String(d.identificador||'').replace(/\D/g,''))))];
+    await db.runTransaction(async tx=>{
+      const snaps=await tx.getAll(...refs),limites=[60,20];
+      snaps.forEach((s,i)=>need((s.data()?.total||0)<limites[i],'Muitas tentativas. Tente de novo mais tarde.','resource-exhausted'));
+      snaps.forEach((s,i)=>tx.set(refs[i],{total:FieldValue.increment(1),expiraEm:Timestamp.fromMillis(Date.now()+86400000)},{merge:true}));
+    });
+    const {account,tipo}=await resolveIdentifier(d.identificador,d.tipo);
+    if(!account)return {ok:true,existe:false,tipo};
+    need(account.ativo!==false,'Conta indisponível. Fale com a plataforma.','failed-precondition');
+    const loginEmail=await ensureLogin(account);
+    return {ok:true,existe:true,tipo,loginEmail};
+  });
   const cadastrarContaCliente=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{};need(d.website?false:true,'Cadastro inválido.');
     const nome=D.clean(d.nome,100),email=D.clean(d.email,254).toLowerCase();
     need(nome.split(/\s+/).filter(Boolean).length>=2,'Informe seu nome completo.');
     need(!email||D.emailValid(email),'E-mail inválido.');
     const celular=checked(()=>M.normalizeContact('telefone',d.celular));
+    const cpf=d.cpf?D.digits(d.cpf):'';
+    need(!cpf||(cpf.length===11&&D.validDocument(cpf)),'CPF inválido.');
     need(D.validPassword(d.senha),'Defina uma senha de 10 a 128 caracteres.');
     need(d.aceite===true,'Confirme o cadastro.');
-    const digits=celular.replace(/\D/g,''),loginEmail=email||('cliente'+digits+'@tocouchegou.com'),celRef=ref('clientesCelular',digits);
-    const existing=await db.collection('clientesConta').where('celular','==',celular).limit(1).get();
-    need(existing.empty,'Este celular já tem conta. Faça login com ele.','already-exists');
-    let reserved=false;
-    try{await db.runTransaction(async tx=>{need(!(await tx.get(celRef)).exists,'Este celular já tem conta. Faça login com ele.','already-exists');tx.create(celRef,{celular,criadoEm:now()});});reserved=true;
-    let user;
-    try{user=await auth.createUser({email:loginEmail,password:d.senha,displayName:nome})}
-    catch(ex){if(ex.code==='auth/email-already-exists')throw new HttpsError('already-exists','Este celular/e-mail já tem conta. Faça login.');throw ex}
+    const [byPhone,byCpf]=await Promise.all([findByPhone(celular),cpf?findByCpf(cpf):null]);
+    need(!(byPhone&&byCpf&&byPhone.uid!==byCpf.uid),'Este celular e este CPF pertencem a contas diferentes. Entre com um deles e confira seu cadastro.','failed-precondition');
+    need(!byPhone&&!byCpf,'Este celular ou CPF já tem conta. Faça login com ele.','already-exists');
+    const loginEmail=D.customerLoginEmail(celular),celRef=ref('clientesCelular',celular),docRef=cpf?cpfRef(cpf):null;
+    const reserved=[];
     try{
       await db.runTransaction(async tx=>{
-        tx.create(ref('clientesConta',user.uid),{nome,email:email||'',loginEmail,celular,enderecos:[],favoritos:[],ativo:true,criadoEm:now(),atualizadoEm:now()});
-        tx.create(ref('acessos',user.uid),{papel:'cliente',entidadeId:user.uid,nome,email:loginEmail,ativo:true,criadoEm:now(),atualizadoEm:now()});
-        tx.update(celRef,{uid:user.uid,atualizadoEm:now()});
-      });
-    }catch(ex){try{await auth.deleteUser(user.uid)}catch{};throw ex}
-    }catch(ex){if(reserved)try{await celRef.delete()}catch{};throw ex}
+        const snaps=await tx.getAll(...[celRef,...(docRef?[docRef]:[])]);
+        need(snaps.every(s=>!s.exists||!s.data()?.uid),'Este celular ou CPF já tem conta. Faça login com ele.','already-exists');
+        tx.set(celRef,{celular,criadoEm:now()},{merge:true});
+        if(docRef)tx.set(docRef,{criadoEm:now()},{merge:true});
+      });reserved.push(celRef,...(docRef?[docRef]:[]));
+      let user;
+      try{user=await auth.createUser({email:loginEmail,password:d.senha,displayName:nome})}
+      catch(ex){if(ex.code==='auth/email-already-exists')throw new HttpsError('already-exists','Este celular já tem conta. Faça login.');throw ex}
+      try{
+        await db.runTransaction(async tx=>{
+          tx.create(ref('clientesConta',user.uid),{nome,email:email||'',loginEmail,celular,...(cpf?{cpf}:{}),enderecos:[],favoritos:[],ativo:true,criadoEm:now(),atualizadoEm:now()});
+          tx.create(ref('acessos',user.uid),{papel:'cliente',entidadeId:user.uid,nome,email:loginEmail,ativo:true,criadoEm:now(),atualizadoEm:now()});
+          tx.update(celRef,{uid:user.uid,atualizadoEm:now()});
+          if(docRef)tx.update(docRef,{uid:user.uid,atualizadoEm:now()});
+        });
+      }catch(ex){try{await auth.deleteUser(user.uid)}catch{};throw ex}
+    }catch(ex){for(const r of reserved)try{await r.delete()}catch{};throw ex}
     return {ok:true};
   });
   const salvarPerfilCliente=op(['cliente'],async(a,d)=>{
     const nome=D.clean(d.nome,100);need(nome.length>=2,'Informe seu nome.');
     const enderecos=Array.isArray(d.enderecos)?d.enderecos.slice(0,5).map(e=>({rotulo:D.clean(e.rotulo,35)||'Endereço',texto:D.clean(e.texto,300),numero:D.clean(e.numero,20),complemento:D.clean(e.complemento,120),...(Number.isFinite(Number(e.lat))&&e.lat!=null?{lat:Number(e.lat),lng:Number(e.lng)}:{})})).filter(e=>e.texto):[];
     const favoritos=Array.isArray(d.favoritos)?[...new Set(d.favoritos.filter(x=>/^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(x)))].slice(0,50):[];
-    await ref('clientesConta',a.uid).set({nome,enderecos,favoritos,atualizadoEm:now()},{merge:true});
+    // CPF opcional no perfil: vincula como login alternativo da mesma conta.
+    let cpfUpdate={};
+    if(d.cpf!==undefined){
+      const cpf=d.cpf?D.digits(d.cpf):'';
+      need(!cpf||(cpf.length===11&&D.validDocument(cpf)),'CPF inválido.');
+      const atual=(await ref('clientesConta',a.uid).get()).data()||{};
+      if(cpf&&cpf!==atual.cpf){
+        const dono=await findByCpf(cpf);
+        need(!dono||dono.uid===a.uid,'Este CPF já está em outra conta.','already-exists');
+        await cpfRef(cpf).set({uid:a.uid,atualizadoEm:now()},{merge:true});
+        if(atual.cpf)try{await cpfRef(atual.cpf).delete()}catch{}
+      }
+      if(!cpf&&atual.cpf)try{await cpfRef(atual.cpf).delete()}catch{}
+      cpfUpdate={cpf};
+    }
+    await ref('clientesConta',a.uid).set({nome,enderecos,favoritos,...cpfUpdate,atualizadoEm:now()},{merge:true});
     return {ok:true};
   });
   // Push web (FCM) / Expo: token guardado por usuário; envio só pelo servidor.
@@ -107,5 +202,5 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     await ref('pushTokens',a.uid).set({token,tipo,papel:a.papel,entidadeId:a.entidadeId||null,atualizadoEm:now()},{merge:true});
     return {ok:true};
   });
-  return {salvarCupom,excluirCupom,validarCupomPublico,avaliarPedidoPublico,cadastrarContaCliente,salvarPerfilCliente,registrarPushToken,findCoupon};
+  return {salvarCupom,excluirCupom,validarCupomPublico,avaliarPedidoPublico,verificarAcessoCliente,cadastrarContaCliente,salvarPerfilCliente,registrarPushToken,findCoupon};
 };

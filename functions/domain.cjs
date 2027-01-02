@@ -33,6 +33,26 @@ function phoneVariants(value){
 // da loja). O telefone não aparece na credencial nem no token; a senha fica no
 // Firebase Auth. Quem sabe o telefone não descobre e-mail real de ninguém.
 const courierLoginEmail = phone => {const n=normalizePhone(phone);return n?'motoboy.'+require('node:crypto').createHash('sha256').update('motoboy:'+n).digest('hex').slice(0,48)+'@telefone.tocouchegou.invalid':null};
+// Login do cliente: celular ou CPF + senha. A credencial no Firebase Auth é
+// sempre derivada do celular (hash, sem expor número/e-mail real); o CPF é
+// só um alias que o servidor resolve para a mesma conta.
+const customerLoginEmail = phone => {const n=normalizePhone(phone);return n?'cliente.'+require('node:crypto').createHash('sha256').update('cliente:'+n).digest('hex').slice(0,48)+'@telefone.tocouchegou.invalid':null};
+// Identificador digitado pelo cliente: celular (10/11 dígitos, ou com 55) ou
+// CPF (11 dígitos). 11 dígitos puros podem ser os dois: devolve os candidatos
+// plausíveis e quem chama resolve pelo cadastro / escolha da pessoa.
+function parseCustomerIdentifier(value){
+  const raw=typeof value==='string'||typeof value==='number'?String(value).trim():'';
+  if(!raw||!/^[\d+() .-]+$/.test(raw))return null;
+  const n=digits(raw);
+  const cpfFormatado=/^\d{3}\.\d{3}\.\d{3}-\d{2}$/.test(raw);
+  const cpf=n.length===11&&validDocument(n)?n:null;
+  const celular=cpfFormatado?null:normalizePhone(raw);
+  if(cpfFormatado)return cpf?{tipo:'cpf',cpf,celular:null,ambiguo:false}:null;
+  if(celular&&cpf&&n.length===11)return {tipo:'ambiguo',cpf,celular,ambiguo:true};
+  if(celular)return {tipo:'celular',cpf:null,celular,ambiguo:false};
+  if(cpf)return {tipo:'cpf',cpf,celular:null,ambiguo:false};
+  return null;
+}
 // Placa Mercosul (ABC1D23) e antiga (ABC1234) têm o mesmo formato aceito.
 const normalizePlate = v => typeof v==='string'?v.toUpperCase().replace(/[^A-Z0-9]/g,''):'';
 const validPlate = v => /^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(normalizePlate(v));
@@ -52,4 +72,4 @@ function validId(s){return typeof s==='string'&&/^[A-Za-z0-9_-]{8,128}$/.test(s)
 function safeMoney(v){return Number.isSafeInteger(v)&&v>=0&&v<=1000000000}
 function available(balance,charge){return safeMoney(balance)&&safeMoney(charge)&&balance>=charge}
 function presenceFresh(row,now=Date.now()){return row?.online===true&&row.atualizadoEm?.toMillis?.()>now-120000}
-module.exports={digits,clean,validDocument,emailValid,loginEmail,normalizePhone,phoneVariants,courierLoginEmail,normalizePlate,validPlate,validPassword,slug,defaultRates,ratesValid,quote,canTransition,validId,safeMoney,available,presenceFresh};
+module.exports={digits,clean,validDocument,emailValid,loginEmail,normalizePhone,phoneVariants,courierLoginEmail,customerLoginEmail,parseCustomerIdentifier,normalizePlate,validPlate,validPassword,slug,defaultRates,ratesValid,quote,canTransition,validId,safeMoney,available,presenceFresh};

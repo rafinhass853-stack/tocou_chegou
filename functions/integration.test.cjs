@@ -298,8 +298,18 @@ test('cupons loja/plataforma, conta cliente e avaliação',async()=>{
   await assert.rejects(f.avaliarPedidoPublico.run({data:{id:order.id,celular:'(16) 99999-0001',nota:5}}),/já foi avaliado/);
   assert.equal((await db.doc('cardapiosPublicos/'+slug).get()).data().avaliacaoMedia,5);
   const email='cliente-'+prefix+'@example.com';
-  await f.cadastrarContaCliente.run({data:{nome:'Cliente Conta',email,celular:'(16) 99999-0002',senha:'Senha-Cliente-123',aceite:true}});
+  // login fácil: não existe -> cria 1ª senha; existe -> pede senha (celular ou CPF)
+  assert.equal((await f.verificarAcessoCliente.run({data:{identificador:'(16) 99999-0002'},rawRequest:{ip:'127.0.0.40'}})).existe,false);
+  await f.cadastrarContaCliente.run({data:{nome:'Cliente Conta',email,celular:'(16) 99999-0002',cpf:'529.982.247-25',senha:'Senha-Cliente-123',aceite:true}});
   await assert.rejects(f.cadastrarContaCliente.run({data:{nome:'Cliente Conta',email:'outro-'+email,celular:'(16) 99999-0002',senha:'Senha-Cliente-123',aceite:true}}),/já tem conta/);
+  await assert.rejects(f.cadastrarContaCliente.run({data:{nome:'Outra Pessoa',celular:'(16) 98888-0003',cpf:'52998224725',senha:'Senha-Cliente-123',aceite:true}}),/já tem conta/);
+  const porCelular=await f.verificarAcessoCliente.run({data:{identificador:'16999990002'},rawRequest:{ip:'127.0.0.40'}});
+  const porCpf=await f.verificarAcessoCliente.run({data:{identificador:'529.982.247-25'},rawRequest:{ip:'127.0.0.40'}});
+  assert.equal(porCelular.existe,true);assert.equal(porCpf.existe,true);
+  assert.equal(porCelular.loginEmail,porCpf.loginEmail);
+  assert.match(porCpf.loginEmail,/^cliente\.[0-9a-f]{48}@telefone\.tocouchegou\.invalid$/);
+  const loginCliente=await fetch('http://'+process.env.FIREBASE_AUTH_EMULATOR_HOST+'/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:porCpf.loginEmail,password:'Senha-Cliente-123',returnSecureToken:true})});
+  assert.equal(loginCliente.status,200);
 });
 
 test('produção: loja sem producaoAtiva não recebe pedido; ADM ativa e inativa',async()=>{

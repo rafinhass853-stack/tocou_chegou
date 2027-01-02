@@ -6,33 +6,71 @@ import {useSession,logout,call,useRecords,useDoc,brl,date,useAction,friendlyErro
 import {Notice} from '../components/UI';
 import {Logo} from '../components/Logo';
 import {enablePush} from '../push';
-import {maskPhone,normalizePhoneBR} from '../credentials';
+import {maskPhone,maskDocument,parseCustomerIdentifier,maskCustomerIdentifier,customerLoginIdentifier} from '../credentials';
 
 export function Cliente(){
   const {loading,user,access}=useSession('cliente');
-  const [mode,setMode]=useState('login'),[form,setForm]=useState({nome:'',email:'',celular:'',senha:'',aceite:false}),action=useAction();
+  // Login fácil: celular ou CPF -> existe pede senha; novo cria a 1ª senha.
+  const [step,setStep]=useState('identificador'),[tipo,setTipo]=useState('celular'),[loginEmail,setLoginEmail]=useState('');
+  const [form,setForm]=useState({identificador:'',nome:'',celular:'',cpf:'',senha:'',confirma:'',aceite:false}),action=useAction();
   const perfil=useDoc('clientesConta',access?.papel==='cliente'?user?.uid:null);
   const pedidos=useRecords('pedidos','clienteUid',user?.uid||'x','criadoEm',50,access?.papel==='cliente');
-  const [nome,setNome]=useState(''),[endereco,setEndereco]=useState('');
-  useEffect(()=>{if(perfil.item){setNome(perfil.item.nome||'');setEndereco(perfil.item.enderecos?.[0]?.texto||'')}},[perfil.item?.nome]);
+  const [nome,setNome]=useState(''),[endereco,setEndereco]=useState(''),[cpfPerfil,setCpfPerfil]=useState('');
+  useEffect(()=>{if(perfil.item){setNome(perfil.item.nome||'');setEndereco(perfil.item.enderecos?.[0]?.texto||'');setCpfPerfil(perfil.item.cpf?maskDocument(perfil.item.cpf,11):'')}},[perfil.item?.nome]);
   if(loading)return <main className="center"><div className="spinner"/><p>Verificando acesso…</p></main>;
-  if(!user)return <main className="center"><section className="panel" style={{maxWidth:440,width:'100%'}}>
+  if(!user){
+    const parsed=parseCustomerIdentifier(form.identificador);
+    const continuar=async e=>{e.preventDefault();
+      const r=await action.run(async()=>{
+        if(!parsed)throw Error('Informe seu celular com DDD ou seu CPF completo.');
+        return call('verificarAcessoCliente',{identificador:form.identificador,tipo:parsed.ambiguo?tipo:parsed.tipo});
+      },'');
+      if(!r?.ok)return;
+      if(r.existe){setLoginEmail(r.loginEmail);setStep('senha')}
+      else{setForm(f=>({...f,celular:r.tipo==='celular'?maskPhone(f.identificador):f.celular,cpf:r.tipo==='cpf'?maskDocument(f.identificador,11):f.cpf,senha:'',confirma:''}));setStep('cadastro')}
+    };
+    const entrar=async e=>{e.preventDefault();
+      await action.run(async()=>{try{await signInWithEmailAndPassword(firebaseContext('cliente').auth,loginEmail,form.senha)}catch{throw Error('Senha inválida. Confira e tente de novo.')}return {ok:true}},'Bem-vindo!');
+    };
+    const criar=async e=>{e.preventDefault();
+      if(form.senha!==form.confirma){action.run(async()=>{throw Error('As senhas não conferem.')});return}
+      const r=await action.run(()=>call('cadastrarContaCliente',{nome:form.nome,celular:form.celular,cpf:form.cpf,senha:form.senha,aceite:form.aceite}),'Conta criada!');
+      if(r?.ok)await action.run(async()=>{await signInWithEmailAndPassword(firebaseContext('cliente').auth,await customerLoginIdentifier(form.celular),form.senha);return {ok:true}},'Bem-vindo!');
+    };
+    return <main className="center"><section className="panel" style={{maxWidth:440,width:'100%'}}>
     <Logo sub="Minha conta"/>
-    <h1>{mode==='login'?'Entrar':'Criar conta'}</h1>
-    <form className="form" onSubmit={async e=>{e.preventDefault();
-      if(mode==='login'){const r=await action.run(async()=>{try{const login=form.email.trim().toLowerCase(),phone=normalizePhoneBR(login),email=login.includes('@')?login:phone?'cliente'+phone+'@tocouchegou.com':'';if(!email)throw Error('Celular/e-mail ou senha inválidos.');await signInWithEmailAndPassword(firebaseContext('cliente').auth,email,form.senha)}catch(err){throw Error('Celular/e-mail ou senha inválidos.')}return {ok:true}},'Bem-vindo!');}
-      else{const r=await action.run(()=>call('cadastrarContaCliente',{nome:form.nome,email:form.email,celular:form.celular,senha:form.senha,aceite:form.aceite}),'Conta criada! Agora faça login.');if(r?.ok)setMode('login')}}}>
-      {mode==='cadastro'&&<><label>Nome completo<input required value={form.nome} onChange={e=>setForm({...form,nome:e.target.value})} autoComplete="name"/></label>
-      <label>Celular (WhatsApp)<input required type="tel" value={form.celular} onChange={e=>setForm({...form,celular:maskPhone(e.target.value)})} autoComplete="tel" placeholder="(16) 99999-9999"/></label></>}
-      <label>{mode==='login'?'Celular ou e-mail':'E-mail (opcional)'}<input required={mode==='login'} type={mode==='login'?'text':'email'} value={form.email} onChange={e=>setForm({...form,email:e.target.value})} autoComplete="email"/></label>
-      <label>Senha<input required type="password" value={form.senha} onChange={e=>setForm({...form,senha:e.target.value})} autoComplete={mode==='login'?'current-password':'new-password'}/>{mode==='cadastro'&&<small>Mínimo de 10 caracteres.</small>}</label>
-      {mode==='cadastro'&&<label className="check"><input type="checkbox" required checked={form.aceite} onChange={e=>setForm({...form,aceite:e.target.checked})}/> Autorizo salvar meus dados para pedidos e acompanhamento.</label>}
+    <h1>{step==='cadastro'?'Primeiro acesso':step==='senha'?'Digite sua senha':'Entrar ou criar conta'}</h1>
+    {step==='identificador'&&<form className="form" onSubmit={continuar}>
+      <label>Celular ou CPF<input required inputMode="numeric" value={form.identificador} onChange={e=>setForm({...form,identificador:maskCustomerIdentifier(e.target.value)})} autoComplete="username" placeholder="(16) 99999-9999 ou 000.000.000-00"/></label>
+      {parsed?.ambiguo&&<div className="toolbar" role="radiogroup" aria-label="Tipo de acesso">
+        <button type="button" className={'btn '+(tipo==='celular'?'':'secondary')} onClick={()=>setTipo('celular')}>Isso é meu celular</button>
+        <button type="button" className={'btn '+(tipo==='cpf'?'':'secondary')} onClick={()=>setTipo('cpf')}>Isso é meu CPF</button></div>}
+      <small>Se você já tem conta, pedimos sua senha. Se é a primeira vez, você cria sua senha aqui mesmo.</small>
       <Notice message={action.message}/>
-      <button className="btn" disabled={action.busy}>{action.busy?'Aguarde…':mode==='login'?'Entrar':'Criar conta'}</button>
-    </form>
-    <button className="btn secondary" onClick={()=>setMode(mode==='login'?'cadastro':'login')}>{mode==='login'?'Ainda não tenho conta':'Já tenho conta'}</button>
+      <button className="btn" disabled={action.busy}>{action.busy?'Aguarde…':'Continuar'}</button>
+    </form>}
+    {step==='senha'&&<form className="form" onSubmit={entrar}>
+      <p>Conta encontrada para <strong>{form.identificador}</strong>.</p>
+      <label>Senha<input required type="password" value={form.senha} onChange={e=>setForm({...form,senha:e.target.value})} autoComplete="current-password" autoFocus/></label>
+      <Notice message={action.message}/>
+      <button className="btn" disabled={action.busy}>{action.busy?'Aguarde…':'Entrar'}</button>
+      <button type="button" className="btn secondary" onClick={()=>{setStep('identificador');setForm(f=>({...f,senha:''}))}}>Usar outro celular ou CPF</button>
+    </form>}
+    {step==='cadastro'&&<form className="form" onSubmit={criar}>
+      <p>Primeiro acesso — crie sua conta para comprar em todos os restaurantes.</p>
+      <label>Nome completo<input required value={form.nome} onChange={e=>setForm({...form,nome:e.target.value})} autoComplete="name"/></label>
+      <label>Celular (WhatsApp)<input required type="tel" value={form.celular} onChange={e=>setForm({...form,celular:maskPhone(e.target.value)})} autoComplete="tel" placeholder="(16) 99999-9999"/></label>
+      <label>CPF (opcional, para entrar por ele também)<input inputMode="numeric" value={form.cpf} onChange={e=>setForm({...form,cpf:maskDocument(e.target.value,11)})} placeholder="000.000.000-00"/></label>
+      <label>Crie sua senha<input required type="password" value={form.senha} onChange={e=>setForm({...form,senha:e.target.value})} autoComplete="new-password"/><small>Mínimo de 10 caracteres.</small></label>
+      <label>Repita a senha<input required type="password" value={form.confirma} onChange={e=>setForm({...form,confirma:e.target.value})} autoComplete="new-password"/></label>
+      <label className="check"><input type="checkbox" required checked={form.aceite} onChange={e=>setForm({...form,aceite:e.target.checked})}/> Autorizo salvar meus dados para pedidos e acompanhamento.</label>
+      <Notice message={action.message}/>
+      <button className="btn" disabled={action.busy}>{action.busy?'Aguarde…':'Criar conta e entrar'}</button>
+      <button type="button" className="btn secondary" onClick={()=>setStep('identificador')}>Voltar</button>
+    </form>}
     <p><Link to="/">← Ver restaurantes</Link></p>
   </section></main>;
+  }
   if(!access||access.papel!=='cliente')return <main className="center"><section className="panel blocked"><h1>Conta não é de cliente</h1><p>Esta conta pertence a outro acesso da plataforma.</p><button className="btn" onClick={()=>logout('cliente')}>Sair</button></section></main>;
   const favoritos=perfil.item?.favoritos||[];
   return <main className="content" style={{maxWidth:860,margin:'0 auto',padding:16}}>
@@ -50,9 +88,11 @@ export function Cliente(){
       {!favoritos.length?<p>Nenhum favorito salvo.</p>:<ul className="cart-list">{favoritos.map(s=><li key={s}><span>{s}</span><span className="toolbar"><Link className="btn secondary" to={'/cardapio/'+s}>Abrir</Link>
       <button className="btn secondary" disabled={action.busy} onClick={()=>action.run(()=>call('salvarPerfilCliente',{nome:nome||perfil.item.nome,enderecos:perfil.item.enderecos||[],favoritos:favoritos.filter(x=>x!==s)}),'Favorito removido.')}>Remover</button></span></li>)}</ul>}</section>
     <section className="panel"><h2>Meu perfil</h2>
-      <form className="form" onSubmit={e=>{e.preventDefault();action.run(()=>call('salvarPerfilCliente',{nome,enderecos:endereco?[{rotulo:'Casa',texto:endereco,numero:'',complemento:''}]:[],favoritos}),'Perfil salvo.')}}>
+      <form className="form" onSubmit={e=>{e.preventDefault();action.run(()=>call('salvarPerfilCliente',{nome,cpf:cpfPerfil,enderecos:endereco?[{rotulo:'Casa',texto:endereco,numero:'',complemento:''}]:[],favoritos}),'Perfil salvo.')}}>
         <label>Nome completo<input value={nome} onChange={e=>setNome(e.target.value)}/></label>
         <label>Endereço salvo<input value={endereco} onChange={e=>setEndereco(e.target.value)} placeholder="Rua, bairro, cidade"/></label>
+        <label>Celular de acesso<input value={perfil.item?.celular?maskPhone(perfil.item.celular):''} readOnly/></label>
+        <label>CPF para entrar também por ele (opcional)<input inputMode="numeric" value={cpfPerfil} onChange={e=>setCpfPerfil(maskDocument(e.target.value,11))} placeholder="000.000.000-00"/></label>
         <button className="btn" disabled={action.busy}>Salvar perfil</button>
       </form></section>
   </main>;

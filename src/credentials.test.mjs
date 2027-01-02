@@ -27,3 +27,15 @@ test('login do motoboy é derivado do telefone, sem e-mail real',async()=>{
   await assert.rejects(courierLoginIdentifier('99999-9999'),/telefone com DDD/);
   await assert.rejects(loginIdentifier(a),/CPF\/CNPJ/);
 });
+test('login do cliente por celular ou CPF',async()=>{
+  const {parseCustomerIdentifier,maskCustomerIdentifier,customerLoginIdentifier}=await import('./credentials.js');
+  assert.deepEqual(parseCustomerIdentifier('(16) 99999-9999'),{tipo:'celular',cpf:null,celular:'5516999999999',ambiguo:false});
+  assert.equal(parseCustomerIdentifier('529.982.247-25').tipo,'cpf');
+  assert.equal(parseCustomerIdentifier('52998224725').ambiguo,true); // 11 dígitos: pode ser os dois
+  assert.equal(parseCustomerIdentifier('123'),null);
+  assert.equal(maskCustomerIdentifier('529.98224725'),'529.982.247-25');
+  assert.equal(maskCustomerIdentifier('(16999999999'),'(16) 99999-9999');
+  const a=await customerLoginIdentifier('(16) 99999-9999');
+  assert.match(a,/^cliente\.[0-9a-f]{48}@telefone\.tocouchegou\.invalid$/);
+  assert(!a.includes('99999'));
+});

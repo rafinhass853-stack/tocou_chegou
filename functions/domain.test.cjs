@@ -23,3 +23,10 @@ test('placa Mercosul e antiga normalizadas',()=>{
   assert.equal(d.normalizePlate('abc-1d23'),'ABC1D23');assert(d.validPlate('ABC1D23'));
   assert(d.validPlate('abc1234'));assert(!d.validPlate('AB12345'));assert(!d.validPlate('ABC12D3'));assert(!d.validPlate(''));
 });
+test('identificador do cliente: celular, CPF e ambíguo',()=>{
+  assert.equal(d.parseCustomerIdentifier('(16) 99999-9999').tipo,'celular');
+  assert.equal(d.parseCustomerIdentifier('529.982.247-25').tipo,'cpf');
+  assert.equal(d.parseCustomerIdentifier('52998224725').ambiguo,true);
+  assert.equal(d.parseCustomerIdentifier('529.982.247-26'),null);
+  assert.match(d.customerLoginEmail('16999999999'),/^cliente\.[0-9a-f]{48}@telefone\.tocouchegou\.invalid$/);
+});

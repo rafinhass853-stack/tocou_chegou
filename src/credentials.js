@@ -78,3 +78,32 @@ export async function courierLoginIdentifier(value){
   const hex=await sha256Hex('motoboy:'+phone);
   return 'motoboy.'+hex.slice(0,48)+'@telefone.tocouchegou.invalid';
 }
+// Login do cliente: celular ou CPF + senha (mesma regra do servidor). A
+// credencial é derivada do celular; CPF é alias resolvido pelo servidor.
+export async function customerLoginIdentifier(value){
+  const phone=normalizePhoneBR(value);
+  if(!phone)throw Error('Informe seu celular com DDD, ex.: (16) 99999-9999.');
+  const hex=await sha256Hex('cliente:'+phone);
+  return 'cliente.'+hex.slice(0,48)+'@telefone.tocouchegou.invalid';
+}
+export function parseCustomerIdentifier(value){
+  const raw=String(value??'').trim();
+  if(!raw||!/^[\d+() .-]+$/.test(raw))return null;
+  const n=documentDigits(raw);
+  const cpfFormatado=/^\d{3}\.\d{3}\.\d{3}-\d{2}$/.test(raw);
+  const cpf=n.length===11&&validDocument(n)?n:null;
+  const celular=cpfFormatado?null:normalizePhoneBR(raw);
+  if(cpfFormatado)return cpf?{tipo:'cpf',cpf,celular:null,ambiguo:false}:null;
+  if(celular&&cpf&&n.length===11)return {tipo:'ambiguo',cpf,celular,ambiguo:true};
+  if(celular)return {tipo:'celular',cpf:null,celular,ambiguo:false};
+  if(cpf)return {tipo:'cpf',cpf,celular:null,ambiguo:false};
+  return null;
+}
+// Máscara do campo único: com ponto vira CPF, com parêntese/+55 vira celular;
+// dígitos puros ficam como digitados até dar para decidir.
+export function maskCustomerIdentifier(value){
+  const raw=String(value??'');
+  if(raw.includes('.'))return maskDocument(raw,11);
+  if(raw.includes('(')||raw.trim().startsWith('+'))return maskPhone(raw);
+  return raw.replace(/[^\d -]/g,'').slice(0,14);
+}
