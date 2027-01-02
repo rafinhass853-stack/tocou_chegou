@@ -3,7 +3,8 @@ import {Link} from 'react-router-dom';
 import {signInWithEmailAndPassword} from 'firebase/auth';
 import {firebaseContext} from '../firebase';
 import {useSession,logout,call,useRecords,useDoc,brl,date,useAction,friendlyError} from '../services';
-import {Notice} from '../components/UI';
+import {Notice,Metric} from '../components/UI';
+import {summarizeOrders} from '../panelInsights';
 import {Logo} from '../components/Logo';
 import {enablePush} from '../push';
 import {maskPhone,maskDocument,parseCustomerIdentifier,maskCustomerIdentifier,customerLoginIdentifier} from '../credentials';
@@ -83,8 +84,9 @@ export function Cliente(){
     <section className="panel"><h2>Cartões e pagamento</h2><p>Cartões ficam salvos com segurança na sua conta do Mercado Pago na hora de pagar — a plataforma nunca guarda número de cartão.</p></section>
     <section className="panel"><h2>Notificações</h2><p>Receba aviso quando o pedido mudar de status.</p>
       <button className="btn" disabled={action.busy} onClick={()=>action.run(async()=>{const r=await enablePush();if(!r.ok)throw Error(r.mensagem);return r})}>Ativar notificações neste aparelho</button></section>
+    {(()=>{const ins=summarizeOrders(pedidos.items);return <section className="panel" aria-label="Resumo da sua conta"><h2>Resumo</h2><div className="metrics"><Metric label="Pedidos carregados" value={pedidos.loading||pedidos.error?'—':ins.total} detail="Até 50 mais recentes"/><Metric label="Entregues" value={pedidos.loading||pedidos.error?'—':ins.entregues} detail="Na janela carregada"/><Metric label="Total em entregues" value={pedidos.loading||pedidos.error?'—':brl(ins.receitaEntreguesCentavos)} detail="Na janela carregada"/><Metric label="Favoritos" value={favoritos.length}/></div></section>})()}
     <section className="panel"><h2>Meus pedidos</h2>
-      {!pedidos.items.length?<p>Nenhum pedido ainda nesta conta. Peça pelo cardápio de um restaurante logado aqui.</p>:
+      {pedidos.loading?<p role="status">Carregando seus pedidos…</p>:pedidos.error?<p role="alert">Não foi possível carregar seus pedidos. Verifique a conexão e recarregue a página.</p>:!pedidos.items.length?<p>Nenhum pedido ainda nesta conta. Peça pelo cardápio de um restaurante logado aqui.</p>:
       <ul className="cart-list">{pedidos.items.map(p=><li key={p.id}><span><strong>{p.estabelecimentoNome}</strong> · #{p.id.slice(-8)} · {date(p.criadoEm)}<br/><small>{{novo:'Pedido recebido',aceito:'Aceito pela loja',preparando:'Em preparo',pronto:'Pronto',saiu_para_entrega:'Saiu para entrega',entregue:'Entregue',recusado:'Recusado',cancelado:'Cancelado'}[p.status]||p.status}{p.pagamentoOnline?.status==='pago'?' · pagamento confirmado':['pix_online','debito_online','cartao_online'].includes(p.formaPagamento)?' · aguardando pagamento':''} · {brl(p.totalCentavos)}{p.descontoCentavos?' · desconto '+brl(p.descontoCentavos):''}</small></span>
       <Link className="btn secondary" to={'/cardapio/'+p.slug}>Pedir de novo</Link></li>)}</ul>}</section>
     <section className="panel"><h2>Favoritos</h2>

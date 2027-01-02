@@ -212,3 +212,24 @@ nenhum dado fictício em tela real.
 - `functions/order-state.cjs`: transições e papéis por transição centralizados; `orders.cjs` consome a tabela única. Regressão de status barrada, terminais sem saída.
 - Estado canônico do brief derivado de `status` + `pagamentoOnline.status` sem migração: aguardando pagamento/análise, aguardando estabelecimento, aceito, preparação, pronto, em entrega, entregue, cancelado, reembolso solicitado/reembolsado/contestação.
 - Pendente nomeado: fluxo de reembolso e ingestão de estorno/chargeback ainda não existem; cancelamento de pedido pago sinaliza reembolso solicitado na derivação, sem movimentar dinheiro.
+
+## Fase 5 — evolução dos quatro painéis (preparada local, aguardando confirmação)
+- `src/panelInsights.js` (+ teste no `npm test`): indicadores puros derivados
+  só dos registros já carregados, com janela rotulada na tela; cancelado/
+  recusado fora de ticket/mais vendidos; CSV sem dado pessoal e, no motoboy,
+  só o líquido dele.
+- ADM: resumo executivo (7 dias, ticket, cancelamento, lojas ativas/carregadas,
+  ranking de lojas da janela de 200 pedidos, CSV) e erro da consulta de pedidos
+  agora aparece no aviso (antes ficava de fora).
+- Loja: dashboard com pedidos de hoje/ticket/cancelados (100 últimos); Pedidos
+  com mais vendidos da janela + CSV sem dados do cliente; Cardápio com
+  qualidade (ativos/categorias/sem foto/sem preço/esgotados).
+- Cliente: resumo (pedidos/entregues/total em entregues/favoritos, até 50) e
+  estados carregando/erro/vazio distintos (antes erro parecia "nenhum pedido").
+- Motoboy: histórico com hoje/7 dias (entregas e líquido), estados
+  carregando/erro/vazio, CSV do próprio histórico e janela rotulada.
+- Vitrine (Home): contagem de resultados com `aria-live`.
+- Fora deste lote (precisa backend/decisão): ranking público de mais vendidos
+  (exige agregação no servidor sem expor pedidos), relatórios históricos além
+  da janela carregada (consulta paginada/agregada), metas/benchmarks e
+  qualquer mudança em taxas/split/OAuth/webhook/repasse/permissões.

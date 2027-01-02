@@ -72,7 +72,7 @@ export function Home(){
       {cats.map(c=><button key={c} type="button" aria-pressed={cat===c} className={cat===c?'selected':''} onClick={()=>setCat(c)}>{c==='Todas'?'✨ Todas':iconFor(c)+' '+c}</button>)}
     </nav>
     <section className="home-inner">
-      <h2>{cat==='Todas'?(city==='Todas as cidades'?'Todas as lojas':'Lojas em '+city):cat+(city==='Todas as cidades'?'':' em '+city)} {shown.length>0&&<small>({shown.length})</small>}</h2>
+      <h2>{cat==='Todas'?(city==='Todas as cidades'?'Todas as lojas':'Lojas em '+city):cat+(city==='Todas as cidades'?'':' em '+city)} {shown.length>0&&<small>({shown.length})</small>}</h2><p role="status" aria-live="polite" className="muted">{loading?'Carregando lojas…':error?'Não foi possível carregar as lojas.':shown.length+' loja(s) encontrada(s) com os filtros atuais.'}</p>
       {loading&&<div className="home-state"><div className="spinner"/><p>Carregando lojas…</p></div>}
       {!loading&&error&&<div className="home-state"><p>Não consegui carregar as lojas agora.</p><button type="button" className="catalog-button compact" onClick={()=>window.location.reload()}>Tentar de novo</button></div>}
       {!loading&&!error&&!shown.length&&<div className="home-state"><p>Nenhuma loja encontrada{search?<> para “{search}”</>:''}.</p><button type="button" className="catalog-button compact" onClick={()=>{setSearch('');setCat('Todas');setCity('Todas as cidades')}}>Ver todas</button></div>}
