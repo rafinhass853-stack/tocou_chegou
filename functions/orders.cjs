@@ -1,7 +1,7 @@
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall:rawOnCall,HttpsError}=require('firebase-functions/v2/https');
 const onCall=require('./observability.cjs').guardedOnCall(rawOnCall);
-const D=require('./domain.cjs'),M=require('./menu-domain.cjs'),B=require('./billing-domain.cjs');
+const D=require('./domain.cjs'),M=require('./menu-domain.cjs'),B=require('./billing-domain.cjs'),OS=require('./order-state.cjs');
 // Pedidos do cardápio: pagamento direto ao restaurante (Pix/dinheiro/cartão na entrega/vale).
 // A plataforma nunca custodia o dinheiro do pedido; só contabiliza taxa do pedido e entrega.
 module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
@@ -114,7 +114,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
     const lojaLocal=storeDoc?.cerca?.lat!=null?{lat:storeDoc.cerca.lat,lng:storeDoc.cerca.lng}:null;
     return {id:d.id,descontoCentavos:p.descontoCentavos||0,cupom:p.cupom||null,avaliado:!!p.avaliadoEm,entregaId,temFotoEntrega,motoboyLocal,lojaLocal,destinoLocal:p.endereco?.lat!=null?{lat:p.endereco.lat,lng:p.endereco.lng}:null,status:p.status,pagamentoOnline:p.pagamentoOnline||null,totalCentavos:p.totalCentavos,itens:p.itens,tipoEntrega:p.tipoEntrega,formaPagamento:p.formaPagamento,criadoEm:p.criadoEm?.toMillis?.()||null,codigoEntrega:p.codigoEntrega||'',timeline:etapas.map(e=>({status:e,em:(p.eventos||[]).find(x=>x.tipo===e)?.em?.toMillis?.()||null,concluida:etapas.indexOf(p.status)>=etapas.indexOf(e)&&!['recusado','cancelado'].includes(p.status)})),eventos:(p.eventos||[]).map(x=>({tipo:x.tipo,em:x.em?.toMillis?.()||null}))};
   });
-  const transitions={novo:['aceito','recusado','cancelado'],aceito:['preparando','cancelado'],preparando:['pronto','cancelado'],pronto:['saiu_para_entrega','entregue'],saiu_para_entrega:['entregue']};
+  const transitions=OS.ORDER_TRANSITIONS;
   const atualizarPedido=op(['estabelecimento','adm'],async(a,d)=>{
     const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId,pRef=ref('pedidos',id(d.id));
     return db.runTransaction(async tx=>{

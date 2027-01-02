@@ -207,3 +207,8 @@ nenhum dado fictício em tela real.
 5. Relatórios de conciliação do MP (dinheiro liberado/em conta): avaliar
    ingestão periódica p/ conciliar além da janela do painel e detectar
    estorno/chargeback sem depender de abertura manual do painel da loja.
+
+## Fase 4 — máquina de estados (preparada local, aguardando confirmação)
+- `functions/order-state.cjs`: transições e papéis por transição centralizados; `orders.cjs` consome a tabela única. Regressão de status barrada, terminais sem saída.
+- Estado canônico do brief derivado de `status` + `pagamentoOnline.status` sem migração: aguardando pagamento/análise, aguardando estabelecimento, aceito, preparação, pronto, em entrega, entregue, cancelado, reembolso solicitado/reembolsado/contestação.
+- Pendente nomeado: fluxo de reembolso e ingestão de estorno/chargeback ainda não existem; cancelamento de pedido pago sinaliza reembolso solicitado na derivação, sem movimentar dinheiro.
