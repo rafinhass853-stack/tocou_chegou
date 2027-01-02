@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {loginContextForPath,canUseLoginContext} from './accessRoutes.js';
+import {loginContextForPath,canUseLoginContext,logoutPathForAccess,personNameForAccess} from './accessRoutes.js';
 test('login só slug ADM e slug loja',()=>{
  assert.deepEqual(loginContextForPath('/portalsecretoadm'),{tipo:'adm'});
  assert.deepEqual(loginContextForPath('/entrar/confeitaria-da-bi'),{tipo:'estabelecimento',slug:'confeitaria-da-bi'});
@@ -12,4 +12,22 @@ test('contexto rejeita papel e loja errados',()=>{
  assert.equal(canUseLoginContext({tipo:'estabelecimento',slug:'minha-loja'},loja,'minha-loja'),true);
  assert.equal(canUseLoginContext({tipo:'estabelecimento',slug:'outra-loja'},loja,'minha-loja'),false);
  assert.equal(canUseLoginContext({tipo:'estabelecimento',slug:'minha-loja'},adm),false);
+});
+test('logout volta para a tela de login de cada papel',()=>{
+ assert.equal(logoutPathForAccess({papel:'adm'}),'/portalsecretoadm');
+ assert.equal(logoutPathForAccess({papel:'estabelecimento'},'confeitaria-da-bi'),'/entrar/confeitaria-da-bi');
+ assert.equal(logoutPathForAccess({papel:'estabelecimento'}),'/');
+ assert.equal(logoutPathForAccess({papel:'estabelecimento'},'Slug Inválido'),'/');
+ assert.equal(logoutPathForAccess({papel:'motoboy'}),'/motoboy');
+ assert.equal(logoutPathForAccess({papel:'motoboy_proprio'}),'/motoboy');
+ assert.equal(logoutPathForAccess({papel:'cliente'}),'/cliente');
+ assert.equal(logoutPathForAccess(null),'/');
+});
+test('painel ADM mostra o nome de quem está logado',()=>{
+ assert.equal(personNameForAccess({papel:'adm',nome:'Valter',email:'valter@tocouchegou.com'}),'Valter');
+ assert.equal(personNameForAccess({papel:'adm',nome:'Administrador',email:'rafael@tocouchegou.com'}),'Rafael');
+ assert.equal(personNameForAccess({papel:'adm',nome:'ADM'},{displayName:'Rafael Silva',email:'rafael@tocouchegou.com'}),'Rafael Silva');
+ assert.equal(personNameForAccess({papel:'adm',email:'maria.clara@tocouchegou.com'}),'Maria Clara');
+ assert.equal(personNameForAccess({papel:'estabelecimento',nome:'Confeitaria da Bi'}),'Confeitaria da Bi');
+ assert.equal(personNameForAccess(null,null),'Usuário');
 });
