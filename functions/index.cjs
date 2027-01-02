@@ -316,6 +316,12 @@ exports.prepararLoginMotoboy=onCall({region:'us-central1',timeoutSeconds:30,maxI
   try{
     const phone=D.normalizePhone(request.data?.telefone);
     if(!phone)return {ok:true};
+    // Sem autenticação: limita por IP e por telefone (hash) p/ não virar
+    // oráculo de enumeração nem disparar migração em massa. Resposta genérica.
+    const ip=String(request.rawRequest?.ip||'desconhecido').slice(0,100),hour=Math.floor(Date.now()/3600000);
+    const refs=[ref('cardapioLimites',publicKey('preparar-login-ip',hour+':'+ip)),ref('cardapioLimites',publicKey('preparar-login-tel',hour+':'+phone))];
+    const estourou=await db.runTransaction(async tx=>{const snaps=await tx.getAll(...refs),limites=[30,10];if(snaps.some((s,i)=>(s.data()?.total||0)>=limites[i]))return true;refs.forEach(r=>tx.set(r,{total:FieldValue.increment(1),expiraEm:Timestamp.fromMillis(Date.now()+86400000)},{merge:true}));return false});
+    if(estourou)return {ok:true};
     const owners=await courierPhoneOwners(phone);
     if(owners.length!==1)return {ok:true};
     const owner=owners[0];
@@ -726,7 +732,11 @@ async function pushTo(uids,title,body,url='/'){
 // Foto de comprovação da entrega: motoboy envia, arquivo privado no Storage.
 const M=require('./menu-domain.cjs');
 exports.obterFotoEntrega=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
-  const d=request.data||{},r=(await ref('entregas',id(d.id)).get()).data();
+  const d=request.data||{};
+  const ip=String(request.rawRequest?.ip||'desconhecido').slice(0,100),hour=Math.floor(Date.now()/3600000);
+  const limiteRef=ref('cardapioLimites',publicKey('foto-entrega',hour+':'+ip));
+  await db.runTransaction(async tx=>{const s=await tx.get(limiteRef);need((s.data()?.total||0)<60,'Limite de solicitações. Tente mais tarde.','resource-exhausted');tx.set(limiteRef,{total:FieldValue.increment(1),expiraEm:Timestamp.fromMillis(Date.now()+86400000)},{merge:true})});
+  const r=(await ref('entregas',id(d.id)).get()).data();
   need(r?.fotoEntrega?.path,'Foto de entrega não disponível.','not-found');
   let allowed=false;
   if(request.auth){const a=(await ref('acessos',request.auth.uid).get()).data();

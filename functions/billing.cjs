@@ -2,19 +2,21 @@ const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall:rawOnCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
 const onCall=require('./observability.cjs').guardedOnCall(rawOnCall);
 const D=require('./domain.cjs'),B=require('./billing-domain.cjs'),M=require('./menu-domain.cjs'),MP=require('./mp-panel-domain.cjs');
-const {timingSafeEqual,createHmac,randomBytes,createHash}=require('node:crypto');
+const {timingSafeEqual,randomBytes,createHash}=require('node:crypto');
 // Mercado Pago (escolhido por Rafael): OAuth por loja, API de Orders
 // (Checkout Pro; Preferences descontinuada) com marketplace_fee =
 // taxa plataforma + taxa gateway repassada (gross-up). Webhook: evento
 // Order configurado no painel MP apontando para webhookMercadoPago.
-// Pix/débito/crédito, sem dinheiro/boleto. Asaas mantido como opção.
+// Pix/débito/crédito, sem dinheiro/boleto. Asaas (Fase 2): escrita removida;
+// resta só o webhook legado autenticado p/ confirmar cobrança histórica já
+// criada e a leitura rotulada no painel. Nenhuma cobrança Asaas nova nasce.
 // Credenciais SOMENTE em Secrets/env: MP_ACCESS_TOKEN (plataforma),
 // MP_CLIENT_ID, MP_CLIENT_SECRET, MP_WEBHOOK_SECRET, MP_REDIRECT_URI.
 // Token OAuth da loja fica em coleção privada sem leitura cliente (regras).
 // Desligado por padrão: botão ADM em Configurações. Para ativar: criar app MP,
 // secrets acima, loja conectar via iniciarConexaoMercadoPago, ligar o botão.
 const envSecret=n=>({value:()=>process.env[n]||''});
-const asaasApiKey=envSecret('ASAAS_API_KEY'),asaasWebhookToken=envSecret('ASAAS_WEBHOOK_TOKEN');
+const asaasWebhookToken=envSecret('ASAAS_WEBHOOK_TOKEN'); // só webhook legado
 const mpAccessToken=envSecret('MP_ACCESS_TOKEN'),mpClientId=envSecret('MP_CLIENT_ID'),mpClientSecret=envSecret('MP_CLIENT_SECRET'),mpWebhookSecret=envSecret('MP_WEBHOOK_SECRET');
 module.exports=({db,ref,now,need,id,op,admin,audit})=>{
   // Registro de webhook p/ painel ADM (sem segredo nem payload bruto).
@@ -23,7 +25,6 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
   const salvarPagamentoOnline=admin(async(a,d)=>{
     const g={ativo:d.ativo===true,gateway:'mercadopago',pixBps:d.pixBps??99,debitoBps:d.debitoBps??199,pixFixoCentavos:d.pixFixoCentavos??215,cartaoBps:d.cartaoBps??398,cartaoFixoCentavos:d.cartaoFixoCentavos??0,repassarTaxaGateway:d.repassarTaxaGateway!==false,carteiraPlataforma:D.clean(d.carteiraPlataforma,100)};
     need(B.gatewayValid(g),'Configuração de pagamento inválida.');
-    if(g.ativo&&g.gateway==='asaas')need(g.carteiraPlataforma,'Informe a carteira (walletId) da plataforma no Asaas para ativar.');
     await db.runTransaction(async tx=>{tx.set(ref('config','pagamentoOnline'),{...g,atualizadoEm:now()});audit(tx,a.uid,g.ativo?'ativar_pagamento_online':'salvar_pagamento_online','pagamentoOnline')});
     return {ok:true,ativo:g.ativo};
   });
@@ -66,20 +67,6 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     await db.runTransaction(async tx=>{const drafts=await Promise.all(stores.map(s=>tx.get(ref('cardapios',s))));stores.forEach((s,i)=>{tx.update(ref('estabelecimentos',s),{pausadaCobranca:true,atualizadoEm:now()});const slug=drafts[i].data()?.slugReservado;if(slug)tx.set(ref('cardapiosPublicos',slug),{vitrine:false},{merge:true})});audit(tx,a.uid,'pausar_atraso',stores.join(',')||'nenhuma')});
     return {ok:true,pausadas:stores.length};
   });
-  const definirCarteiraLoja=admin(async(a,d)=>{
-    const storeId=id(d.estabelecimentoId),wallet=D.clean(d.asaasWalletId,100);
-    need(wallet,'Informe o walletId Asaas da loja.');
-    await db.runTransaction(async tx=>{const s=await tx.get(ref('estabelecimentos',storeId));need(s.exists,'Loja não encontrada.','not-found');tx.update(ref('estabelecimentos',storeId),{asaasWalletId:wallet,atualizadoEm:now()});audit(tx,a.uid,'carteira_asaas_loja',storeId)});
-    return {ok:true};
-  });
-  async function asaas(path,body){
-    const key=asaasApiKey.value();need(key,'Pagamento online sem credencial configurada.','failed-precondition');
-    const base=process.env.ASAAS_SANDBOX==='1'?'https://api-sandbox.asaas.com/v3':'https://api.asaas.com/v3';
-    const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',access_token:key},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
-    const data=await r.json().catch(()=>({}));
-    need(r.ok,'Gateway recusou a cobrança. Tente outra forma de pagamento.','failed-precondition');
-    return data;
-  }
   // Pagamento online do pedido: só funciona com o botão ADM ligado.
   const criarPagamentoOnline=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{},g=await readGateway();
@@ -91,7 +78,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     await db.runTransaction(async tx=>{const snaps=await tx.getAll(...rateRefs);snaps.forEach(s=>need((s.data()?.total||0)<10,'Limite de tentativas de pagamento. Tente mais tarde.','resource-exhausted'));rateRefs.forEach(r=>tx.set(r,{total:FieldValue.increment(1),expiraEm:Timestamp.fromMillis(Date.now()+86400000)},{merge:true}))});
     const pRef=ref('pedidos',id(d.pedidoId)),p=(await pRef.get()).data();
     need(p&&p.cliente?.celular===celular,'Pedido não encontrado para este celular.','not-found');
-    need(!['cancelado','recusado'].includes(p.status),'Pedido cancelado.','failed-precondition');
+    need(!['cancelado','recusado','entregue'].includes(p.status),'Pedido encerrado para pagamento online.','failed-precondition');
     need(p.pagamentoOnline?.status!=='pago','Este pedido já foi pago.','failed-precondition');
     const store=(await ref('estabelecimentos',p.estabelecimentoId).get()).data();
     need(store?.ativo===true&&store?.pausadaCobranca!==true,'Restaurante indisponível.','failed-precondition');
@@ -138,13 +125,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
         await pRef.update({pagamentoOnline:{metodo:d.metodo,status:'pendente',totalCentavos,taxaGatewayCentavos},atualizadoEm:now()});
         return {ok:true,invoiceUrl:order.checkout_url,statusPagamento:'aguardando',totalCentavos,taxaGatewayCentavos};
       }
-      const customer=await asaas('/customers',{name:p.cliente.nome,mobilePhone:celular,externalReference:p.clienteId||pRef.id});
-      const payment=await asaas('/payments',{customer:customer.id,billingType:d.metodo==='pix_online'?'PIX':'CREDIT_CARD',value:totalCentavos/100,dueDate:new Date(Date.now()+86400000).toISOString().slice(0,10),description:'Pedido Tocou, Chegou #'+pRef.id.slice(-8),externalReference:pRef.id,split:[{walletId:store.asaasWalletId,fixedValue:parteLoja/100}]});
-      let pix=null;
-      if(d.metodo==='pix_online'){try{pix=await asaas('/payments/'+payment.id+'/pixQrCode',{})}catch(_){pix=null}}
-      await payRef.set({pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,estabelecimentoNome:store.nome||'',metodo:d.metodo,gateway:'asaas',gatewayId:payment.id,invoiceUrl:payment.invoiceUrl||'',totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'pendente',criadoEm:now(),atualizadoEm:now()});
-      await pRef.update({pagamentoOnline:{metodo:d.metodo,status:'pendente',totalCentavos,taxaGatewayCentavos},atualizadoEm:now()});
-      return {ok:true,invoiceUrl:payment.invoiceUrl||'',pixCopiaCola:pix?.payload||'',totalCentavos,taxaGatewayCentavos};
+      need(false,'Pagamento online é somente pelo Mercado Pago.','failed-precondition');
     }catch(ex){await payRef.set({status:'erro',atualizadoEm:now()},{merge:true}).catch(()=>{});throw ex}
   });
   const webhookAsaas=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
@@ -158,8 +139,8 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
         const p=(await tx.get(pRef)).data();if(!p)return;
         const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef.id));
         // Só confirma se o pagamento do gateway é o que nós criamos, pelo valor exato.
-        const match=pays.docs.find(x=>x.data().gatewayId===payment.id&&Math.round(Number(payment.value)*100)===x.data().totalCentavos);
-        if(!match)return;
+        const match=pays.docs.find(x=>x.data().gateway==='asaas'&&x.data().gatewayId===payment.id&&Math.round(Number(payment.value)*100)===x.data().totalCentavos);
+        if(!match||match.data().status==='pago')return; // idempotente: replay não reescreve pagoEm
         const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),c=await tx.get(cRef);
         tx.update(pRef,{pagamentoOnline:{...(p.pagamentoOnline||{}),status:'pago',pagoEm:Timestamp.now()},atualizadoEm:now()});
         pays.docs.forEach(x=>tx.update(x.ref,x.id===match.id?{status:'pago',pagoEm:Timestamp.now(),webhookStatus:'confirmado',webhookEm:Timestamp.now(),atualizadoEm:now()}:{status:x.data().status==='pago'?'pago':'expirado',atualizadoEm:now()}));
@@ -276,9 +257,18 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     try{
       const secret=mpWebhookSecret.value(),sig=String(req.get('x-signature')||''),reqId=String(req.get('x-request-id')||'');
       const dataId=String(req.body?.data?.id||req.query['data.id']||'');
-      if(secret){const parts=Object.fromEntries(sig.split(',').map(x=>x.trim().split('=')));const manifest='id:'+dataId+';request-id:'+reqId+';ts:'+(parts.ts||'')+';';const expected=createHmac('sha256',secret).update(manifest).digest('hex');if(!parts.v1||parts.v1.length!==expected.length||!timingSafeEqual(Buffer.from(parts.v1),Buffer.from(expected)))return res.status(401).json({erro:'nao autorizado'})}
+      // Assinatura válida (HMAC + frescor) quando o segredo está configurado;
+      // assinatura presente e inválida é rejeitada sempre. Sem segredo, a
+      // confirmação de pagamento continua segura porque o estado é relido na
+      // API MP com token da loja/plataforma (o corpo do webhook nunca marca
+      // pago sozinho) — mas evento sem re-consulta (mp-connect) exige
+      // assinatura, e a ausência do segredo fica registrada p/ correção.
+      const assinaturaValida=B.mpWebhookSignatureValid(secret,sig,reqId,dataId);
+      if(secret&&!assinaturaValida)return res.status(401).json({erro:'nao autorizado'});
+      if(!secret)require('./observability.cjs').log('ERROR',{event:'webhook_mp_sem_segredo_configurado'});
       const tipo=String(req.body?.type||''),acao=String(req.body?.action||'');
       if(tipo==='mp-connect'||acao.startsWith('application.')){
+        if(!assinaturaValida)return res.status(401).json({erro:'nao autorizado'}); // desvincular conta exige webhook autenticado
         const mpUserId=String(req.body?.user_id||dataId||'');
         let lojaId='';
         if(mpUserId){const snap=await db.collection('estabelecimentos').where('mpUserId','==',mpUserId).limit(1).get();if(!snap.empty){lojaId=snap.docs[0].id;
@@ -289,7 +279,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
         return res.json({ok:true});
       }
       if(!dataId||!(tipo==='order'||acao.startsWith('order')||tipo==='payment'||acao.startsWith('payment')))return res.json({ok:true,ignorado:true});
-      let pedidoId,totalEsperado=null;
+      let pedidoId,totalEsperado=null,coletorId='';
       if(tipo==='order'||acao.startsWith('order')){
         // Orders: data.id é a order; busca com token da loja dona do pagamento.
         const paysSnap=await db.collection('pagamentosOnline').where('gatewayId','==',dataId).limit(1).get();
@@ -321,14 +311,15 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       }else{
         const payment=await mp('/v1/payments/'+encodeURIComponent(dataId),null);
         if(payment.status!=='approved'||!D.validId(payment.external_reference))return res.json({ok:true,ignorado:true});
-        pedidoId=payment.external_reference;totalEsperado=Math.round(Number(payment.transaction_amount)*100);
+        pedidoId=payment.external_reference;totalEsperado=Math.round(Number(payment.transaction_amount)*100);coletorId=String(payment.collector_id||'');
       }
       const pRef=ref('pedidos',pedidoId);let confirmado=null;
       await db.runTransaction(async tx=>{
         const p=(await tx.get(pRef)).data();if(!p)return;
         const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef.id));
         const match=pays.docs.find(x=>x.data().gateway==='mercadopago'&&x.data().totalCentavos===totalEsperado);
-        if(!match)return;
+        if(!match||match.data().status==='pago')return; // idempotente: replay não reescreve pagoEm nem expira os demais
+        if(coletorId){const store=(await tx.get(ref('estabelecimentos',p.estabelecimentoId))).data();if(store?.mpUserId&&String(store.mpUserId)!==coletorId)return;}
         const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),c=await tx.get(cRef);
         tx.update(pRef,{pagamentoOnline:{...(p.pagamentoOnline||{}),status:'pago',pagoEm:Timestamp.now()},atualizadoEm:now()});
         pays.docs.forEach(x=>tx.update(x.ref,x.id===match.id?{status:'pago',pagoEm:Timestamp.now(),webhookStatus:'confirmado',webhookEm:Timestamp.now(),atualizadoEm:now()}:{status:x.data().status==='pago'?'pago':'expirado',atualizadoEm:now()}));
@@ -417,5 +408,5 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     const r=await tentarRepasse(repRef);audit2(a.uid,'processar_repasse',repRef.id);return r;
   });
   // Sem trigger Firestore (deploy Eventarc): repasse nasce pendente e o ADM processa pelo botão; com Payouts liberado, processarRepasseMotoboy envia o Pix.
-  return {criarRecargaSaldo,processarRepasseMotoboy,salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,definirCarteiraLoja,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,verificarConexaoMercadoPago,painelMercadoPago,desconectarMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
+  return {criarRecargaSaldo,processarRepasseMotoboy,salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,verificarConexaoMercadoPago,painelMercadoPago,desconectarMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
 };

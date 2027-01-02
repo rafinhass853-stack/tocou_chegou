@@ -5,6 +5,9 @@ const D=require('./domain.cjs'),M=require('./menu-domain.cjs');
 // Fase cliente: conta, cupons (loja ou ADM define escopo), avaliações e push web.
 module.exports=({db,ref,now,need,id,op,audit,auth})=>{
   const checked=fn=>{try{return fn()}catch(e){throw new HttpsError('invalid-argument',e.message)}};
+  // Limite por hora (IP e/ou identificador hasheado) nos callables públicos.
+  const rateLimit=async(chaves,limites)=>{const hour=Math.floor(Date.now()/3600000),refs=chaves.map(c=>ref('cardapioLimites',M.hash(c+':'+hour)));await db.runTransaction(async tx=>{const snaps=await tx.getAll(...refs);snaps.forEach((s,i)=>need((s.data()?.total||0)<limites[i],'Muitas tentativas. Tente de novo mais tarde.','resource-exhausted'));refs.forEach(r=>tx.set(r,{total:FieldValue.increment(1),expiraEm:Timestamp.fromMillis(Date.now()+86400000)},{merge:true}))})};
+  const ipDe=request=>String(request.rawRequest?.ip||'desconhecido').slice(0,100);
   const couponRef=(escopo,storeId,codigo)=>ref('cupons',escopo==='plataforma'?'plataforma_'+codigo:storeId+'_'+codigo);
   async function findCoupon(storeId,codigoRaw){
     const codigo=String(codigoRaw||'').trim().toUpperCase().replace(/\s+/g,'');
@@ -39,6 +42,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
   });
   const validarCupomPublico=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{},slug=checked(()=>M.slug(d.slug));
+    await rateLimit(['cupom-ip:'+ipDe(request),'cupom-loja:'+slug+':'+ipDe(request)],[60,30]); // anti-enumeração de cupom
     const menu=(await ref('cardapiosPublicos',slug).get()).data();
     need(menu?.publicado===true,'Cardápio indisponível.','failed-precondition');
     const subtotalCentavos=d.subtotalCentavos;need(Number.isSafeInteger(subtotalCentavos)&&subtotalCentavos>0,'Subtotal inválido.');
@@ -49,6 +53,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
   // Avaliação só de pedido entregue, uma por pedido, conferida por id+celular.
   const avaliarPedidoPublico=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{},celular=checked(()=>M.normalizeContact('telefone',d.celular));
+    await rateLimit(['avaliacao-ip:'+ipDe(request),'avaliacao-cel:'+M.hash(celular)],[30,10]);
     const nota=Number(d.nota),notaEntrega=d.notaEntrega==null?null:Number(d.notaEntrega);
     need(Number.isInteger(nota)&&nota>=1&&nota<=5,'Avalie a loja de 1 a 5 estrelas.');
     need(notaEntrega===null||(Number.isInteger(notaEntrega)&&notaEntrega>=1&&notaEntrega<=5),'Avalie a entrega de 1 a 5 estrelas.');

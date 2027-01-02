@@ -1,15 +1,16 @@
 // Cobrança da plataforma e gross-up: líquido do Rafael protegido.
 // Provedor escolhido: Mercado Pago (split marketplace_fee, OAuth por loja).
-// Asaas mantido como opção. Taxas editáveis no ADM (bps = % x100).
+// Asaas: somente leitura histórica rotulada; nenhuma escrita nova (Fase 2).
+// Taxas editáveis no ADM (bps = % x100).
 const defaultGateway={ativo:false,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398,pixFixoCentavos:215,cartaoFixoCentavos:0,repassarTaxaGateway:true,carteiraPlataforma:''};
 const bpsOk=v=>Number.isSafeInteger(v)&&v>=0&&v<5000;
-function gatewayValid(g){return g&&typeof g.ativo==='boolean'&&['mercadopago','asaas'].includes(g.gateway)&&[g.pixBps??99,g.debitoBps??199,g.cartaoBps].every(bpsOk)&&[g.pixFixoCentavos,g.cartaoFixoCentavos].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=100000)&&typeof g.repassarTaxaGateway==='boolean'&&typeof g.carteiraPlataforma==='string'&&g.carteiraPlataforma.length<=100}
+function gatewayValid(g){return g&&typeof g.ativo==='boolean'&&g.gateway==='mercadopago'&&[g.pixBps??99,g.debitoBps??199,g.cartaoBps].every(bpsOk)&&[g.pixFixoCentavos,g.cartaoFixoCentavos].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=100000)&&typeof g.repassarTaxaGateway==='boolean'&&typeof g.carteiraPlataforma==='string'&&g.carteiraPlataforma.length<=100}
 function platformFeeCents(taxaPedidoCentavos,taxaEntregaPlataformaCentavos){return taxaPedidoCentavos+taxaEntregaPlataformaCentavos}
 // base = total que loja+motoboy+plataforma devem receber líquidos.
 function grossUp(baseCentavos,metodo,g=defaultGateway){
   if(!Number.isSafeInteger(baseCentavos)||baseCentavos<=0)throw Error('Valor inválido.');
   if(!g.repassarTaxaGateway)return {totalCentavos:baseCentavos,taxaGatewayCentavos:0};
-  if(g.gateway==='asaas'&&metodo==='pix_online'){const fee=g.pixFixoCentavos;return {totalCentavos:baseCentavos+fee,taxaGatewayCentavos:fee}}
+  if(g.gateway&&g.gateway!=='mercadopago')throw Error('Pagamento online é somente pelo Mercado Pago.');
   const bps=metodo==='pix_online'?(g.pixBps??99):metodo==='debito_online'?(g.debitoBps??199):metodo==='cartao_online'?g.cartaoBps:null;
   if(bps==null)throw Error('Método online inválido.');
   const total=Math.ceil((baseCentavos+(metodo==='cartao_online'?g.cartaoFixoCentavos||0:0))/(1-bps/10000));
@@ -46,4 +47,18 @@ const recargaValida=(v,m)=>Number.isSafeInteger(v)&&v>=1000&&v<=500000&&['pix_on
 // Tipo da chave Pix do motoboy p/ Payouts MP.
 function pixKeyType(chave){const c=String(chave||'').trim();if(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c))return 'EMAIL';const d=c.replace(/\D/g,'');if(d.length===11&&/^[\d.\-]+$/.test(c))return 'CPF';if(d.length===14&&/^[\d.\-/]+$/.test(c))return 'CNPJ';if(/^\+?55\d{10,11}$/.test(c.replace(/[\s()-]/g,'')))return 'PHONE';if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c))return 'PIX_CODE';return null}
 function mpPayoutBody({entregaId,valorCentavos,chavePix,notificationUrl}){const tipo=pixKeyType(chavePix);if(!tipo)throw Error('Chave Pix do motoboy inválida.');const ref=('repasse-'+entregaId).slice(0,50);return {external_reference:ref,description:'Repasse motoboy Tocou Chegou',...(notificationUrl?{config:{notification_url:notificationUrl}}:{}),transactions:[{description:'Entrega Tocou Chegou',type:'pix',pix:{type:tipo,chave:String(chavePix).trim()},amount:{currency:'BRL',value:valorCentavos/100},external_reference:ref}]}}
-module.exports={defaultGateway,gatewayValid,platformFeeCents,grossUp,periodKey,mpOrderBody,mpPixOrderBody,mpPixData,mpOrderPaid,recargaValida,pixKeyType,mpPayoutBody};
+// Autenticidade do webhook MP: HMAC do manifesto oficial + janela de
+// frescor do ts (anti-replay). Sem segredo configurado retorna false; o
+// chamador decide (confirmação de pagamento re-consulta a API MP, mas
+// evento que altera vínculo sem re-consulta exige assinatura válida).
+function mpWebhookSignatureValid(secret,signatureHeader,requestId,dataId,nowMs=Date.now()){
+  if(!secret||!signatureHeader)return false;
+  const parts=Object.fromEntries(String(signatureHeader).split(',').map(x=>x.trim().split('=')));
+  const ts=Number(parts.ts);if(!parts.v1||!Number.isFinite(ts)||ts<=0)return false;
+  const tsMs=ts>1e12?ts:ts*1000;
+  if(Math.abs(nowMs-tsMs)>15*60000)return false;
+  const {createHmac,timingSafeEqual}=require('node:crypto');
+  const expected=createHmac('sha256',secret).update('id:'+dataId+';request-id:'+requestId+';ts:'+parts.ts+';').digest('hex');
+  return parts.v1.length===expected.length&&timingSafeEqual(Buffer.from(parts.v1),Buffer.from(expected));
+}
+module.exports={defaultGateway,gatewayValid,platformFeeCents,grossUp,periodKey,mpOrderBody,mpPixOrderBody,mpPixData,mpOrderPaid,recargaValida,pixKeyType,mpPayoutBody,mpWebhookSignatureValid};
