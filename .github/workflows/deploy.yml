@@ -54,7 +54,7 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm ci --prefix functions
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: web-dist
           path: dist
