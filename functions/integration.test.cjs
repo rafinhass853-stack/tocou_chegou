@@ -247,11 +247,15 @@ test('adversário: outra loja, pedidoId falso, preço adulterado e consulta alhe
 test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1',async()=>{
   const key='prop-'+Date.now(),storeId=key+'-store',storeUid=key+'-user';
   await db.doc('acessos/'+storeUid).set({papel:'estabelecimento',ativo:true,entidadeId:storeId});
-  await db.doc('estabelecimentos/'+storeId).set({nome:'Loja própria',ativo:true,producaoAtiva:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:0,financeiroRevisado:true,entregaPropria:{ativa:true,taxaCentavos:500},mpConectado:true});
+  await db.doc('estabelecimentos/'+storeId).set({nome:'Loja própria',ativo:true,producaoAtiva:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:0,financeiroRevisado:true,entregaPropria:{ativa:true,taxaMinimaCentavos:500,porKmCentavos:200},cerca:{lat:-22,lng:-47.89},mpConectado:true});
   await db.doc('cardapiosPublicos/'+key).set({nome:'Loja própria',slug:key,estabelecimentoId:storeId,publicado:true,pagamentos:['pix_online','debito_online','cartao_online'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
   await db.doc('config/pagamentoOnline').set({ativo:true,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398});
-  const out=await f.criarPedidoPublico.run({data:{slug:key,requestId:'prop-req-0001',itens:[{tipo:'produto',id:'produto-001',quantidade:1}],tipoEntrega:'entrega',endereco:{texto:'Rua Bairro Teste',numero:'10'},cliente:{nome:'Cliente Completo',celular:'(16) 98888-1111'},formaPagamento:'pix_online',aceite:true},rawRequest:{ip:'127.0.0.20'}});
-  assert.equal(out.taxaEntregaCentavos,600);assert.equal(out.totalCentavos,2000+600+299);
+  const enderecoProprio={texto:'Rua Bairro Teste',numero:'10',lat:-22.03,lng:-47.89};
+  const cotacao=await f.cotarPedidoPublico.run({data:{slug:key,tipoEntrega:'entrega',endereco:enderecoProprio},rawRequest:{ip:'127.0.0.20'}});
+  const taxaLojaEsperada=Math.max(500,Math.round(cotacao.distanciaMetros*200/1000));
+  assert(taxaLojaEsperada>500);assert.equal(cotacao.taxaEntregaCentavos,taxaLojaEsperada+100);
+  const out=await f.criarPedidoPublico.run({data:{slug:key,requestId:'prop-req-0001',itens:[{tipo:'produto',id:'produto-001',quantidade:1}],tipoEntrega:'entrega',endereco:enderecoProprio,cliente:{nome:'Cliente Completo',celular:'(16) 98888-1111'},formaPagamento:'pix_online',aceite:true},rawRequest:{ip:'127.0.0.20'}});
+  assert.equal(out.taxaEntregaCentavos,taxaLojaEsperada+100);assert.equal(out.totalCentavos,2000+taxaLojaEsperada+100+299);
   await db.doc('pedidos/'+out.id).update({pagamentoOnline:{status:'pago'}});
   await f.atualizarPedido.run(req(storeUid,{id:out.id,status:'aceito'}));
   assert.equal((await db.doc('cobrancasPlataforma/pedido_'+out.id).get()).data().totalCentavos,299+100);
@@ -272,7 +276,9 @@ test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1
   await f.avancarEntrega.run(mReq({id:atrib.id,status:'entregue',comprovacao:'Entregue ao cliente',codigoEntrega:out.codigoEntrega}));
   assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'entregue');
   assert.equal((await db.doc('lancamentos/repasse_'+atrib.id).get()).exists,false);
-  // Entrega própria avulsa: só monitoramento, cobrança de R$1, sem repasse.
+  // Entrega própria avulsa: só monitoramento, cobrança de R$1, sem repasse
+  // e sem exigir Mercado Pago conectado da loja.
+  await db.doc('estabelecimentos/'+storeId).update({mpConectado:false});
   const avulsa=await f.criarEntregaPropria.run(req(storeUid,{requestId:'prop-avulsa-0001',motoboyProprioId:cad.id,destinos:['Rua C, 30'],detalhesDestinos:[{numero:'30',complemento:'',lat:-22.01,lng:-47.89}],volumesPorDestino:[{quantidade:1,descricao:'Encomenda'}],observacoes:'Monitorar'}));
   assert.equal(avulsa.taxaCentavos,100);
   const avulsaView=(await db.doc('entregasMotoboy/'+avulsa.id).get()).data();

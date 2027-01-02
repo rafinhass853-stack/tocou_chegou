@@ -30,3 +30,12 @@ test('identificador do cliente: celular, CPF e ambíguo',()=>{
   assert.equal(d.parseCustomerIdentifier('529.982.247-26'),null);
   assert.match(d.customerLoginEmail('16999999999'),/^cliente\.[0-9a-f]{48}@telefone\.tocouchegou\.invalid$/);
 });
+test('entrega própria: taxa mínima ou km, legado fixo',()=>{
+  const cfg={ativa:true,taxaMinimaCentavos:500,porKmCentavos:200};
+  assert.equal(d.ownDeliveryFee(cfg,1000),500);
+  assert.equal(d.ownDeliveryFee(cfg,4000),800);
+  assert.equal(d.ownDeliveryFee({ativa:true,taxaCentavos:600},9000),600);
+  assert.equal(d.ownDeliveryFee({ativa:true,taxaMinimaCentavos:500,porKmCentavos:0},null),500);
+  assert.throws(()=>d.ownDeliveryFee(cfg,null),/distância/);
+  assert.equal(d.ownDeliveryConfig({ativa:false,taxaCentavos:500}),null);
+});

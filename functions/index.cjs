@@ -572,11 +572,12 @@ exports.abrirAnexoMotoboy=admin(async(a,d)=>{
 // Valor entre loja e motoboy é combinado entre eles; plataforma cobra R$1 (editável) + taxa do pedido.
 exports.salvarEntregaPropria=op(['estabelecimento','adm'],async(a,d)=>{
   const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId;
-  need(typeof d.ativa==='boolean'&&D.safeMoney(d.taxaCentavos)&&d.taxaCentavos<=100000,'Informe a taxa de entrega da loja (R$ 0 a R$ 1.000).');
+  const taxaMinimaCentavos=d.taxaMinimaCentavos??d.taxaCentavos,porKmCentavos=d.porKmCentavos??0;
+  need(typeof d.ativa==='boolean'&&D.safeMoney(taxaMinimaCentavos)&&taxaMinimaCentavos<=100000&&D.safeMoney(porKmCentavos)&&porKmCentavos<=100000,'Informe a taxa mínima e o valor por km da loja (R$ 0 a R$ 1.000 cada).');
   await db.runTransaction(async tx=>{
     const s=(await tx.get(ref('estabelecimentos',storeId))).data();
     need(s?.ativo===true,'Restaurante indisponível.','permission-denied');
-    tx.update(ref('estabelecimentos',storeId),{entregaPropria:{ativa:d.ativa,taxaCentavos:d.taxaCentavos},atualizadoEm:now()});
+    tx.update(ref('estabelecimentos',storeId),{entregaPropria:{ativa:d.ativa,taxaCentavos:taxaMinimaCentavos,taxaMinimaCentavos,porKmCentavos},atualizadoEm:now()});
     audit(tx,a.uid,'salvar_entrega_propria',storeId);
   });return {ok:true};
 });

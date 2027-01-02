@@ -66,10 +66,23 @@ function quote(meters, stops, rates) {
   const fee=Math.min(total,rates.taxaEntregaPlataformaCentavos);
   return {distanciaMetros:meters,totalCentavos:total,taxaCentavos:fee,repasseCentavos:total-fee};
 }
+// Entrega própria da loja: cliente paga a taxa da loja (maior entre a
+// taxa mínima configurada e distância x valor por km) + R$1 da plataforma.
+// Config legada só com taxaCentavos continua valendo como taxa fixa/mínima.
+function ownDeliveryConfig(cfg){
+  if(!cfg||cfg.ativa!==true)return null;
+  const minima=cfg.taxaMinimaCentavos??cfg.taxaCentavos,porKm=cfg.porKmCentavos??0;
+  return safeMoney(minima)&&minima<=100000&&safeMoney(porKm)&&porKm<=100000?{taxaMinimaCentavos:minima,porKmCentavos:porKm}:null;
+}
+function ownDeliveryFee(cfg,meters){
+  const c=ownDeliveryConfig(cfg);if(!c)throw Error('Entrega própria não configurada.');
+  if(c.porKmCentavos>0&&(!Number.isSafeInteger(meters)||meters<=0||meters>300000))throw Error('Não consegui calcular a distância para a taxa por km da loja. Confira o endereço ou escolha retirada.');
+  return Math.max(c.taxaMinimaCentavos,Math.round((meters||0)*c.porKmCentavos/1000));
+}
 const transitions={aceita:['coletada'],coletada:['em_transporte'],em_transporte:['entregue']};
 function canTransition(from,to){return transitions[from]?.includes(to)===true}
 function validId(s){return typeof s==='string'&&/^[A-Za-z0-9_-]{8,128}$/.test(s)}
 function safeMoney(v){return Number.isSafeInteger(v)&&v>=0&&v<=1000000000}
 function available(balance,charge){return safeMoney(balance)&&safeMoney(charge)&&balance>=charge}
 function presenceFresh(row,now=Date.now()){return row?.online===true&&row.atualizadoEm?.toMillis?.()>now-120000}
-module.exports={digits,clean,validDocument,emailValid,loginEmail,normalizePhone,phoneVariants,courierLoginEmail,customerLoginEmail,parseCustomerIdentifier,normalizePlate,validPlate,validPassword,slug,defaultRates,ratesValid,quote,canTransition,validId,safeMoney,available,presenceFresh};
+module.exports={digits,clean,validDocument,emailValid,loginEmail,normalizePhone,phoneVariants,courierLoginEmail,customerLoginEmail,parseCustomerIdentifier,normalizePlate,validPlate,validPassword,slug,defaultRates,ratesValid,quote,ownDeliveryConfig,ownDeliveryFee,canTransition,validId,safeMoney,available,presenceFresh};

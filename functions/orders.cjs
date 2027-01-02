@@ -25,10 +25,13 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
       if(a&&b){meters=Math.max(300,Math.round(haversine(a,b)*1.3));origem='distancia_aproximada'}
     }
     const enderecoFinal={texto,numero,complemento,bairro,cidade,uf,cep,completo:destino,...(point(endereco)||{})};
-    // Entrega própria: cliente vê total único (taxa da loja + R$1 da plataforma, editável ADM).
-    if(store.entregaPropria?.ativa===true&&D.safeMoney(store.entregaPropria.taxaCentavos)){
+    // Entrega própria: cliente vê total único (taxa da loja — maior entre
+    // mínima e km x valor/km configurados por ela — + R$1 da plataforma).
+    const ownCfg=D.ownDeliveryConfig(store.entregaPropria);
+    if(ownCfg){
       const extra=rates.taxaEntregaPropriaCentavos??100;
-      return {endereco:enderecoFinal,distanciaMetros:meters,modoEntrega:'propria',taxaEntregaLojaCentavos:store.entregaPropria.taxaCentavos,taxaEntregaCentavos:store.entregaPropria.taxaCentavos+extra,repasseMotoboyCentavos:0,taxaEntregaPlataformaCentavos:extra,origemCotacao:'entrega_propria'};
+      const taxaLoja=checked(()=>D.ownDeliveryFee(store.entregaPropria,meters));
+      return {endereco:enderecoFinal,distanciaMetros:meters,modoEntrega:'propria',taxaEntregaLojaCentavos:taxaLoja,taxaMinimaLojaCentavos:ownCfg.taxaMinimaCentavos,porKmLojaCentavos:ownCfg.porKmCentavos,taxaEntregaCentavos:taxaLoja+extra,repasseMotoboyCentavos:0,taxaEntregaPlataformaCentavos:extra,origemCotacao:'entrega_propria'};
     }
     need(meters!==null,'Não consegui calcular a entrega para este endereço. Confira o endereço ou escolha retirada.');
     const q=D.quote(meters,1,rates);
@@ -101,7 +104,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
       if(contaRef&&q.endereco){const salvos=(contaAtual?.enderecos||[]).filter(e=>e.texto!==q.endereco.texto);tx.set(contaRef,{nome,enderecos:[{rotulo:'Casa',texto:q.endereco.texto,numero:q.endereco.numero,complemento:q.endereco.complemento,bairro:q.endereco.bairro||'',cidade:q.endereco.cidade||'',uf:q.endereco.uf||'',cep:q.endereco.cep||'',...(q.endereco.lat!=null?{lat:q.endereco.lat,lng:q.endereco.lng}:{})},...salvos].slice(0,5),atualizadoEm:now()},{merge:true})}
       if(cupom)tx.update(cupom.ref,{usos:(cupomAtual.usos||0)+1,atualizadoEm:now()});
       tx.create(pRef,{...(clienteUid?{clienteUid}:{}),...(cupom?{cupom:{codigo:cupom.codigo,escopo:cupom.escopo,descontoCentavos}}:{}),descontoCentavos,codigoEntrega:String(Math.floor(1000+Math.random()*9000)),statusEm:now(),estabelecimentoId:storeId,estabelecimentoNome:store.nome,slug,clienteId:cRef.id,cliente:{nome,celular},itens,tipoEntrega,modoEntrega:q.modoEntrega,endereco:q.endereco,distanciaMetros:q.distanciaMetros,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,totalCentavos,formaPagamento:d.formaPagamento,pagamentoDiretoRestaurante:false,trocoParaCentavos,observacoes:D.clean(d.observacoes,300),status:'novo',eventos:[evento('novo')],criadoEm:now(),atualizadoEm:now()});
-      tx.create(ref('pedidosFinanceiro',pRef.id),{descontoCentavos,cupomEscopo:cupom?.escopo||null,estabelecimentoId:storeId,modoEntrega:q.modoEntrega,taxaEntregaLojaCentavos:q.taxaEntregaLojaCentavos||0,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,taxaEntregaPlataformaCentavos:q.taxaEntregaPlataformaCentavos,repasseMotoboyCentavos:q.repasseMotoboyCentavos,totalCentavos,formaPagamento:d.formaPagamento,criadoEm:now()});
+      tx.create(ref('pedidosFinanceiro',pRef.id),{descontoCentavos,cupomEscopo:cupom?.escopo||null,estabelecimentoId:storeId,modoEntrega:q.modoEntrega,taxaEntregaLojaCentavos:q.taxaEntregaLojaCentavos||0,taxaMinimaLojaCentavos:q.taxaMinimaLojaCentavos||0,porKmLojaCentavos:q.porKmLojaCentavos||0,subtotalCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,taxaEntregaPlataformaCentavos:q.taxaEntregaPlataformaCentavos,repasseMotoboyCentavos:q.repasseMotoboyCentavos,totalCentavos,formaPagamento:d.formaPagamento,criadoEm:now()});
     });
     const criado=(await pRef.get()).data();if(pushTo&&store.authUid)pushTo([store.authUid],'Novo pedido Tocou, Chegou',nome+' · '+store.nome,'/loja/pedidos');return {ok:true,id:pRef.id,status:'novo',totalCentavos,descontoCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,subtotalCentavos,codigoEntrega:criado?.codigoEntrega||'',tempoPreparoMinutos:menu.tempoPreparoMinutos||30};
   });
