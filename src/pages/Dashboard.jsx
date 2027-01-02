@@ -36,7 +36,7 @@ function StoreDashboard({access}){const base=access.admViewing?'/admin/estabelec
 function useMapaOperacional(storeId){
   const [data,setData]=useState(null),[error,setError]=useState('');
   useEffect(()=>{let alive=true;const load=()=>call('mapaOperacional',storeId?{estabelecimentoId:storeId}:{}).then(r=>{if(alive){setData(r);setError('')}}).catch(e=>alive&&setError(e.message||'Falha ao carregar o mapa.'));
-    load();const t=setInterval(load,30000);return()=>{alive=false;clearInterval(t)}},[storeId]);
+    load();const t=setInterval(()=>{if(!document.hidden)load()},30000);return()=>{alive=false;clearInterval(t)}},[storeId]);
   return {data,error};
 }
 export function Monitoring(){

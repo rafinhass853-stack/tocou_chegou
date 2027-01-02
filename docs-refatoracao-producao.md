@@ -250,3 +250,22 @@ nenhum dado fictício em tela real.
   agendamento de pedido, indicação com recompensa, recomendações
   personalizadas, modo escuro completo e push (VAPID pendente do Rafael).
   Nenhuma mudança em taxas/split/OAuth/webhook/repasse/permissões.
+
+## Fase 7 — performance e custos Firebase (preparada local, aguardando confirmação)
+- Cardápio público e PWA do motoboy viraram rotas sob demanda (lazy):
+  chunk inicial caiu de 112,8 kB para 41,9 kB (gzip 36,0 → 14,5 kB);
+  quem abre a vitrine não baixa cardápio/motoboy/mapas antes da hora.
+  Firebase (489 kB) e React (263 kB) seguem em chunks próprios com cache
+  imutável de 1 ano já configurado no hosting.
+- Polling pausa com a aba oculta (pagamento Pix 5s, rastreio cliente 15s,
+  rastreio loja 20s, mapa operacional 30s): menos invocações de Functions
+  sem mudar o comportamento com a aba visível; listener de pedidos da loja
+  (alerta sonoro) NÃO pausa de propósito.
+- Biblioteca de fotos da loja (até 400 imagens) com loading lazy.
+- Auditoria de consultas: toda leitura em tela passa por useRecords com
+  limit (20–500) ou documento único; vitrine limita 500 lojas ativas
+  (meta total 410) lendo a projeção pública, sem coleção privada.
+- Fora deste lote: projeção enxuta da vitrine sem produtos (exige campo
+  novo na projeção + backfill), paginação histórica além da janela,
+  App Check e redução do chunk Firebase (troca de SDK/majors na Fase 8+).
+  Nenhuma mudança em taxas/split/OAuth/webhook/repasse/permissões.

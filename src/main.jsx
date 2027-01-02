@@ -12,9 +12,9 @@ const Deliveries=lazyPage(()=>import('./pages/Deliveries'),'Deliveries'),NewDeli
 const MenuManager=lazyPage(()=>import('./pages/MenuManager'),'MenuManager'),AdminMenuPlans=lazyPage(()=>import('./pages/MenuManager'),'AdminMenuPlans');
 const Customers=lazyPage(()=>import('./pages/Customers'),'Customers');
 const Orders=lazyPage(()=>import('./pages/Orders'),'Orders');
-import {PublicMenu} from './pages/PublicMenu';
 import {Home} from './pages/Home';
-import {Motoboy} from './pages/Motoboy';
+const PublicMenu=lazyPage(()=>import('./pages/PublicMenu'),'PublicMenu');
+const Motoboy=lazyPage(()=>import('./pages/Motoboy'),'Motoboy');
 const Cliente=lazyPage(()=>import('./pages/Cliente'),'Cliente');
 const Cupons=lazyPage(()=>import('./pages/Cupons'),'Cupons');
 import './styles.css';
@@ -93,4 +93,4 @@ function App(){
 window.addEventListener('error',e=>console.error('Erro global',e.message));
 window.addEventListener('unhandledrejection',e=>console.error('Promessa rejeitada',e.reason?.message||'desconhecido'));
 if('serviceWorker'in navigator&&location.pathname.startsWith('/motoboy'))navigator.serviceWorker.register('/firebase-messaging-sw.js').catch(()=>{});
-ReactDOM.createRoot(document.getElementById('root')).render(<ErrorBoundary><BrowserRouter><Routes><Route path="/" element={<Home/>}/><Route path="/cardapio/:slug" element={<PublicMenu/>}/><Route path="/motoboy" element={<Motoboy/>}/><Route path="/cliente" element={<Suspense fallback={<main className="center"><div className="spinner"/></main>}><Cliente/></Suspense>}/><Route path="*" element={<App/>}/></Routes></BrowserRouter></ErrorBoundary>);
+ReactDOM.createRoot(document.getElementById('root')).render(<ErrorBoundary><BrowserRouter><Routes><Route path="/" element={<Home/>}/><Route path="/cardapio/:slug" element={<Suspense fallback={<main className="center"><div className="spinner"/></main>}><PublicMenu/></Suspense>}/><Route path="/motoboy" element={<Suspense fallback={<main className="center"><div className="spinner"/></main>}><Motoboy/></Suspense>}/><Route path="/cliente" element={<Suspense fallback={<main className="center"><div className="spinner"/></main>}><Cliente/></Suspense>}/><Route path="*" element={<App/>}/></Routes></BrowserRouter></ErrorBoundary>);

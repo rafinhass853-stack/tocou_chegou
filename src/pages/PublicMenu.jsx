@@ -60,7 +60,7 @@ function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
   const cotar=async()=>{const r=await action.run(()=>call('cotarPedidoPublico',{slug:menu.slug,tipoEntrega,endereco}),'Entrega calculada.');if(r){setQuote(r);setOnline(r)}return r};
   const onlineAtivo=quote?.pagamentoOnlineAtivo??online?.pagamentoOnlineAtivo,onlineMotivo=quote?.pagamentoOnlineMotivo??online?.pagamentoOnlineMotivo;
   // Polling do pagamento: confirmação vem do webhook; aqui só consulta status.
-  useEffect(()=>{if(!done?.id||!['pix_online','debito_online','cartao_online'].includes(formaPagamento)||payStatus==='pago')return;const check=()=>call('consultarPedidoPublico',{slug:menu.slug,id:done.id,celular}).then(r=>{if(r?.pagamentoOnline?.status==='pago')setPayStatus('pago')}).catch(()=>{});check();const i=setInterval(check,5000);return()=>clearInterval(i)},[done?.id,formaPagamento,payStatus]);
+  useEffect(()=>{if(!done?.id||!['pix_online','debito_online','cartao_online'].includes(formaPagamento)||payStatus==='pago')return;const check=()=>call('consultarPedidoPublico',{slug:menu.slug,id:done.id,celular}).then(r=>{if(r?.pagamentoOnline?.status==='pago')setPayStatus('pago')}).catch(()=>{});check();const i=setInterval(()=>{if(!document.hidden)check()},5000);return()=>clearInterval(i)},[done?.id,formaPagamento,payStatus]);
   const submit=async e=>{e.preventDefault();
     const r=await action.run(()=>call('criarPedidoPublico',{slug:menu.slug,requestId:crypto.randomUUID(),itens:cartItems,tipoEntrega,endereco,cliente:{nome,celular},formaPagamento,trocoParaCentavos:0,observacoes,aceite,website,cupomCodigo:cupom?cupomCodigo.trim():''}),'Pedido enviado ao restaurante!');
     if(r?.ok){try{localStorage.setItem('tc-cliente-'+menu.slug,JSON.stringify({nome,celular,endereco}));const h=[{id:r.id,totalCentavos:r.totalCentavos,em:Date.now()},...history].slice(0,10);localStorage.setItem('tc-pedidos-'+menu.slug,JSON.stringify(h));setHistory(h)}catch{}
@@ -68,7 +68,7 @@ function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
       clearCart()}
   };
   const [track,setTrack]=useState(null);const checkStatus=async h=>{const r=await action.run(()=>call('consultarPedidoPublico',{slug:menu.slug,id:h.id,celular}),'Status atualizado.');if(r){setTrack(r);action.setMessage({text:'Pedido #'+h.id.slice(-8)+' atualizado.'})}};
-  useEffect(()=>{if(!track?.id||!celular||['entregue','recusado','cancelado'].includes(track.status))return;const i=setInterval(()=>{call('consultarPedidoPublico',{slug:menu.slug,id:track.id,celular}).then(r=>r&&setTrack(r)).catch(()=>{})},15000);return()=>clearInterval(i)},[track?.id,track?.status,celular]);
+  useEffect(()=>{if(!track?.id||!celular||['entregue','recusado','cancelado'].includes(track.status))return;const i=setInterval(()=>{if(document.hidden)return;call('consultarPedidoPublico',{slug:menu.slug,id:track.id,celular}).then(r=>r&&setTrack(r)).catch(()=>{})},15000);return()=>clearInterval(i)},[track?.id,track?.status,celular]);
   if(done){const pay=done.pagamento,expirado=pay?.expiraEm&&pay.expiraEm<=Date.now()&&payStatus!=='pago';
     return <section className="catalog-registration" id="pedido" aria-live="polite"><h2>{payStatus==='pago'?'Pagamento confirmado!':'Pedido criado — falta pagar'}</h2><p>Pedido <strong>#{done.id.slice(-8)}</strong> · Total {brl(pay?.totalCentavos||done.totalCentavos)}.</p>
     {done.codigoEntrega&&<p><strong>PIN de entrega: {done.codigoEntrega}</strong> — informe só ao receber. Preparo estimado: {done.tempoPreparoMinutos||30} min.</p>}
