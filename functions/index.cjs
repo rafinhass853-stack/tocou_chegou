@@ -341,7 +341,7 @@ exports.alterarAtivo=admin(async(a,d)=>{
     const ar=e.authUid?ref('acessos',e.authUid):null,as=ar?await tx.get(ar):null;
     const draft=t==='estabelecimento'?(await tx.get(ref('cardapios',entityId))).data():null;
     tx.update(eRef,{ativo:d.ativo,atualizadoEm:now()});
-    if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:e.producaoAtiva===true,vitrine:d.ativo===true&&e.producaoAtiva===true&&e.pausadaCobranca!==true},{merge:true});tx.set(ref('vitrinePublica',draft.slugReservado),{producaoAtiva:e.producaoAtiva===true,vitrine:d.ativo===true&&e.producaoAtiva===true&&e.pausadaCobranca!==true},{merge:true});
+    if(draft?.slugReservado){tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:e.producaoAtiva===true,vitrine:d.ativo===true&&e.producaoAtiva===true&&e.pausadaCobranca!==true},{merge:true});tx.set(ref('vitrinePublica',draft.slugReservado),{producaoAtiva:e.producaoAtiva===true,vitrine:d.ativo===true&&e.producaoAtiva===true&&e.pausadaCobranca!==true},{merge:true})}
     if(as?.exists)tx.update(ar,{ativo:d.ativo,atualizadoEm:now()});
     if(t==='motoboy'&&e.authUid&&!d.ativo)tx.delete(ref('presencas',e.authUid));
     audit(tx,a.uid,d.ativo?'reativar':'suspender',entityId);
@@ -356,7 +356,7 @@ exports.alterarProducaoLoja=admin(async(a,d)=>{
     const e=(await tx.get(eRef)).data();need(e,'Estabelecimento não encontrado.','not-found');
     const draft=(await tx.get(ref('cardapios',entityId))).data();
     tx.update(eRef,{producaoAtiva:d.ativo,atualizadoEm:now()});
-    if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:d.ativo,vitrine:d.ativo&&e.ativo===true&&e.pausadaCobranca!==true},{merge:true});tx.set(ref('vitrinePublica',draft.slugReservado),{producaoAtiva:d.ativo,vitrine:d.ativo&&e.ativo===true&&e.pausadaCobranca!==true},{merge:true});
+    if(draft?.slugReservado){tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:d.ativo,vitrine:d.ativo&&e.ativo===true&&e.pausadaCobranca!==true},{merge:true});tx.set(ref('vitrinePublica',draft.slugReservado),{producaoAtiva:d.ativo,vitrine:d.ativo&&e.ativo===true&&e.pausadaCobranca!==true},{merge:true})}
     audit(tx,a.uid,d.ativo?'ativar_producao_loja':'inativar_producao_loja',entityId);
   });return {ok:true,producaoAtiva:d.ativo};
 });

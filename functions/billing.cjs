@@ -62,7 +62,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       tx.update(fRef,{status:'pago',pagoEm:now(),formaPagamento:forma,atualizadoEm:now()});
       entries.docs.forEach(x=>tx.update(x.ref,{status:'paga',atualizadoEm:now()}));
       const overdue=others.docs.some(x=>x.id!==fRef.id&&(x.data().vencimentoEm?.toMillis?.()||0)<Date.now());
-      if(!overdue){tx.update(ref('estabelecimentos',f.estabelecimentoId),{pausadaCobranca:false,atualizadoEm:now()});if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:store?.producaoAtiva===true,vitrine:store?.ativo===true&&store?.producaoAtiva===true},{merge:true});tx.set(ref('vitrinePublica',draft.slugReservado),{producaoAtiva:store?.producaoAtiva===true,vitrine:store?.ativo===true&&store?.producaoAtiva===true},{merge:true})}
+      if(!overdue){tx.update(ref('estabelecimentos',f.estabelecimentoId),{pausadaCobranca:false,atualizadoEm:now()});if(draft?.slugReservado){tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:store?.producaoAtiva===true,vitrine:store?.ativo===true&&store?.producaoAtiva===true},{merge:true});tx.set(ref('vitrinePublica',draft.slugReservado),{producaoAtiva:store?.producaoAtiva===true,vitrine:store?.ativo===true&&store?.producaoAtiva===true},{merge:true})}}
       audit(tx,a.uid,'baixa_cobranca',fRef.id);return {ok:true};
     });
   });
@@ -70,7 +70,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     const snap=await db.collection('fechamentosPlataforma').where('status','==','aguardando_pagamento').get();
     const overdue=snap.docs.filter(x=>(x.data().vencimentoEm?.toMillis?.()||0)<Date.now());
     const stores=[...new Set(overdue.map(x=>x.data().estabelecimentoId))];
-    await db.runTransaction(async tx=>{const drafts=await Promise.all(stores.map(s=>tx.get(ref('cardapios',s))));stores.forEach((s,i)=>{tx.update(ref('estabelecimentos',s),{pausadaCobranca:true,atualizadoEm:now()});const slug=drafts[i].data()?.slugReservado;if(slug)tx.set(ref('cardapiosPublicos',slug),{vitrine:false},{merge:true});tx.set(ref('vitrinePublica',slug),{vitrine:false},{merge:true})});audit(tx,a.uid,'pausar_atraso',stores.join(',')||'nenhuma')});
+    await db.runTransaction(async tx=>{const drafts=await Promise.all(stores.map(s=>tx.get(ref('cardapios',s))));stores.forEach((s,i)=>{tx.update(ref('estabelecimentos',s),{pausadaCobranca:true,atualizadoEm:now()});const slug=drafts[i].data()?.slugReservado;if(slug){tx.set(ref('cardapiosPublicos',slug),{vitrine:false},{merge:true});tx.set(ref('vitrinePublica',slug),{vitrine:false},{merge:true})}});audit(tx,a.uid,'pausar_atraso',stores.join(',')||'nenhuma')});
     return {ok:true,pausadas:stores.length};
   });
   // Pagamento online do pedido: só funciona com o botão ADM ligado.
