@@ -74,9 +74,41 @@ export function Billing({access}){
 const payLabels={pix_online:'Pix online',debito_online:'Débito online',cartao_online:'Crédito online'};
 const payStatus={pago:'Pago',pendente:'Pendente',criando:'Criando',erro:'Erro',expirado:'Expirado'};
 
+
+const mpStatus={approved:'Aprovado',pending:'Pendente',in_process:'Em análise',authorized:'Autorizado',rejected:'Recusado',cancelled:'Cancelado',refunded:'Estornado',charged_back:'Chargeback',in_mediation:'Em mediação'};
+export function MpContaPanel({estabelecimentoId,titulo}){
+  const action=useAction();const [data,setData]=useState(null),[dias,setDias]=useState(30),[filtro,setFiltro]=useState('');
+  const carregar=async d=>{const r=await action.run(()=>call('painelMercadoPago',{estabelecimentoId,dias:d}),'Atualizado direto da API do Mercado Pago.');if(r)setData(r)};
+  useEffect(()=>{carregar(dias)},[estabelecimentoId]);
+  const rows=(data?.rows||[]).filter(r=>!filtro||r.status===filtro),res=data?.resumo,max=Math.max(1,...(res?.porDia||[]).map(x=>x.liquidoCentavos));
+  return <section className="panel mp-panel"><div className="mp-head"><div><h2>{titulo||'Mercado Pago — conta da loja'}</h2>
+  <p className="muted">{data?.conta?<>Conta conectada: <strong>{[data.conta.nome,data.conta.nickname&&'@'+data.conta.nickname,data.conta.emailMascarado].filter(Boolean).join(' · ')}</strong> · ID {data.conta.userId}</>:'Identidade, pagamentos, liberações e estornos direto da API oficial, com o token da loja — sem expor token.'}</p></div>
+  <div className="toolbar"><label>Período <select value={dias} onChange={e=>{setDias(Number(e.target.value));carregar(Number(e.target.value))}}><option value={7}>7 dias</option><option value={30}>30 dias</option><option value={90}>90 dias</option></select></label>
+  <Button secondary disabled={action.busy} onClick={()=>carregar(dias)}>{action.busy?'Atualizando...':'Atualizar da API'}</Button></div></div>
+  <Notice message={action.message}/>
+  {data&&!data.valida&&<Empty>{data.mensagem}</Empty>}
+  {data?.pagamentosErro&&<Notice message={{error:true,text:data.pagamentosErro}}/>}
+  {res&&<><div className="metrics">
+    <Metric label="Saldo disponível na conta MP" value={data.saldo?brl(data.saldo.disponivelCentavos):'Não liberado pela API'} detail={data.saldo?'Direto da conta conectada':'A conta não liberou saldo via API — confira no app Mercado Pago; liberações abaixo vêm dos pagamentos'}/>
+    <Metric label="Líquido aprovado no período" value={brl(res.liquidoCentavos)} detail={res.aprovadosQtd+' pagamentos aprovados'}/>
+    <Metric label="Já liberado (money release)" value={brl(res.liberadoCentavos)}/>
+    <Metric label="A liberar" value={brl(res.aLiberarCentavos)} detail={res.proximaLiberacao?'Próxima liberação '+new Date(res.proximaLiberacao).toLocaleDateString('pt-BR'):'Sem liberação pendente'}/>
+    <Metric label="Taxas Mercado Pago" value={brl(res.taxasCentavos)} detail={'Bruto '+brl(res.brutoCentavos)}/>
+    <Metric label="Estornos / chargebacks" value={res.estornadosQtd} detail={brl(res.estornadoCentavos)+' líquido afetado'}/>
+    <Metric label="Pendentes / em análise" value={res.pendentesQtd}/>
+  </div>
+  {res.porDia.length>0&&<div className="mp-chart" aria-label="Líquido aprovado por dia">{res.porDia.map(x=><div key={x.dia} className="mp-bar"><span style={{height:Math.max(6,Math.round(x.liquidoCentavos/max*100))+'%'}} title={x.dia+' · '+brl(x.liquidoCentavos)}/><small>{x.dia.slice(8,10)}/{x.dia.slice(5,7)}</small></div>)}</div>}
+  <div className="toolbar"><label>Status <select value={filtro} onChange={e=>setFiltro(e.target.value)}><option value="">Todos</option>{Object.entries(mpStatus).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><span className="muted">{rows.length} de {data.total} pagamentos no período (até 100 mais recentes)</span></div>
+  {rows.length?<div className="table-wrap"><table><thead><tr><th>Data</th><th>Pagamento MP</th><th>Método</th><th>Total</th><th>Líquido loja</th><th>Taxas</th><th>Liberação</th><th>Status</th></tr></thead><tbody>
+  {rows.map(r=><tr key={r.id}><td>{r.aprovadoEm||r.criadoEm?new Date(r.aprovadoEm||r.criadoEm).toLocaleString('pt-BR'):'—'}</td><td>#{String(r.id).slice(-10)}{r.referencia&&<><br/><small>ref. {String(r.referencia).slice(-12)}</small></>}</td><td>{r.metodo||r.tipo}{r.parcelas>1?' · '+r.parcelas+'x':''}</td><td>{brl(r.totalCentavos)}</td><td><strong>{brl(r.liquidoCentavos)}</strong></td><td>{brl(r.taxasCentavos)}</td><td>{r.liberacaoEm?new Date(r.liberacaoEm).toLocaleDateString('pt-BR'):'—'}</td><td><span className={'status '+(r.status==='approved'?'green':['refunded','charged_back','rejected','cancelled'].includes(r.status)?'red':'amber')}>{mpStatus[r.status]||r.status}</span>{r.statusDetalhe&&<><br/><small>{r.statusDetalhe}</small></>}</td></tr>)}
+  </tbody></table></div>:<Empty>Nenhum pagamento na conta neste período. Assim que a loja receber online, aparece aqui direto da API.</Empty>}
+  <p className="muted">Relatórios de conciliação (dinheiro liberado / dinheiro em conta) e logs detalhados ficam em Suas integrações no painel do Mercado Pago; aqui mostramos o que a API entrega em tempo real para esta conta.</p></>}
+  </section>;
+}
+
 export function MercadoPagoGestao(){
   const stores=useRecords('estabelecimentos','','','',300),hooks=useRecords('webhookEventos','','','criadoEm',50),pays=useRecords('pagamentosOnline','','','criadoEm',200),gw=useDoc('config','pagamentoOnline'),action=useAction();
-  const [results,setResults]=useState({});
+  const [results,setResults]=useState({}),[aberta,setAberta]=useState('');
   const conectadas=stores.items.filter(x=>x.mpConectado===true);
   const ultimoHook=hooks.items.find(h=>h.gateway==='mercadopago');
   const erros=pays.items.filter(x=>x.status==='erro').length+hooks.items.filter(h=>h.resultado&&!['confirmado','vinculado'].includes(h.resultado)).length;
@@ -92,8 +124,9 @@ export function MercadoPagoGestao(){
     <Metric label="Erros recentes" value={erros} detail="Pagamentos com erro + webhooks não confirmados (janela carregada)"/>
   </div>
   {conectadas.length?<div className="table-wrap"><table><thead><tr><th>Estabelecimento</th><th>Conta Mercado Pago</th><th>Conectado em</th><th>Último uso/webhook</th><th>Verificação</th><th>Ação</th></tr></thead><tbody>
-  {conectadas.map(loja=>{const c=loja.mpConta||{},quem=[c.nome,c.nickname&&'@'+c.nickname,c.emailMascarado].filter(Boolean).join(' · '),uso=ultimoUso(loja.id),res=results[loja.id];return <tr key={loja.id}><td><strong>{loja.nome}</strong>{loja.producaoAtiva?'':' · inativa'}</td><td>{quem||'Sem identificação gravada'}{(c.userId||loja.mpUserId)&&<><br/><small>ID {c.userId||loja.mpUserId}</small></>}</td><td>{loja.mpConectadoEm?date(loja.mpConectadoEm):'—'}</td><td>{uso?date(uso):'Sem uso ainda'}</td><td>{res?<span className={'status '+(res.ok?'green':'red')}>{res.texto}</span>:loja.mpVerificadoEm?<span className="status green">Verificado {date(loja.mpVerificadoEm)}</span>:<span className="status amber">Nunca verificado</span>}</td><td><Button secondary disabled={action.busy} onClick={()=>verificar(loja)}>Verificar agora</Button></td></tr>})}
+  {conectadas.map(loja=>{const c=loja.mpConta||{},quem=[c.nome,c.nickname&&'@'+c.nickname,c.emailMascarado].filter(Boolean).join(' · '),uso=ultimoUso(loja.id),res=results[loja.id];return <tr key={loja.id}><td><strong>{loja.nome}</strong>{loja.producaoAtiva?'':' · inativa'}</td><td>{quem||'Sem identificação gravada'}{(c.userId||loja.mpUserId)&&<><br/><small>ID {c.userId||loja.mpUserId}</small></>}</td><td>{loja.mpConectadoEm?date(loja.mpConectadoEm):'—'}</td><td>{uso?date(uso):'Sem uso ainda'}</td><td>{res?<span className={'status '+(res.ok?'green':'red')}>{res.texto}</span>:loja.mpVerificadoEm?<span className="status green">Verificado {date(loja.mpVerificadoEm)}</span>:<span className="status amber">Nunca verificado</span>}</td><td><Button secondary disabled={action.busy} onClick={()=>verificar(loja)}>Verificar agora</Button> <Button secondary onClick={()=>setAberta(aberta===loja.id?'':loja.id)}>{aberta===loja.id?'Fechar conta':'Ver conta MP'}</Button></td></tr>})}
   </tbody></table></div>:<Empty>Nenhum estabelecimento conectado ao Mercado Pago ainda. A loja conecta na tela dela, com a conta dela.</Empty>}
+  {aberta&&<MpContaPanel estabelecimentoId={aberta} titulo={'Mercado Pago — '+(stores.items.find(x=>x.id===aberta)?.nome||'loja')}/>}
   <h3>Webhooks recentes do Mercado Pago</h3>
   {hooks.items.filter(h=>h.gateway==='mercadopago').length?hooks.items.filter(h=>h.gateway==='mercadopago').slice(0,10).map(h=><div className="activity" key={h.id}><span>{h.tipo||'evento'}{h.estabelecimentoId?' · '+(stores.items.find(x=>x.id===h.estabelecimentoId)?.nome||''):''}</span><span className={'status '+(['confirmado','vinculado'].includes(h.resultado)?'green':'amber')}>{h.resultado}</span><small>{date(h.criadoEm)}</small></div>):<Empty>Nenhum webhook do Mercado Pago recebido ainda — confira a URL e os eventos (Order + Vinculação de aplicações) em Suas integrações.</Empty>}
   </section>;
@@ -143,7 +176,7 @@ export function StoreOnlineFinance({access}){
   const s=summarizeStorePayments(rows);
   const conta=loja.item?.mpConta,quem=conta?[conta.nome,conta.nickname&&'@'+conta.nickname,conta.emailMascarado].filter(Boolean).join(' · '):'';
   const exportar=()=>{const blob=new Blob(['\ufeff'+storePaymentsCsv(rows,v=>date(v))],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='financeiro-loja.csv';a.click();URL.revokeObjectURL(a.href)};
-  return <section className="panel"><h2>Mercado Pago — suas transações</h2>
+  return <><MpContaPanel estabelecimentoId={access.entidadeId}/><section className="panel"><h2>Mercado Pago — suas transações na plataforma</h2>
   <p className="muted">Só transações da sua loja{quem?<> na conta conectada <strong>{quem}</strong></>:''}. “Recebido do cliente” é o pagamento aprovado; “a receber na sua conta” é a sua parte após as taxas. A liberação do saldo segue o prazo da sua conta Mercado Pago — aqui mostramos o status registrado e a confirmação do webhook, não o saldo já liberado lá.</p>
   <div className="toolbar"><label>De <input type="date" value={de} onChange={e=>setDe(e.target.value)}/></label><label>Até <input type="date" value={ate} onChange={e=>setAte(e.target.value)}/></label>
   <label>Status <select value={status} onChange={e=>setStatus(e.target.value)}><option value="">Todos</option>{Object.entries(payStatus).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
@@ -152,7 +185,7 @@ export function StoreOnlineFinance({access}){
   <div className="metrics"><Metric label="A receber na sua conta MP" value={brl(s.aReceberLojaCentavos)} detail={s.pagosQtd+' pagamentos aprovados no filtro'}/><Metric label="Recebido do cliente" value={brl(s.recebidoClienteCentavos)}/><Metric label="Taxa plataforma" value={brl(s.taxaPlataformaCentavos)}/><Metric label="Taxa gateway" value={brl(s.taxaGatewayCentavos)}/><Metric label="Aguardando pagamento" value={brl(s.pendenteCentavos)} detail={s.pendentesQtd+' pendentes'}/><Metric label="Saldo p/ motoboy" value={loja.item?.financeiroRevisado?brl(loja.item.saldoCentavos):'Em conciliação'} detail="Recargas e débitos abaixo"/></div>
   <State state={pays}>{rows.length?<div className="table-wrap"><table><thead><tr><th>Data</th><th>Pedido</th><th>Método</th><th>Cliente pagou</th><th>Sua parte</th><th>Plataforma</th><th>Gateway</th><th>Status</th><th>Webhook</th></tr></thead><tbody>{rows.map(x=><tr key={x.id}><td>{date(x.criadoEm)}</td><td>#{String(x.pedidoId||'').slice(-8)}</td><td>{payLabels[x.metodo]||x.metodo}</td><td>{brl(x.totalCentavos)}</td><td>{brl(x.parteLojaCentavos)}</td><td>{brl(x.taxaPlataformaCentavos)}</td><td>{brl(x.taxaGatewayCentavos)}</td><td><span className={'status '+(x.status==='pago'?'green':x.status==='erro'?'red':'amber')}>{payStatus[x.status]||x.status}</span>{x.pagoEm&&<><br/><small>{date(x.pagoEm)}</small></>}</td><td>{x.webhookStatus==='confirmado'?<>Confirmado<br/><small>{date(x.webhookEm)}</small></>:x.status==='pago'?'Confirmado':'Aguardando'}</td></tr>)}</tbody></table></div>:<Empty>Nenhuma transação online ainda. Conecte o Mercado Pago da loja e receba o primeiro pedido pago online.</Empty>}</State>
   <h3>Recargas de saldo</h3>{recargas.items.length?<div className="table-wrap"><table><thead><tr><th>Data</th><th>Método</th><th>Saldo creditado</th><th>Gateway</th><th>Total pago</th><th>Status</th></tr></thead><tbody>{recargas.items.map(x=><tr key={x.id}><td>{date(x.criadoEm)}</td><td>{payLabels[x.metodo]||x.metodo}</td><td>{brl(x.valorCentavos)}</td><td>{brl(x.taxaGatewayCentavos)}</td><td>{brl(x.totalCentavos)}</td><td>{x.status==='pago'?'Creditado':x.status}</td></tr>)}</tbody></table></div>:<Empty>Nenhuma recarga ainda.</Empty>}
-  </section>;
+  </section></>;
 }
 export function Finance({access}){
   const admin=access.papel==='adm',[size,setSize]=useState(100),state=useRecords('lancamentos',admin?'':'estabelecimentoId',admin?'':access.entidadeId,'criadoEm',size),entregas=useRecords('entregas',admin?'':'__none__',admin?'':'x','criadoEm',100),fins=useRecords('entregasFinanceiro',admin?'':'__none__',admin?'':'x','criadoEm',100);const visible=admin?state.items:state.items.filter(x=>['credito','credito_recarga_mp','debito_reserva','estorno','conciliacao'].includes(x.tipo));

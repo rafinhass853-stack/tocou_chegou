@@ -1,7 +1,7 @@
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall:rawOnCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
 const onCall=require('./observability.cjs').guardedOnCall(rawOnCall);
-const D=require('./domain.cjs'),B=require('./billing-domain.cjs'),M=require('./menu-domain.cjs');
+const D=require('./domain.cjs'),B=require('./billing-domain.cjs'),M=require('./menu-domain.cjs'),MP=require('./mp-panel-domain.cjs');
 const {timingSafeEqual,createHmac,randomBytes,createHash}=require('node:crypto');
 // Mercado Pago (escolhido por Rafael): OAuth por loja, API de Orders
 // (Checkout Pro; Preferences descontinuada) com marketplace_fee =
@@ -218,6 +218,30 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     await ref('estabelecimentos',storeId).update({mpConectado:true,mpUserId:conta.userId,mpConta:conta,mpVerificadoEm:now(),atualizadoEm:now()});
     return {ok:true,valida:true,conta};
   });
+
+  // Painel profissional MP: dados reais da API com token OAuth da loja.
+  // Identidade + payments search (liquido, taxas, money_release_date,
+  // estornos/chargebacks). Saldo: tenta endpoint da conta; se a conta nao
+  // liberar, devolve estado claro em vez de inventar. Loja so ve a dela.
+  const painelMercadoPago=op(['adm','estabelecimento'],async(a,d)=>{
+    const storeId=a.papel==='estabelecimento'?a.entidadeId:id(d.estabelecimentoId);
+    const store=(await ref('estabelecimentos',storeId).get()).data();need(store,'Loja não encontrada.','not-found');
+    const cred=(await ref('pagamentosCredenciaisLoja',storeId).get()).data();
+    need(cred?.mpAccessToken,'Loja sem conta Mercado Pago conectada.','failed-precondition');
+    const dias=[7,30,90].includes(Number(d.dias))?Number(d.dias):30;
+    const conta=await mpIdentidade(cred.mpAccessToken);
+    if(!conta)return {ok:false,valida:false,mensagem:'O Mercado Pago não reconheceu mais esta conexão. Reconecte conferindo a conta da loja.'};
+    const begin=new Date(Date.now()-dias*86400000).toISOString();
+    let rows=[],total=0,pagamentosErro='';
+    try{
+      const data=await mp('/v1/payments/search?sort=date_created&criteria=desc&range=date_created&begin_date='+encodeURIComponent(begin)+'&end_date='+encodeURIComponent(new Date().toISOString())+'&limit=100&offset=0',null,cred.mpAccessToken);
+      rows=(data.results||[]).map(MP.paymentRow);total=Number(data.paging?.total||rows.length);
+    }catch(_){pagamentosErro='A API de pagamentos do Mercado Pago não respondeu agora. Tente atualizar em instantes.'}
+    let saldo=null,saldoEstado='indisponivel';
+    try{const b=await mp('/v1/account/balance',null,cred.mpAccessToken);saldo=MP.balanceView(b);saldoEstado=saldo?'ok':'nao_liberado'}catch(_){saldoEstado='nao_liberado'}
+    await ref('estabelecimentos',storeId).update({mpConectado:true,mpUserId:conta.userId,mpConta:conta,mpVerificadoEm:now(),atualizadoEm:now()});
+    return {ok:true,valida:true,loja:{id:storeId,nome:store.nome||''},conta,dias,total,rows,resumo:MP.summarize(rows),saldo,saldoEstado,pagamentosErro,atualizadoEm:Date.now()};
+  });
   const desconectarMercadoPago=op(['adm','estabelecimento'],async(a,d)=>{
     const storeId=a.papel==='estabelecimento'?a.entidadeId:id(d.estabelecimentoId);
     await db.runTransaction(async tx=>{
@@ -366,5 +390,5 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     const r=await tentarRepasse(repRef);audit2(a.uid,'processar_repasse',repRef.id);return r;
   });
   // Sem trigger Firestore (deploy Eventarc): repasse nasce pendente e o ADM processa pelo botão; com Payouts liberado, processarRepasseMotoboy envia o Pix.
-  return {criarRecargaSaldo,processarRepasseMotoboy,salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,definirCarteiraLoja,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,verificarConexaoMercadoPago,desconectarMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
+  return {criarRecargaSaldo,processarRepasseMotoboy,salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,definirCarteiraLoja,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,verificarConexaoMercadoPago,painelMercadoPago,desconectarMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
 };
