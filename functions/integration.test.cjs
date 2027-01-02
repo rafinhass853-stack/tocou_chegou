@@ -203,13 +203,9 @@ test('pedido público: carrinho, cliente salvo, taxa 2,99 e aceite da loja',asyn
   await f.atualizarPedido.run(req(storeUid,{id:out.id,status:'aceito'}));
   assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'aceito');
   const charge=(await db.doc('cobrancasPlataforma/pedido_'+out.id).get()).data();
-  assert.equal(charge.totalCentavos,299);assert.equal(charge.status,'aberta');
+  assert.equal(charge.totalCentavos,299);assert.equal(charge.status,'paga_gateway');
   const adminUid=key+'-admin';await db.doc('acessos/'+adminUid).set({papel:'adm',ativo:true});
-  const closed=await f.fecharCobrancas.run(req(adminUid,{estabelecimentoId:storeId,periodo:charge.periodo},true));
-  assert.equal(closed.totalCentavos,299);
-  await f.registrarBaixaCobranca.run(req(adminUid,{id:closed.id,formaPagamento:'pix'},true));
-  assert.equal((await db.doc('fechamentosPlataforma/'+closed.id).get()).data().status,'pago');
-  assert.equal((await db.doc('cobrancasPlataforma/pedido_'+out.id).get()).data().status,'paga');
+  await assert.rejects(f.fecharCobrancas.run(req(adminUid,{estabelecimentoId:storeId,periodo:charge.periodo},true)),/Nenhuma cobrança aberta/);
   const gwOn=await f.salvarPagamentoOnline.run(req(adminUid,{ativo:true,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398,pixFixoCentavos:215,cartaoFixoCentavos:0,repassarTaxaGateway:true,carteiraPlataforma:''},true));
   assert.equal(gwOn.ativo,true);assert.equal((await db.doc('config/pagamentoOnline').get()).data().ativo,true);
   await f.salvarPagamentoOnline.run(req(adminUid,{ativo:false,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398,pixFixoCentavos:215,cartaoFixoCentavos:0,repassarTaxaGateway:true,carteiraPlataforma:''},true));
