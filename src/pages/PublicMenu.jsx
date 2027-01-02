@@ -6,6 +6,7 @@ import {AddressFields,ContactFields} from '../components/CustomerFields';
 import {AddressInput,MapPanel} from '../components/Maps';
 import {paymentLabels,onlinePaymentMethods,isOnlinePayment,promotionActive,promotionFor,promotionTerms} from '../menuUtils';
 import {emptyAddress,normalizeAddress,mergeSavedAddress,addressFromPlace,hasCoords} from '../customerAddress';
+import {sharePayload,sanitizeCart} from '../discovery';
 
 export function useMenuClock(){
   const [ms,set]=useState(Date.now());useEffect(()=>{const i=setInterval(()=>set(Date.now()),15000);return()=>clearInterval(i)},[]);return ms;
@@ -128,7 +129,9 @@ function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
 }
 export function CatalogView({menu,preview=false}){
   const [filter,setFilter]=useState('todos'),[search,setSearch]=useState(''),ms=useMenuClock();
-  const [cart,setCart]=useState(()=>{try{return JSON.parse(localStorage.getItem('tc-cart-'+menu.slug)||'{}')}catch{return {}}});
+  const [cartInit]=useState(()=>{try{return sanitizeCart(JSON.parse(localStorage.getItem('tc-cart-'+menu.slug)||'{}'),menu)}catch{return {cart:{},removidos:0}}});
+  const [cart,setCart]=useState(cartInit.cart),[shareMsg,setShareMsg]=useState('');
+  const compartilhar=async()=>{const payload=sharePayload(menu,window.location.href);try{if(navigator.share){await navigator.share(payload);setShareMsg('Cardápio compartilhado.')}else{await navigator.clipboard.writeText(payload.text+' '+payload.url);setShareMsg('Link do cardápio copiado.')}}catch(e){if(e?.name!=='AbortError')setShareMsg('Não consegui compartilhar agora. Copie o endereço da página.')}};
   const [added,setAdded]=useState(null);
   const setQty=(type,item,q)=>setCart(c=>{const k=type+':'+item.id,n={...c};if(q<=0)delete n[k];else n[k]={tipo:type,id:item.id,nome:item.nome,quantidade:Math.min(50,q),adicionais:item.adicionais||c[k]?.adicionais||[],observacao:item.observacao||c[k]?.observacao||''};try{localStorage.setItem('tc-cart-'+menu.slug,JSON.stringify(n))}catch{}return n});
   const cartItems=Object.values(cart);
@@ -150,8 +153,8 @@ export function CatalogView({menu,preview=false}){
     </header>
     <div className="catalog-inner">
       {!producaoAtiva&&<section className="catalog-offers"><div><span>Loja em ativação</span><h2>Pedidos em breve por aqui</h2><p>Você pode consultar o cardápio, mas esta loja ainda não está recebendo pedidos pelo Tocou, Chegou.</p></div></section>}
-      <div className="catalog-meta"><div><strong>Pagamento</strong><div className="payment-chips">{onlinePaymentMethods.map(p=><span key={p}>{paymentLabels[p]}</span>)}</div><small>Somente online pelo Mercado Pago.</small></div>{menu.contato&&<a className="catalog-contact" href={preview?undefined:'tel:+'+menu.contato}>Contato do restaurante</a>}{producaoAtiva&&menu.cadastroClientes&&!preview&&<a className="catalog-button compact" href="#cadastro">Fazer cadastro</a>}</div>
-      {activeDeals.length>0&&<section className="catalog-offers"><div><span>Ofertas disponíveis</span><h2>Promoções do dia</h2></div><button type="button" className="catalog-button compact" onClick={()=>setFilter('promocoes')}>Ver ofertas</button></section>}
+      <div className="catalog-meta"><div><strong>Pagamento</strong><div className="payment-chips">{onlinePaymentMethods.map(p=><span key={p}>{paymentLabels[p]}</span>)}</div><small>Somente online pelo Mercado Pago.</small></div>{!preview&&<button type="button" className="catalog-button compact" onClick={compartilhar}>Compartilhar cardápio</button>}{menu.contato&&<a className="catalog-contact" href={preview?undefined:'tel:+'+menu.contato}>Contato do restaurante</a>}{producaoAtiva&&menu.cadastroClientes&&!preview&&<a className="catalog-button compact" href="#cadastro">Fazer cadastro</a>}</div>
+      {shareMsg&&<p role="status" aria-live="polite" className="muted">{shareMsg}</p>}{cartInit.removidos>0&&<p role="status" className="muted">Atualizamos seu carrinho salvo: {cartInit.removidos} item(ns) saiu(ram) do cardápio ou esgotou(aram).</p>}{activeDeals.length>0&&<section className="catalog-offers"><div><span>Ofertas disponíveis</span><h2>Promoções do dia</h2></div><button type="button" className="catalog-button compact" onClick={()=>setFilter('promocoes')}>Ver ofertas</button></section>}
       <div className="catalog-controls"><h2>Nosso cardápio</h2><input type="search" aria-label="Buscar no cardápio" placeholder="Buscar produto ou combo" value={search} onChange={e=>setSearch(e.target.value)}/></div>
       <nav className="catalog-tabs" aria-label="Categorias">{tabs.map(([k,label])=><button key={k} type="button" aria-pressed={filter===k} className={filter===k?'selected':''} onClick={()=>setFilter(k)}>{label}</button>)}</nav>
       {combos.length>0&&<section className="catalog-section"><h2>Combos</h2><div className="food-grid">{combos.map(item=><FoodCard key={item.id} item={item} type="combo" promos={activeDeals} ms={ms} qty={!producaoAtiva?0:cart['combo:'+item.id]?.quantidade||0} onQty={!producaoAtiva?null:q=>handleQty('combo',item,q)}/>)}</div></section>}

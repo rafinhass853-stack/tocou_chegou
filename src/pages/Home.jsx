@@ -3,6 +3,8 @@ import {Link} from 'react-router-dom';
 import {collection,limit,onSnapshot,query,where} from 'firebase/firestore';
 import {db} from '../firebase';
 import {Logo} from '../components/Logo';
+import {sortStores,sortOptions} from '../discovery';
+import {promotionActive} from '../menuUtils';
 
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 // Categoria da loja: usa categoriaLoja quando publicada; senão deduz do nome/descrição/categorias dos produtos.
@@ -49,15 +51,15 @@ function usePublishedMenus(){
 
 export function Home(){
   const {items,loading,error}=usePublishedMenus();
-  const [search,setSearch]=useState(''),[cat,setCat]=useState('Todas'),[city,setCity]=useState('Todas as cidades');
+  const [search,setSearch]=useState(''),[cat,setCat]=useState('Todas'),[city,setCity]=useState('Todas as cidades'),[sort,setSort]=useState('relevancia'),[soPromo,setSoPromo]=useState(false);
   useEffect(()=>{document.title='Tocou, Chegou · Delivery';return()=>{document.title='Tocou, Chegou'}},[]);
   const stores=useMemo(()=>items.filter(m=>m.producaoAtiva===true)
-    .map(m=>({...m,categoria:storeCategory(m),cidadeLoja:storeCity(m),total:(m.produtos||[]).length}))
+    .map(m=>({...m,categoria:storeCategory(m),cidadeLoja:storeCity(m),total:(m.produtos||[]).length,temPromo:(m.promocoes||[]).some(x=>promotionActive(x))}))
     .sort((a,b)=>b.total-a.total||a.nome.localeCompare(b.nome,'pt-BR')),[items]);
   const cats=useMemo(()=>['Todas',...[...new Set(stores.map(s=>s.categoria))].sort((a,b)=>a.localeCompare(b,'pt-BR'))],[stores]);
   const cities=useMemo(()=>{const counts={};for(const s of stores)counts[s.cidadeLoja]=(counts[s.cidadeLoja]||0)+1;return ['Todas as cidades',...Object.keys(counts).sort((a,b)=>counts[b]-counts[a]||a.localeCompare(b,'pt-BR'))].map(c=>({label:c,total:c==='Todas as cidades'?stores.length:counts[c]}))},[stores]);
   const q=norm(search);
-  const shown=stores.filter(s=>(city==='Todas as cidades'||s.cidadeLoja===city)&&(cat==='Todas'||s.categoria===cat)&&(!q||norm([s.nome,s.categoria,s.cidadeLoja,s.descricao,...(s.produtos||[]).map(p=>p.nome+' '+p.categoria)].join(' ')).includes(q)));
+  const shown=sortStores(stores.filter(s=>(city==='Todas as cidades'||s.cidadeLoja===city)&&(cat==='Todas'||s.categoria===cat)&&(!soPromo||s.temPromo)&&(!q||norm([s.nome,s.categoria,s.cidadeLoja,s.descricao,...(s.produtos||[]).map(p=>p.nome+' '+p.categoria)].join(' ')).includes(q))),sort);
   return <main className="home">
     <header className="home-hero">
       <div className="home-top"><span className="home-brand"><Logo/></span><Link className="catalog-button compact" to="/cliente">Minha conta</Link></div>
@@ -71,17 +73,21 @@ export function Home(){
     <nav className="home-cats" aria-label="Categorias">
       {cats.map(c=><button key={c} type="button" aria-pressed={cat===c} className={cat===c?'selected':''} onClick={()=>setCat(c)}>{c==='Todas'?'✨ Todas':iconFor(c)+' '+c}</button>)}
     </nav>
+    <div className="home-cats" role="group" aria-label="Ordenar e filtrar lojas">
+      <label>Ordenar por <select aria-label="Ordenar lojas" value={sort} onChange={e=>setSort(e.target.value)}>{sortOptions.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+      <button type="button" aria-pressed={soPromo} className={soPromo?'selected':''} onClick={()=>setSoPromo(v=>!v)}>🏷️ Só com promoção ativa</button>
+    </div>
     <section className="home-inner">
       <h2>{cat==='Todas'?(city==='Todas as cidades'?'Todas as lojas':'Lojas em '+city):cat+(city==='Todas as cidades'?'':' em '+city)} {shown.length>0&&<small>({shown.length})</small>}</h2><p role="status" aria-live="polite" className="muted">{loading?'Carregando lojas…':error?'Não foi possível carregar as lojas.':shown.length+' loja(s) encontrada(s) com os filtros atuais.'}</p>
       {loading&&<div className="home-state"><div className="spinner"/><p>Carregando lojas…</p></div>}
       {!loading&&error&&<div className="home-state"><p>Não consegui carregar as lojas agora.</p><button type="button" className="catalog-button compact" onClick={()=>window.location.reload()}>Tentar de novo</button></div>}
-      {!loading&&!error&&!shown.length&&<div className="home-state"><p>Nenhuma loja encontrada{search?<> para “{search}”</>:''}.</p><button type="button" className="catalog-button compact" onClick={()=>{setSearch('');setCat('Todas');setCity('Todas as cidades')}}>Ver todas</button></div>}
+      {!loading&&!error&&!shown.length&&<div className="home-state"><p>Nenhuma loja encontrada{search?<> para “{search}”</>:''}.</p><button type="button" className="catalog-button compact" onClick={()=>{setSearch('');setCat('Todas');setCity('Todas as cidades');setSoPromo(false)}}>Ver todas</button></div>}
       <div className="store-grid">
         {shown.map(s=><Link key={s.slug} className="store-card" to={'/cardapio/'+s.slug}>
           {s.capaUrl?<img className="store-cover" loading="lazy" decoding="async" alt="" src={s.capaUrl}/>:<div className="store-cover store-cover-fallback" aria-hidden="true">{iconFor(s.categoria)}</div>}
           <div className="store-body">
             {s.logoUrl?<img className="store-logo" loading="lazy" alt="" src={s.logoUrl}/>:<span className="store-logo store-logo-fallback" aria-hidden="true">{(s.nome||'L').trim().slice(0,2).toUpperCase()}</span>}
-            <div className="store-text"><h3>{s.nome}</h3><p>{iconFor(s.categoria)} {s.categoria} · {s.cidadeLoja}{s.total?<> · {s.total} itens</>:null}{s.avaliacaoTotal>0?<> · ★ {s.avaliacaoMedia} ({s.avaliacaoTotal})</>:null}</p>{s.descricao&&<small>{s.descricao}</small>}</div>
+            <div className="store-text"><h3>{s.nome}</h3><p>{iconFor(s.categoria)} {s.categoria} · {s.cidadeLoja}{s.total?<> · {s.total} itens</>:null}{s.avaliacaoTotal>0?<> · ★ {s.avaliacaoMedia} ({s.avaliacaoTotal})</>:null}</p>{s.temPromo&&<small>🏷️ Promoção ativa hoje</small>}{s.descricao&&<small>{s.descricao}</small>}</div>
             <span className="store-go" aria-hidden="true">›</span>
           </div>
         </Link>)}

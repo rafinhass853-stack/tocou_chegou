@@ -233,3 +233,20 @@ nenhum dado fictício em tela real.
   (exige agregação no servidor sem expor pedidos), relatórios históricos além
   da janela carregada (consulta paginada/agregada), metas/benchmarks e
   qualquer mudança em taxas/split/OAuth/webhook/repasse/permissões.
+
+## Fase 6 — diferenciais competitivos viáveis (preparada local, aguardando confirmação)
+- Já existiam e foram preservados: cupons (loja/ADM), combos, promoções com
+  dia/horário, favoritos, pedir de novo, retirada, avaliações verificadas,
+  PWA instalável e transparência de taxas no checkout.
+- Novo sem custo e sem backend: vitrine ordenável (relevância, avaliação
+  real, itens, nome) e filtro "só com promoção ativa" usando a promoção
+  vigente de verdade, com selo na loja.
+- Compartilhar cardápio (Web Share no celular, copiar link no resto) com
+  retorno na tela — indicação orgânica, sem recompensa nem abuso.
+- Carrinho salvo no aparelho conferido ao reabrir: item que saiu do
+  cardápio ou esgotou é removido com aviso, quantidade limitada e
+  adicionais validados contra o cardápio atual.
+- Fora deste lote (precisa decisão/backend/custo): fidelidade com pontos,
+  agendamento de pedido, indicação com recompensa, recomendações
+  personalizadas, modo escuro completo e push (VAPID pendente do Rafael).
+  Nenhuma mudança em taxas/split/OAuth/webhook/repasse/permissões.
