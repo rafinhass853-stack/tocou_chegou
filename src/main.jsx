@@ -4,8 +4,14 @@ import {BrowserRouter,Routes,Route,Navigate,NavLink,Link,useParams,useLocation,u
 import {loginContextForPath,canUseLoginContext,logoutPathForAccess,personNameForAccess} from './accessRoutes';
 import {useSession,logout,useDoc,setAdmStoreId} from './services';
 import {Login} from './pages/Auth';
+import {shouldReloadForChunkError,clearChunkReloadFlag} from './chunkReload';
 // Telas internas sob demanda: vitrine/cardápio/motoboy abrem sem baixar o painel inteiro.
-const lazyPage=(load,name)=>lazy(()=>load().then(m=>({default:m[name]})));
+// Se a aba é antiga e o chunk do deploy anterior saiu do ar, recarrega uma
+// vez para buscar o index.html atual em vez de cair no "Algo deu errado".
+const lazyPage=(load,name)=>lazy(()=>load().then(m=>{clearChunkReloadFlag(sessionStorage);return {default:m[name]}}).catch(error=>{
+  if(shouldReloadForChunkError(sessionStorage)){window.location.reload();return new Promise(()=>{})}
+  throw error;
+}));
 const Registry=lazyPage(()=>import('./pages/Registry'),'Registry'),RegistryForm=lazyPage(()=>import('./pages/Registry'),'RegistryForm');
 const Dashboard=lazyPage(()=>import('./pages/Dashboard'),'Dashboard'),Monitoring=lazyPage(()=>import('./pages/Dashboard'),'Monitoring'),StoreMap=lazyPage(()=>import('./pages/Dashboard'),'StoreMap'),Finance=lazyPage(()=>import('./pages/Dashboard'),'Finance'),Rates=lazyPage(()=>import('./pages/Dashboard'),'Rates'),StoreProfile=lazyPage(()=>import('./pages/Dashboard'),'StoreProfile');
 const Deliveries=lazyPage(()=>import('./pages/Deliveries'),'Deliveries'),NewDelivery=lazyPage(()=>import('./pages/Deliveries'),'NewDelivery'),Legacy=lazyPage(()=>import('./pages/Deliveries'),'Legacy');
