@@ -2,7 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {brl,call,date,statusLabel,useAction,useRecords,useDoc} from '../services';
 import {Page,Metric,State,Notice,Empty,Button,Field,More} from '../components/UI';
-import {MapPanel} from '../components/Maps';
+import {MapPanel,FenceEditor,AddressInput} from '../components/Maps';
 import {maskDocument,maskPhone} from '../credentials';
 import {summarizeStorePayments,storePaymentsCsv} from '../storeFinance';
 import {reconcileFinance,reconciliationCategories} from '../reconciliation';
@@ -285,4 +285,27 @@ function MercadoPagoLoja({access}){
   <p className="muted">Créditos e recargas antigas ficam apenas no extrato histórico do Financeiro; não há nova recarga de saldo.</p>
   </section>;
 }
-export function StoreProfile({access}){const s=useDoc('estabelecimentos',access.entidadeId);return <Page title="Minha loja" subtitle="Dados vinculados ao seu acesso."><State state={s}><section className="panel"><h2>{s.item?.nome}</h2><p>{s.item?.endereco}</p><p>{s.item?.cidade}</p><p>CPF/CNPJ (login): {maskDocument(s.item?.documentoNorm||s.item?.documento||s.item?.cpf)||'—'}</p><p>Responsável: {s.item?.responsavel}</p><p>Telefone / WhatsApp: {maskPhone(s.item?.celularNorm||s.item?.celular)||'—'}</p>{s.item?.email&&<p>E-mail de contato: {s.item.email}</p>}<p>Alterações devem ser solicitadas à administração.</p></section></State></Page>}
+export function StoreProfile({access}){
+  const s=useDoc('estabelecimentos',access.entidadeId);
+  return <Page title="Minha loja" subtitle="Edite os dados, o endereço e a posição do ícone da sua loja no mapa."><State state={s}>{s.item?<StoreProfileForm key={s.item.id} item={s.item}/>:<Empty>Loja não encontrada.</Empty>}</State></Page>;
+}
+function StoreProfileForm({item}){
+  const action=useAction();
+  const [data,setData]=useState({nome:item.nome||'',responsavel:item.responsavel||'',celular:maskPhone(item.celularNorm||item.celular),email:item.email||'',cidade:item.cidade||'',endereco:item.endereco||'',cerca:item.cerca||null});
+  const set=(k,v)=>setData(x=>({...x,[k]:v}));
+  const field=(k,label,opts={})=><Field label={label} required={opts.required}><input {...opts} value={data[k]} onChange={e=>set(k,k==='celular'?maskPhone(e.target.value):e.target.value)}/></Field>;
+  const submit=async e=>{e.preventDefault();await action.run(()=>call('salvarMinhaLoja',data),'Dados da loja salvos. O ícone e o endereço já valem no mapa e nas entregas.')};
+  return <form className="panel form" onSubmit={submit}>
+    <h2>Dados da loja</h2>
+    <div className="form-grid">{field('nome','Nome da loja',{required:true})}{field('responsavel','Responsável',{required:true})}{field('celular','Telefone / WhatsApp',{required:true,inputMode:'tel',placeholder:'(16) 99999-9999',autoComplete:'tel'})}{field('email','E-mail de contato (opcional)',{type:'email'})}</div>
+    <p className="muted">CPF/CNPJ de login: {maskDocument(item.documentoNorm||item.documento||item.cpf)||'—'}{item.slug?' · Link da loja: /cardapio/'+item.slug:''} — documento e link são alterados só pela administração.</p>
+    <h2>Endereço de coleta</h2>
+    <div className="form-grid">{field('cidade','Cidade / UF',{required:true})}
+    <Field label="Endereço completo de coleta" required><AddressInput required placeholder="Digite e escolha o endereço na lista" value={data.endereco} onChange={v=>set('endereco',v)} onSelect={sel=>setData(x=>{const cerca=x.cerca?.tipo==='poligono'&&x.cerca.pontos?.length?{tipo:'poligono',pontos:(()=>{const c={lat:x.cerca.pontos.reduce((n,p)=>n+Number(p.lat),0)/x.cerca.pontos.length,lng:x.cerca.pontos.reduce((n,p)=>n+Number(p.lng),0)/x.cerca.pontos.length};return x.cerca.pontos.map(p=>({lat:Number(p.lat)+sel.lat-c.lat,lng:Number(p.lng)+sel.lng-c.lng}))})()}:{tipo:'circulo',lat:sel.lat,lng:sel.lng,raio:Number(x.cerca?.raio)||300};return {...x,endereco:sel.endereco,...(sel.cidadeUf?{cidade:sel.cidadeUf}:{}),cerca}})}/><small>Escolha na lista para preencher cidade/UF e levar o ícone da loja para o endereço.</small></Field></div>
+    <h2>Ícone da loja no mapa</h2>
+    <p className="muted">Arraste o ícone da loja (ou clique no mapa) para reposicionar. É essa posição que aparece no mapa operacional e serve de origem das entregas.</p>
+    <FenceEditor key={data.cerca?.lat!=null?data.cerca.lat+','+data.cerca.lng:'sem-centro'} value={data.cerca} onChange={v=>set('cerca',v)}/>
+    <div className="toolbar"><Button disabled={action.busy}>{action.busy?'Salvando…':'Salvar dados da loja'}</Button></div>
+    <Notice message={action.message}/>
+  </form>;
+}

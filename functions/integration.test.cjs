@@ -391,3 +391,24 @@ test('segurança: PIN da loja, retirada sem PIN, reembolso só solicitado e libe
   assert.equal((await db.doc('motoboys/'+motoId).get()).data().entregaAtualId,undefined);
   assert.equal((await db.doc('entregas/'+key+'-corrida').get()).data().status,'cancelada');
 });
+test('loja edita os próprios dados/endereço/ícone; outra loja e documento/slug ficam barrados',async()=>{
+  const prefix='minha-loja-'+Date.now(),store=prefix+'-store',outra=prefix+'-outra',shopUid=prefix+'-shop',adminUid=prefix+'-admin';
+  const set=(c,i,d)=>db.collection(c).doc(i).set(d);
+  await set('acessos',shopUid,{papel:'estabelecimento',ativo:true,entidadeId:store});
+  await set('acessos',adminUid,{papel:'adm',ativo:true});
+  await set('estabelecimentos',store,{nome:'Loja Antes',documento:'04252011000110',documentoNorm:'04252011000110',slug:prefix,celular:'5516999999999',endereco:'Rua A, 1',responsavel:'Resp',cidade:'São Carlos/SP',cerca:{tipo:'circulo',lat:-22.01,lng:-47.89,raio:300},ativo:true,producaoAtiva:true});
+  await set('estabelecimentos',outra,{nome:'Outra',documentoNorm:'52998224725',slug:prefix+'-x',celular:'5516988888888',endereco:'Rua B, 2',responsavel:'Resp',cidade:'Araraquara/SP',ativo:true});
+  await set('cardapios',store,{slugReservado:prefix});
+  await set('vitrinePublica',prefix,{slug:prefix,cidade:'São Carlos/SP',completo:true});
+  const dados={nome:'Loja Depois',responsavel:'Resp Novo',celular:'(16) 97777-7777',email:'loja@example.com',endereco:'Rua Nova, 456, Araraquara/SP',cidade:'Araraquara/SP',cerca:{tipo:'circulo',lat:-21.79,lng:-48.17,raio:500},documento:'52998224725',slug:'slug-roubado',producaoAtiva:false,estabelecimentoId:outra};
+  const r=await f.salvarMinhaLoja.run(req(shopUid,dados));assert.equal(r.ok,true);
+  const e=(await db.doc('estabelecimentos/'+store).get()).data();
+  assert.equal(e.nome,'Loja Depois');assert.equal(e.endereco,'Rua Nova, 456, Araraquara/SP');assert.equal(e.cidade,'Araraquara/SP');
+  assert.deepEqual(e.cerca,{tipo:'circulo',lat:-21.79,lng:-48.17,raio:500});
+  assert.equal(e.documentoNorm,'04252011000110');assert.equal(e.slug,prefix);assert.equal(e.producaoAtiva,true);
+  assert.equal((await db.doc('estabelecimentos/'+outra).get()).data().nome,'Outra');
+  assert.equal((await db.doc('vitrinePublica/'+prefix).get()).data().cidade,'Araraquara/SP');
+  await assert.rejects(f.salvarMinhaLoja.run(req(shopUid,{...dados,cerca:{tipo:'circulo',lat:999,lng:0,raio:300}})),/Coordenadas inválidas/);
+  const adm=await f.salvarMinhaLoja.run(req(adminUid,{...dados,estabelecimentoId:outra,nome:'Outra Editada'},true));assert.equal(adm.ok,true);
+  assert.equal((await db.doc('estabelecimentos/'+outra).get()).data().nome,'Outra Editada');
+});

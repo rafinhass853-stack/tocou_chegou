@@ -304,6 +304,25 @@ exports.salvarCadastro=admin(async (a,d)=>{
   }
   return {id:eRef.id};
 });
+// Minha loja: o restaurante edita os próprios dados/endereço e reposiciona o
+// ícone (cerca). Documento (login), slug e produção continuam só do ADM;
+// ADM na visão da loja edita a loja indicada. Nome/cidade espelham na
+// vitrine/cardápio público quando já publicados.
+exports.salvarMinhaLoja=op(['adm','estabelecimento'],async(a,d)=>{
+  const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId;
+  const eRef=ref('estabelecimentos',storeId);
+  await db.runTransaction(async tx=>{
+    const old=(await tx.get(eRef)).data();need(old,'Estabelecimento não encontrado.','not-found');
+    need(!operacaoAtiva(old),'Outra alteração de acesso está em andamento.','aborted');
+    const data=form('estabelecimento',{nome:d.nome,documento:old.documentoNorm||old.documento||old.cpf,email:d.email,celular:d.celular,endereco:d.endereco,responsavel:d.responsavel,cidade:d.cidade,slug:old.slug||old.nome,cerca:d.cerca===undefined?old.cerca??null:d.cerca});
+    const draft=(await tx.get(ref('cardapios',storeId))).data();
+    tx.update(eRef,{nome:data.nome,email:data.email,celular:data.celular,celularNorm:data.celularNorm,endereco:data.endereco,responsavel:data.responsavel,cidade:data.cidade,cerca:data.cerca,atualizadoEm:now()});
+    if(draft?.slugReservado){tx.set(ref('cardapiosPublicos',draft.slugReservado),{cidade:data.cidade},{merge:true});tx.set(ref('vitrinePublica',draft.slugReservado),{cidade:data.cidade},{merge:true})}
+    if(old.authUid)tx.update(ref('acessos',old.authUid),{nome:data.nome,email:data.email,atualizadoEm:now()});
+    audit(tx,a.uid,'editar_minha_loja',storeId);
+  });
+  return {ok:true};
+});
 exports.emitirConvite=admin((a,d)=>provision(a,type(d.tipo),id(d.id)));
 // Primeiro acesso do motoboy antigo (conta por e-mail real): o app chama
 // isto só depois que o login derivado falha, e tenta de novo com a mesma

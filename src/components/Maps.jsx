@@ -20,7 +20,7 @@ function loadMaps(){
 }
 const validPoint=p=>p?.lat!=null&&p?.lng!=null&&Number.isFinite(Number(p.lat))&&Number.isFinite(Number(p.lng));
 const mapPoint=p=>({lat:Number(p.lat),lng:Number(p.lng)});
-export function MapPanel({establishments=[],presence=[],draft,onClick,height=440}){
+export function MapPanel({establishments=[],presence=[],draft,onClick,height=440,storePin}){
   const el=useRef(null),mref=useRef(null),fitted=useRef(false),[map,setMap]=useState(null),[error,setError]=useState('');
   useEffect(()=>onAuthFailure(()=>setError('Google Maps recusou a chave (autenticação). Confira sites liberados e APIs Places/Maps na chave.')),[]);
   useEffect(()=>{let alive=true;loadMaps().then(g=>{
@@ -40,22 +40,25 @@ export function MapPanel({establishments=[],presence=[],draft,onClick,height=440
     };
     establishments.forEach(e=>draw(e.cerca,e.nome,'#B38A00'));
     if(draft)draw(draft,'','#2373C8');
+    if(storePin&&validPoint(storePin.position)){const pin=new g.Marker({map,position:mapPoint(storePin.position),title:'Arraste para reposicionar o ícone da loja',zIndex:11,draggable:true,icon:storeMarkerIcon(g)});pin.addListener('dragend',e=>storePin.onMove({lat:e.latLng.lat(),lng:e.latLng.lng()}));overlays.push(pin);}
     presence.filter(validPoint).forEach(p=>{overlays.push(new g.Circle({map,center:mapPoint(p),radius:80,fillColor:'#2373C8',fillOpacity:.14,strokeColor:'#2373C8',strokeOpacity:.35,strokeWeight:1}));overlays.push(new g.Marker({map,position:mapPoint(p),title:p.nome?('Motoboy '+p.nome+(p.proprio?' (próprio da loja)':'')):'Motoboy',zIndex:10,icon:courierMarkerIcon(g,p.heading)}));});
     if(!onClick&&!fitted.current){const pts=[...establishments.map(e=>Array.isArray(e.cerca)?e.cerca[0]:e.cerca?.pontos?.[0]||e.cerca),...presence].filter(validPoint);if(pts.length===1)map.panTo(mapPoint(pts[0]));else if(pts.length>1){const b=new g.LatLngBounds();pts.forEach(pt=>b.extend(mapPoint(pt)));map.fitBounds(b,64);}if(pts.length)fitted.current=true;}
     return()=>overlays.forEach(x=>x.setMap(null));
-  },[map,establishments,presence,draft]);
+  },[map,establishments,presence,draft,storePin?.position?.lat,storePin?.position?.lng]);
   return <>{error?<div className="empty" style={{minHeight:120}}>{error}</div>:<div ref={el} className="map" style={{height}} aria-label="Mapa operacional"/>}</>;
 }
 export function FenceEditor({value,onChange}){
   const [mode,setMode]=useState(value?.tipo==='poligono'||Array.isArray(value)?'poligono':'circulo'),[radius,setRadius]=useState(value?.raio||300);
   const points=Array.isArray(value)?value:value?.pontos||[];
+  const center=mode==='circulo'?(validPoint(value)?{lat:Number(value.lat),lng:Number(value.lng)}:null):points.length?{lat:points.reduce((n,p)=>n+Number(p.lat),0)/points.length,lng:points.reduce((n,p)=>n+Number(p.lng),0)/points.length}:null;
+  const movePin=point=>{if(mode==='circulo')onChange({tipo:'circulo',...point,raio:Number(radius)});else if(center)onChange({tipo:'poligono',pontos:points.map(p=>({lat:Number(p.lat)+point.lat-center.lat,lng:Number(p.lng)+point.lng-center.lng}))})};
   return <div className="fence-editor">
     <div className="toolbar"><Field label="Formato"><select value={mode} onChange={e=>{setMode(e.target.value);onChange(null)}}><option value="circulo">Círculo</option><option value="poligono">Polígono</option></select></Field>
       {mode==='circulo'&&<Field label="Raio (m)"><input type="number" min="20" max="20000" value={radius} onChange={e=>{setRadius(e.target.value);if(value?.lat!=null)onChange({...value,raio:Number(e.target.value)})}}/></Field>}
       <Button type="button" secondary onClick={()=>onChange(null)}>Limpar cerca</Button>
     </div>
-    <small>{mode==='circulo'?'Clique no centro da área.':'Clique em pelo menos três pontos para definir a área.'} {value?mode==='poligono'?points.length+' ponto(s)':'Cerca definida.':'Opcional.'}</small>
-    <MapPanel height={290} draft={value} onClick={point=>onChange(mode==='circulo'?{tipo:'circulo',...point,raio:Number(radius)}:{tipo:'poligono',pontos:[...points,point]})}/>
+    <small>{mode==='circulo'?'Clique no mapa ou arraste o ícone da loja para reposicionar.':'Clique em pelo menos três pontos; arraste o ícone da loja para mover a área inteira.'} {value?mode==='poligono'?points.length+' ponto(s)':'Cerca definida.':'Opcional.'}</small>
+    <MapPanel height={290} draft={value} storePin={center?{position:center,onMove:movePin}:null} onClick={point=>onChange(mode==='circulo'?{tipo:'circulo',...point,raio:Number(radius)}:{tipo:'poligono',pontos:[...points,point]})}/>
   </div>;
 }
 
