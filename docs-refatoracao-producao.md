@@ -112,3 +112,98 @@ cadastro e acesso do cliente já tinham limite.
 - Logs (`observability.cjs` + `logWebhook`): estruturados, sem payload, sem
   dado pessoal e sem segredo. Taxas (R$ 2,99 + R$ 1), split, OAuth e
   repasses não foram alterados.
+
+## Fase 3 — Arquitetura financeira sandbox/conciliação (2027-01-02, local, sem publicar)
+
+Menor lote real: conciliação somente leitura. Taxas (R$ 2,99 + R$ 1 editáveis),
+split, OAuth, webhook e repasse NÃO foram alterados; nenhum dinheiro se moveu;
+nenhum dado fictício em tela real.
+
+### Entregue neste lote
+- `src/reconciliation.js`: domínio puro `reconcileFinance` que cruza os
+  registros existentes (pedidos, pagamentosOnline, cobrancasPlataforma,
+  repassesMotoboy, webhookEventos) e classifica, sem modificar nada:
+  pedido sem pagamento confirmado, pagamento duplicado (mesmo pedido ou
+  mesmo gatewayId), divergência de valor (split não fecha, cobrança ≠ taxa
+  do split, cobrança aberta com pagamento confirmado), cancelamento sem
+  confirmação financeira (cancelado/recusado pago ou com cobrança pendente),
+  reembolso pendente e contestação/chargeback (quando registrados em
+  `gatewayStatus/statusProvedor`/status), pendente antigo (cobrança expirada
+  ou >24h, repasse pendente/processando >24h, repasse `enviado` sem
+  confirmação final), falha do provedor (pagamento `erro`, Payouts
+  `falha_payout_mp`, webhook não confirmado) e inconsistência (pago sem
+  gatewayId/pagoEm, cobrança `paga_gateway` sem pagamento, repasse `pago`
+  sem confirmação do provedor, cobrança legada aberta, órfãos na janela).
+  Severidades critica/alta/media; entrada nunca é mutada (teste cobre).
+- `src/reconciliation.test.mjs` no `npm test`: cenário limpo zerado, uma
+  ocorrência de cada categoria, ordenação por severidade, somente leitura.
+- UI ADM: seção "Conciliação financeira — divergências" no Financeiro
+  (só ADM), com filtro por categoria e aviso de janela (500 pedidos/
+  pagamentos/cobranças, 200 repasses, 50 webhooks). Sem botão de corrigir:
+  divergência se resolve com conferência humana/confirmação no MP, nunca
+  com edição silenciosa de registro. Sem backend novo: lê coleções que as
+  regras já liberam ao ADM.
+
+### Revisão de arquitetura (estado atual, sem presumir liberação MP)
+- Split hoje é 1:1: token OAuth da loja + `marketplace_fee` = taxa da
+  plataforma (R$ 2,99 + R$ 1) + taxa do gateway repassada (gross-up).
+  A loja recebe produtos + líquido da entrega; o motoboy NÃO é recebedor
+  do split. Split 1:N (loja+motoboy+plataforma num pagamento só) não é o
+  `marketplace_fee` atual: depende de produto/liberação comercial do MP
+  (marketplace/split avançado) e de cada recebedor elegível com conta MP.
+  Até lá, o desenho vigente é o repasse separado via Payouts a partir da
+  conta MP da loja — que também depende de liberação comercial
+  (`MP_PAYOUTS_ATIVO`, assinatura do corpo). Repasse nasce `pendente`,
+  `enviado` não é pago, e `pago` sem gatewayId vira divergência crítica
+  na conciliação. Elegibilidade a confirmar com o MP antes de qualquer
+  promessa: tipo de conta da loja/motoboy, limites, tarifas de Payouts e
+  quem arca com chargeback do pagamento original.
+- Tarifas: percentuais do gateway editáveis no ADM (bps) com gross-up
+  protegendo o líquido; a conciliação confere o fechamento centavo a
+  centavo (parte loja + plataforma + gateway = total). Tarifa real cobrada
+  pelo MP pode diferir da configurada (promoções, parcelamento, prazo de
+  liberação): a conferência fina é contra `fee_details` do painel MP por
+  loja (já exibido) e, quando liberado, relatório de conciliação do MP.
+- Cancelamento/reembolso/chargeback: NÃO há fluxo de reembolso
+  implementado. Cancelar pedido pago hoje só muda status/cobrança aberta;
+  o dinheiro não volta sozinho e a conciliação aponta como crítica.
+  Webhook MP só confirma aprovação (relendo a API); evento de
+  estorno/chargeback não é ingerido — aparece no painel MP da loja
+  (payments search) e, se registrado, na conciliação. Próximo lote
+  financeiro (com confirmação do Rafael): endpoint de reembolso via API
+  MP com idempotência + estados `reembolso_pendente/confirmado`, ingestão
+  de status refunded/charged_back/in_mediation e regra de quem arca
+  (loja x plataforma) antes de ligar em produção.
+- Confirmação de recebimento: pagamento só vira `pago` por webhook com
+  re-consulta à API MP (external_reference + valor exato + coletor quando
+  conhecido), idempotente (Fase 2). Liberação do saldo na conta da loja
+  (`money_release_date`) é do MP e aparece no painel da loja; "pago" aqui
+  não significa "liberado para saque".
+- OAuth: conexão por loja com state hasheado (15 min), identidade
+  conferida em users/me, troca com confirmação, desconexão manual e
+  revogação via webhook `application.deauthorized` autenticado (Fase 2).
+  Lacuna: refresh token é guardado mas não há renovação automática nem
+  `expires_in` registrado; token expirado/revogado aparece como
+  "não reconheceu a conexão" no verificar/painel e exige reconectar.
+  Lote futuro: registrar expiração, renovar com refresh token antes de
+  criar cobrança e alertar loja desconectada (sem expor token).
+- Separação contábil vigente: `pagamentosOnline` (cliente→loja/plataforma),
+  `cobrancasPlataforma`+`fechamentosPlataforma` (taxa devida/baixa),
+  `repassesMotoboy` (líquido do motoboy), `lancamentos` (livro-razão),
+  `recargasSaldo` (histórico do modelo antigo), `webhookEventos` (trilha).
+  Dinheiro de cliente nunca é saldo da plataforma; taxa só baixa como
+  `paga_gateway` com pagamento confirmado ou baixa manual auditada.
+
+### Sandbox / dependências MP (checklist antes de dinheiro real)
+1. Contas de teste MP (vendedor loja, comprador, plataforma) e app em
+   modo teste; secrets de teste separados dos de produção.
+2. Ponta a ponta sandbox: conectar loja → Pix/débito/crédito aprovados e
+   recusados → webhook confirma uma vez só (replay) → split confere
+   centavo a centavo → conciliação zerada no cenário limpo.
+3. Cancelar pedido pago em sandbox e confirmar o comportamento real do
+   MP (sem reembolso automático hoje) antes de desenhar o fluxo.
+4. Payouts/split 1:N: só após liberação comercial escrita do MP;
+   validar elegibilidade de loja/motoboy, tarifas e assinatura.
+5. Relatórios de conciliação do MP (dinheiro liberado/em conta): avaliar
+   ingestão periódica p/ conciliar além da janela do painel e detectar
+   estorno/chargeback sem depender de abertura manual do painel da loja.

@@ -5,6 +5,7 @@ import {Page,Metric,State,Notice,Empty,Button,Field,More} from '../components/UI
 import {MapPanel} from '../components/Maps';
 import {maskDocument,maskPhone} from '../credentials';
 import {summarizeStorePayments,storePaymentsCsv} from '../storeFinance';
+import {reconcileFinance,reconciliationCategories} from '../reconciliation';
 function useClock(){const [t,set]=useState(Date.now());useEffect(()=>{const timer=setInterval(()=>set(Date.now()),15000);return()=>clearInterval(timer)},[]);return t}
 const isFresh=(p,now)=>p.online===true&&p.atualizadoEm?.toMillis?.()>now-120000;
 export function Dashboard({access}){
@@ -156,6 +157,38 @@ export function OnlinePayments(){
 }
 
 
+
+// Conciliação (Fase 3): somente leitura sobre a janela carregada.
+// Aponta divergências p/ conferência humana; nada é corrigido,
+// baixado ou marcado pago automaticamente aqui.
+export function ConciliacaoAdm(){
+  const pedidos=useRecords('pedidos','','','criadoEm',500),pays=useRecords('pagamentosOnline','','','criadoEm',500),
+    cobrancas=useRecords('cobrancasPlataforma','','','criadoEm',500),repasses=useRecords('repassesMotoboy','','','criadoEm',200),
+    hooks=useRecords('webhookEventos','','','criadoEm',50),stores=useRecords('estabelecimentos','','','',300);
+  const [categoria,setCategoria]=useState('');
+  const carregando=[pedidos,pays,cobrancas,repasses,hooks].some(x=>x.loading);
+  const erro=[pedidos,pays,cobrancas,repasses,hooks].some(x=>x.error);
+  const {itens,resumo}=reconcileFinance({pedidos:pedidos.items,pagamentos:pays.items,cobrancas:cobrancas.items,repasses:repasses.items,webhooks:hooks.items});
+  const filtrados=itens.filter(i=>!categoria||i.categoria===categoria);
+  const nomeLoja=id=>stores.items.find(x=>x.id===id)?.nome||String(id||'').slice(-8)||'—';
+  const sev={critica:'red',alta:'amber',media:'amber'};
+  return <section className="panel"><h2>Conciliação financeira — divergências</h2>
+  <p className="muted">Somente leitura: cruza pedidos, pagamentos, cobranças da plataforma, repasses e webhooks já registrados e aponta o que não fecha. Nada é corrigido, baixado ou marcado pago automaticamente — cada item pede conferência humana (e, quando envolver dinheiro, confirmação no Mercado Pago). Janela carregada: até 500 pedidos/pagamentos/cobranças, 200 repasses e 50 webhooks mais recentes; item “sem correspondente” pode ser efeito da janela.</p>
+  {erro&&<Notice message={{error:true,text:'Uma ou mais consultas falharam; a conciliação pode estar incompleta.'}}/>}
+  <div className="metrics">
+    <Metric label="Divergências na janela" value={carregando?'—':resumo.total}/>
+    <Metric label="Críticas" value={carregando?'—':resumo.criticas} detail="Pedido sem pagamento, duplicado, cancelado pago, contestação"/>
+    <Metric label="Pedidos sem pagamento" value={carregando?'—':(resumo.porCategoria.pedido_sem_pagamento||0)}/>
+    <Metric label="Pendentes antigos" value={carregando?'—':(resumo.porCategoria.pendente||0)} detail="Cobrança/repasse aguardando há mais de 24h ou expirado"/>
+  </div>
+  <div className="toolbar"><label>Categoria <select value={categoria} onChange={e=>setCategoria(e.target.value)}><option value="">Todas</option>{Object.entries(reconciliationCategories).map(([k,v])=><option key={k} value={k}>{v} ({resumo.porCategoria[k]||0})</option>)}</select></label><span className="muted">{filtrados.length} item(ns)</span></div>
+  {carregando?<Empty>Carregando registros…</Empty>:filtrados.length?<div className="table-wrap"><table><thead><tr><th>Severidade</th><th>Categoria</th><th>Referência</th><th>Loja</th><th>Valor</th><th>O que não fecha</th></tr></thead><tbody>
+  {filtrados.slice(0,100).map((i,idx)=><tr key={idx}><td><span className={'status '+sev[i.severidade]}>{i.severidade}</span></td><td>{reconciliationCategories[i.categoria]}</td><td>{i.referencia}</td><td>{nomeLoja(i.estabelecimentoId)}</td><td>{i.valorCentavos==null?'—':brl(i.valorCentavos)}</td><td>{i.detalhe}</td></tr>)}
+  </tbody></table></div>:<Empty>Nenhuma divergência nesta categoria na janela carregada.</Empty>}
+  {filtrados.length>100&&<p className="muted">Mostrando 100 de {filtrados.length}; filtre por categoria.</p>}
+  </section>;
+}
+
 export function SaldoRepasses(){
   const recargas=useRecords('recargasSaldo','','','criadoEm',200),repasses=useRecords('repassesMotoboy','','','criadoEm',200),action=useAction();
   const pagas=recargas.items.filter(x=>x.status==='pago'),pend=repasses.items.filter(x=>x.status!=='pago'&&x.status!=='enviado');
@@ -192,7 +225,7 @@ export function Finance({access}){
   const sum=t=>state.items.filter(x=>x.tipo===t).reduce((s,x)=>s+Number(x.valorCentavos||0),0);
   return <Page title="Financeiro" subtitle="Livro-razão de lançamentos registrados pelo backend. Não realiza transferência bancária."><div className="metrics"><Metric label="Créditos" value={state.loading||state.error?'—':brl(sum('credito')+sum('credito_recarga_mp'))} detail="Nos registros carregados"/><Metric label="Reservas" value={state.loading||state.error?'—':brl(-sum('debito_reserva'))} detail="Nos registros carregados"/><Metric label={admin?'Taxas da plataforma':'Estornos'} value={state.loading||state.error?'—':brl(sum(admin?'taxa_plataforma':'estorno'))} detail="Nos registros carregados"/>{admin&&<Metric label="Repasses a pagar registrados" value={state.loading||state.error?'—':brl(sum('repasse_a_pagar'))} detail="Não representa pagamento realizado"/>}</div>
     <section className="panel"><State state={state}>{visible.length?<div className="table-wrap"><table><thead><tr><th>Data</th><th>Tipo</th><th>Identificador da entrega</th><th>Justificativa</th><th>Valor</th></tr></thead><tbody>{visible.map(x=><tr key={x.id}><td>{date(x.criadoEm)}</td><td>{types[x.tipo]||x.tipo}</td><td>{x.entregaId?.slice(-8)||'—'}</td><td>{x.motivo||'—'}</td><td className={x.valorCentavos<0?'negative':''}>{brl(x.valorCentavos)}</td></tr>)}</tbody></table></div>:<Empty/>}</State><More count={state.items.length} size={size} setSize={setSize}/></section>
-    {!admin&&<StoreOnlineFinance access={access}/>}{admin&&<MercadoPagoGestao/>}{admin&&<SaldoRepasses/>}{admin&&<OnlinePayments/>}<Billing access={access}/>{admin&&<section className="panel"><h2>Histórico completo por entrega</h2><State state={entregas}>{entregas.items.length?<div className="table-wrap"><table><thead><tr><th>Data</th><th>Entrega</th><th>Loja</th><th>Status</th><th>Total loja</th><th>Taxa fixa</th><th>Líquido motoboy</th></tr></thead><tbody>{entregas.items.map(r=>{const f=fins.items.find(x=>x.id===r.id),taxa=f?.taxaCentavos??r.taxaCentavos,rep=f?.repasseCentavos??r.repasseCentavos;return <tr key={r.id}><td>{date(r.criadoEm)}</td><td>#{r.id.slice(-8)}</td><td>{r.estabelecimentoNome}</td><td>{statusLabel[r.status]||r.status}</td><td>{r.totalCentavos==null?'—':brl(r.totalCentavos)}</td><td>{taxa==null?'—':brl(taxa)}</td><td>{rep==null?'—':brl(rep)}</td></tr>})}</tbody></table></div>:<Empty/>}</State></section>}
+    {!admin&&<StoreOnlineFinance access={access}/>}{admin&&<ConciliacaoAdm/>}{admin&&<MercadoPagoGestao/>}{admin&&<SaldoRepasses/>}{admin&&<OnlinePayments/>}<Billing access={access}/>{admin&&<section className="panel"><h2>Histórico completo por entrega</h2><State state={entregas}>{entregas.items.length?<div className="table-wrap"><table><thead><tr><th>Data</th><th>Entrega</th><th>Loja</th><th>Status</th><th>Total loja</th><th>Taxa fixa</th><th>Líquido motoboy</th></tr></thead><tbody>{entregas.items.map(r=>{const f=fins.items.find(x=>x.id===r.id),taxa=f?.taxaCentavos??r.taxaCentavos,rep=f?.repasseCentavos??r.repasseCentavos;return <tr key={r.id}><td>{date(r.criadoEm)}</td><td>#{r.id.slice(-8)}</td><td>{r.estabelecimentoNome}</td><td>{statusLabel[r.status]||r.status}</td><td>{r.totalCentavos==null?'—':brl(r.totalCentavos)}</td><td>{taxa==null?'—':brl(taxa)}</td><td>{rep==null?'—':brl(rep)}</td></tr>})}</tbody></table></div>:<Empty/>}</State></section>}
   </Page>
 }
 export function Rates(){
