@@ -87,7 +87,8 @@ function address(a){
 function customer(raw,maxAddresses=5){
   check(raw&&typeof raw==='object','Cadastro inválido.');
   const enderecos=list(raw.enderecos||[],maxAddresses,'endereços').map(address);
-  const formaPagamento=raw.formaPagamento||'';check(!formaPagamento||paymentMethods.includes(formaPagamento)||legacyPaymentMethods.includes(formaPagamento),'Forma de pagamento inválida.');
+  const legacyMap={pix:'pix_online',debito:'debito_online',credito:'cartao_online',dinheiro:'',vale_refeicao:'',vale_alimentacao:''};
+  const formaPagamento=legacyMap[raw.formaPagamento]??raw.formaPagamento??'';check(!formaPagamento||paymentMethods.includes(formaPagamento),'Forma de pagamento inválida.');
   return {nome:str(raw.nome,100,'Nome',true),tipoContato:raw.tipoContato,contato:normalizeContact(raw.tipoContato,raw.contato),enderecos,formaPagamento};
 }
 const hash=v=>createHash('sha256').update(v).digest('hex');

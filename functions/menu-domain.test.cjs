@@ -20,7 +20,7 @@ test('mensalidade fixa e validade de mês civil com ajuste de fim do mês',()=>{
 });
 test('contatos e endereços normalizados sem aceitar dados de cartão',()=>{
  const c=M.customer({nome:'Cliente fictício',tipoContato:'telefone',contato:'(16) 99999-9999',formaPagamento:'pix',enderecos:[{logradouro:'Rua teste',numero:'1',bairro:'Centro',cidade:'Teste',uf:'SP',cep:'12345678',numeroCartao:'4111111111111111'}],numeroCartao:'4111111111111111'});
- a.equal(c.contato,'5516999999999');a.equal(c.enderecos[0].uf,'SP');a.equal(c.numeroCartao,undefined);a.equal(c.enderecos[0].numeroCartao,undefined);
+ a.equal(c.formaPagamento,'pix_online');a.equal(M.customer({...c,formaPagamento:'dinheiro'}).formaPagamento,'');a.equal(c.contato,'5516999999999');a.equal(c.enderecos[0].uf,'SP');a.equal(c.numeroCartao,undefined);a.equal(c.enderecos[0].numeroCartao,undefined);
  a.equal(M.customerId('loja-A',c),M.customerId('loja-A',{...c,contato:'5516999999999'}));a.notEqual(M.customerId('loja-B',c),M.customerId('loja-A',c));
  a.throws(()=>M.customer({...c,formaPagamento:'cartao-123'}));a.throws(()=>M.customer({...c,contato:'123'}));
 });
