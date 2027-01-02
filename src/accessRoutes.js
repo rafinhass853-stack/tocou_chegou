@@ -13,6 +13,17 @@ export function canUseLoginContext(context,access,storeSlug){
   return access.papel==='estabelecimento'&&storeSlug===context.slug;
 }
 export const storeLoginPath=slug=>'/entrar/'+slug;
+// Contexto de sessão (instância Firebase própria) de cada área: cada papel
+// tem login independente no mesmo navegador. Cardápio público usa a sessão
+// do cliente (pedido logado); vitrine usa o contexto público, sem papel.
+export function sessionContextForPath(pathname){
+  const path=String(pathname||'').replace(/\/+$/,'')||'/';
+  if(path===ADMIN_LOGIN_PATH||path==='/admin'||path.startsWith('/admin/'))return 'adm';
+  if(path==='/loja'||path.startsWith('/loja/')||/^\/entrar\/[^/]+$/.test(path))return 'estabelecimento';
+  if(path==='/motoboy'||path.startsWith('/motoboy/'))return 'motoboy';
+  if(path==='/cliente'||path.startsWith('/cliente/')||path.startsWith('/cardapio/'))return 'cliente';
+  return 'publico';
+}
 // Ao sair, cada papel volta para a SUA tela de login (loja pelo slug dela,
 // ADM pelo portal secreto), nunca para a vitrine pública.
 export function logoutPathForAccess(access,storeSlug){

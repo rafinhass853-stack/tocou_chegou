@@ -5,7 +5,7 @@ import {enablePush} from '../push';
 import {LogoMark} from '../components/Logo';
 
 export function Motoboy(){
-  const {loading,user,access}=useSession();
+  const {loading,user,access}=useSession('motoboy');
   const [tab,setTab]=useState('inicio'),[online,setOnline]=useState(false),[sharing,setSharing]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejected,setRejected]=useState([]),[proof,setProof]=useState(''),[foto,setFoto]=useState(null),[install,setInstall]=useState(null);
   const pos=useRef(null),watch=useRef(null),beat=useRef(null),sharingRef=useRef(false),lastPub=useRef(0);
   const proprio=access?.papel==='motoboy_proprio';
@@ -25,11 +25,11 @@ export function Motoboy(){
     sharingRef.current=true;setSharing(true);watch.current=navigator.geolocation.watchPosition(p=>{pos.current={lat:p.coords.latitude,lng:p.coords.longitude};if(Date.now()-lastPub.current>15000)publish().catch(()=>{})},()=>{sharingRef.current=false;setSharing(false);setMsg('Permissão de localização não concedida.')},{enableHighAccuracy:false,maximumAge:30000});}
   if(loading)return <main className="moto"><p>Verificando acesso…</p></main>;
   if(!user)return <Login contexto="motoboy"/>;
-  if(!access||access.ativo!==true||!['motoboy','motoboy_proprio'].includes(access.papel))return <main className="moto"><section className="moto-card"><h1>Acesso não habilitado</h1><p>Solicite o vínculo da sua conta.</p><button className="btn" onClick={logout}>Sair</button></section></main>;
+  if(!access||access.ativo!==true||!['motoboy','motoboy_proprio'].includes(access.papel))return <main className="moto"><section className="moto-card"><h1>Acesso não habilitado</h1><p>Solicite o vínculo da sua conta.</p><button className="btn" onClick={()=>logout('motoboy')}>Sair</button></section></main>;
   const next={aceita:'coletada',coletada:'em_transporte',em_transporte:'entregue'};
   const nextLabel={aceita:'Confirmar coleta',coletada:'Iniciar transporte',em_transporte:'Confirmar entrega'};
   return <main className="moto">
-    <header className="moto-head"><LogoMark size={46}/><div className="moto-head-text"><strong>Tocou, Chegou</strong><small>{access.nome}{proprio?' · entrega própria':''}</small></div><button className="btn secondary" onClick={async()=>{await goOffline();logout()}}>Sair</button></header>
+    <header className="moto-head"><LogoMark size={46}/><div className="moto-head-text"><strong>Tocou, Chegou</strong><small>{access.nome}{proprio?' · entrega própria':''}</small></div><button className="btn secondary" onClick={async()=>{await goOffline();logout('motoboy')}}>Sair</button></header>
     {msg&&<p className="moto-msg" role="alert">{msg}</p>}{(offers.error||deliveries.error)&&<p className="moto-msg" role="alert">Não foi possível carregar ofertas/entregas. Verifique a conexão e recarregue.</p>}
     {install&&<button className="btn moto-install" onClick={async()=>{install.prompt();await install.userChoice;setInstall(null)}}>Instalar app na tela inicial</button>}
     {tab==='inicio'&&<section className="moto-card"><h1>{online?'Disponível':'Indisponível'}</h1><p>{proprio?'Fique online para a loja acompanhar sua entrega.':'Fique online para receber ofertas.'}</p>

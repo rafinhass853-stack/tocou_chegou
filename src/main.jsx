@@ -61,13 +61,20 @@ function AdminStoreView(){
   {!tabs.some(([k])=>k===tab)&&<Navigate replace to={base}/>}</>
 }
 function App(){
-  const {loading,user,access,error}=useSession(),location=useLocation(),context=loginContextForPath(location.pathname);
-  const store=useDoc('estabelecimentos',access?.papel==='estabelecimento'?access.entidadeId:null);
-  useEffect(()=>{if(user&&access&&context&&!store.loading&&!canUseLoginContext(context,access,store.item?.slug))logout()},[user,access,context?.tipo,context?.slug,store.loading,store.item?.slug]);
+  // Sessões distintas por papel: ADM e estabelecimento têm instâncias
+  // Firebase próprias; a área aberta decide qual sessão vale aqui, sem
+  // derrubar a outra (ex.: logado ADM e abrir login da loja/motoboy).
+  const location=useLocation(),context=loginContextForPath(location.pathname);
+  const admSession=useSession('adm'),lojaSession=useSession('estabelecimento');
+  const sessionContext=context?context.tipo:location.pathname.startsWith('/admin')?'adm':location.pathname.startsWith('/loja')?'estabelecimento':admSession.user?'adm':'estabelecimento';
+  const {user,access,error}=sessionContext==='adm'?admSession:lojaSession;
+  const loading=context||location.pathname.startsWith('/admin')||location.pathname.startsWith('/loja')?(sessionContext==='adm'?admSession.loading:lojaSession.loading):admSession.loading||lojaSession.loading;
+  const store=useDoc('estabelecimentos',access?.papel==='estabelecimento'?access.entidadeId:null,'estabelecimento');
+  useEffect(()=>{if(user&&access&&context&&!store.loading&&!canUseLoginContext(context,access,store.item?.slug))logout(context.tipo)},[user,access,context?.tipo,context?.slug,store.loading,store.item?.slug]);
   // Sair volta para a tela de login do papel (loja pelo slug dela, ADM pelo
   // portal secreto), não para a vitrine. O destino é guardado antes de
   // encerrar a sessão e consumido uma única vez já sem usuário.
-  const sair=async()=>{try{sessionStorage.setItem('tc-pos-logout',logoutPathForAccess(access,store.item?.slug))}catch{}await logout()};
+  const sair=async()=>{try{sessionStorage.setItem('tc-pos-logout',logoutPathForAccess(access,store.item?.slug))}catch{}await logout(sessionContext)};
   if(loading||(user&&access?.papel==='estabelecimento'&&access.entidadeId&&store.loading))return <main className="center"><div className="spinner"/><p>Verificando acesso…</p></main>;
   if(!user){
     if(context)return <Login contexto={context.tipo} slug={context.slug}/>;

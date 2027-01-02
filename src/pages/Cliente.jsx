@@ -1,14 +1,14 @@
 import React,{useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {signInWithEmailAndPassword} from 'firebase/auth';
-import {auth} from '../firebase';
+import {firebaseContext} from '../firebase';
 import {useSession,logout,call,useRecords,useDoc,brl,date,useAction,friendlyError} from '../services';
 import {Notice} from '../components/UI';
 import {Logo} from '../components/Logo';
 import {enablePush} from '../push';
 
 export function Cliente(){
-  const {loading,user,access}=useSession();
+  const {loading,user,access}=useSession('cliente');
   const [mode,setMode]=useState('login'),[form,setForm]=useState({nome:'',email:'',celular:'',senha:'',aceite:false}),action=useAction();
   const perfil=useDoc('clientesConta',access?.papel==='cliente'?user?.uid:null);
   const pedidos=useRecords('pedidos','clienteUid',user?.uid||'x','criadoEm',50,access?.papel==='cliente');
@@ -19,7 +19,7 @@ export function Cliente(){
     <Logo sub="Minha conta"/>
     <h1>{mode==='login'?'Entrar':'Criar conta'}</h1>
     <form className="form" onSubmit={async e=>{e.preventDefault();
-      if(mode==='login'){const r=await action.run(async()=>{try{const login=form.email.trim().toLowerCase(),email=login.includes('@')?login:'cliente'+login.replace(/\D/g,'')+'@tocouchegou.com';await signInWithEmailAndPassword(auth,email,form.senha)}catch(err){throw Error('Celular/e-mail ou senha inválidos.')}return {ok:true}},'Bem-vindo!');}
+      if(mode==='login'){const r=await action.run(async()=>{try{const login=form.email.trim().toLowerCase(),email=login.includes('@')?login:'cliente'+login.replace(/\D/g,'')+'@tocouchegou.com';await signInWithEmailAndPassword(firebaseContext('cliente').auth,email,form.senha)}catch(err){throw Error('Celular/e-mail ou senha inválidos.')}return {ok:true}},'Bem-vindo!');}
       else{const r=await action.run(()=>call('cadastrarContaCliente',{nome:form.nome,email:form.email,celular:form.celular,senha:form.senha,aceite:form.aceite}),'Conta criada! Agora faça login.');if(r?.ok)setMode('login')}}}>
       {mode==='cadastro'&&<><label>Nome completo<input required value={form.nome} onChange={e=>setForm({...form,nome:e.target.value})} autoComplete="name"/></label>
       <label>Celular (WhatsApp)<input required type="tel" value={form.celular} onChange={e=>setForm({...form,celular:e.target.value})} autoComplete="tel"/></label></>}
@@ -32,11 +32,11 @@ export function Cliente(){
     <button className="btn secondary" onClick={()=>setMode(mode==='login'?'cadastro':'login')}>{mode==='login'?'Ainda não tenho conta':'Já tenho conta'}</button>
     <p><Link to="/">← Ver restaurantes</Link></p>
   </section></main>;
-  if(!access||access.papel!=='cliente')return <main className="center"><section className="panel blocked"><h1>Conta não é de cliente</h1><p>Esta conta pertence a outro acesso da plataforma.</p><button className="btn" onClick={logout}>Sair</button></section></main>;
+  if(!access||access.papel!=='cliente')return <main className="center"><section className="panel blocked"><h1>Conta não é de cliente</h1><p>Esta conta pertence a outro acesso da plataforma.</p><button className="btn" onClick={()=>logout('cliente')}>Sair</button></section></main>;
   const favoritos=perfil.item?.favoritos||[];
   return <main className="content" style={{maxWidth:860,margin:'0 auto',padding:16}}>
     <header className="page-header"><div><h1>Olá, {perfil.item?.nome||access.nome}</h1><p>Seus pedidos, favoritos e endereço salvo.</p></div>
-    <div className="toolbar"><Link className="btn secondary" to="/">Restaurantes</Link><button className="btn secondary" onClick={logout}>Sair</button></div></header>
+    <div className="toolbar"><Link className="btn secondary" to="/">Restaurantes</Link><button className="btn secondary" onClick={()=>logout('cliente')}>Sair</button></div></header>
     <Notice message={action.message}/>
     <section className="panel"><h2>Cartões e pagamento</h2><p>Cartões ficam salvos com segurança na sua conta do Mercado Pago na hora de pagar — a plataforma nunca guarda número de cartão.</p></section>
     <section className="panel"><h2>Notificações</h2><p>Receba aviso quando o pedido mudar de status.</p>

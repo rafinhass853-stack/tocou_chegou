@@ -40,7 +40,7 @@ function PublicCustomerForm({menu}){
 
 const savedCustomer=slug=>{try{return JSON.parse(localStorage.getItem('tc-cliente-'+slug)||'null')}catch{return null}};
 function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
-  const saved=savedCustomer(menu.slug);const {user,access}=useSession();const conta=useDoc('clientesConta',access?.papel==='cliente'?user?.uid:null);
+  const saved=savedCustomer(menu.slug);const {user,access}=useSession('cliente');const conta=useDoc('clientesConta',access?.papel==='cliente'?user?.uid:null);
   const [nome,setNome]=useState(saved?.nome||''),[celular,setCelular]=useState(saved?.celular||''),[tipoEntrega,setTipoEntrega]=useState('entrega'),
     [endereco,setEndereco]=useState(saved?.endereco||{texto:'',numero:'',complemento:'',lat:null,lng:null}),
     [formaPagamento,setFormaPagamento]=useState((menu.pagamentos||[])[0]||'pix'),[troco,setTroco]=useState(''),[observacoes,setObservacoes]=useState(''),

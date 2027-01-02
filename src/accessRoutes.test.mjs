@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {loginContextForPath,canUseLoginContext,logoutPathForAccess,personNameForAccess} from './accessRoutes.js';
+import {loginContextForPath,canUseLoginContext,logoutPathForAccess,personNameForAccess,sessionContextForPath} from './accessRoutes.js';
 test('login só slug ADM e slug loja',()=>{
  assert.deepEqual(loginContextForPath('/portalsecretoadm'),{tipo:'adm'});
  assert.deepEqual(loginContextForPath('/entrar/confeitaria-da-bi'),{tipo:'estabelecimento',slug:'confeitaria-da-bi'});
@@ -30,4 +30,17 @@ test('painel ADM mostra o nome de quem está logado',()=>{
  assert.equal(personNameForAccess({papel:'adm',email:'maria.clara@tocouchegou.com'}),'Maria Clara');
  assert.equal(personNameForAccess({papel:'estabelecimento',nome:'Confeitaria da Bi'}),'Confeitaria da Bi');
  assert.equal(personNameForAccess(null,null),'Usuário');
+});
+test('cada papel tem contexto de sessão distinto',()=>{
+ assert.equal(sessionContextForPath('/portalsecretoadm'),'adm');
+ assert.equal(sessionContextForPath('/admin'),'adm');
+ assert.equal(sessionContextForPath('/admin/financeiro'),'adm');
+ assert.equal(sessionContextForPath('/entrar/confeitaria-da-bi'),'estabelecimento');
+ assert.equal(sessionContextForPath('/loja/pedidos'),'estabelecimento');
+ assert.equal(sessionContextForPath('/motoboy'),'motoboy');
+ assert.equal(sessionContextForPath('/cliente'),'cliente');
+ assert.equal(sessionContextForPath('/cardapio/confeitaria-da-bi'),'cliente');
+ assert.equal(sessionContextForPath('/'),'publico');
+ assert.equal(sessionContextForPath('/administrativo'),'publico');
+ assert.equal(sessionContextForPath('/motoboyx'),'publico');
 });

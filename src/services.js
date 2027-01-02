@@ -2,7 +2,12 @@ import {useEffect,useState} from 'react';
 import {onAuthStateChanged,signInWithEmailAndPassword,signOut,sendPasswordResetEmail} from 'firebase/auth';
 import {collection,doc,limit,onSnapshot,orderBy,query,where} from 'firebase/firestore';
 import {httpsCallable} from 'firebase/functions';
-import {auth,db,functions} from './firebase';
+import {firebaseContext} from './firebase';
+import {sessionContextForPath} from './accessRoutes';
+// Contexto de sessão do papel da rota atual (instância Firebase própria):
+// token de ADM nunca vai em chamada de motoboy/loja/cliente e vice-versa.
+const routeContext=()=>sessionContextForPath(typeof location!=='undefined'?location.pathname:'/');
+const ctx=name=>firebaseContext(name||routeContext());
 import {loginIdentifier} from './credentials';
 const firebaseMessages={'permission-denied':'Você não tem permissão para realizar esta operação.','unauthenticated':'Sua sessão expirou. Entre novamente para continuar.','failed-precondition':'A operação não pode ser concluída neste momento. Revise os dados e tente novamente.','already-exists':'Este registro já existe. Confira os dados informados.','not-found':'Registro não encontrado ou já removido.','deadline-exceeded':'A operação demorou mais que o esperado. Tente novamente.','unavailable':'Serviço temporariamente indisponível. Verifique sua conexão e tente novamente.','internal':'Falha de comunicação com o servidor. Atualize a página (Ctrl+F5) e tente novamente; se persistir, avise a administração.'};
 export function friendlyError(error,fallback='Não foi possível concluir a operação.'){
@@ -15,24 +20,25 @@ export function friendlyError(error,fallback='Não foi possível concluir a oper
 // When ADM opens a store screen, store-scoped calls carry that store id; backend only honors it for ADM.
 let admStoreId=null;export const setAdmStoreId=id=>{admStoreId=id||null};
 const storeOps=new Set(['solicitarEntrega','confirmarEntrega','salvarCardapio','despublicarCardapio','enviarFotoCardapio','excluirFotoCardapio','salvarClienteCardapio','excluirClienteCardapio','atualizarPedido','salvarEntregaPropria','cadastrarMotoboyProprio','alterarMotoboyProprio','atribuirMotoboyProprio','criarRecargaSaldo','iniciarConexaoMercadoPago','rastrearEntregaLoja','salvarCupom','excluirCupom']);
-export const call=async(name,data={})=>{try{const payload=admStoreId&&storeOps.has(name)?{...data,estabelecimentoId:admStoreId}:data;return (await httpsCallable(functions,name)(payload)).data}catch(error){throw Error(friendlyError(error))}};
-export const login=async(identifier,password)=>{
+export const call=async(name,data={})=>{try{const payload=routeContext()==='adm'&&admStoreId&&storeOps.has(name)?{...data,estabelecimentoId:admStoreId}:data;return (await httpsCallable(ctx().functions,name)(payload)).data}catch(error){throw Error(friendlyError(error))}};
+export const login=async(identifier,password,contexto)=>{
   const email=await loginIdentifier(identifier);
-  try{return await signInWithEmailAndPassword(auth,email,password)}
+  try{return await signInWithEmailAndPassword(ctx(contexto).auth,email,password)}
   catch(e){if(e.code==='auth/network-request-failed'||e.code==='auth/too-many-requests')throw Error(friendlyError(e));throw Error('Login ou senha inválidos. Confira os dados ou procure a administração.')}
 };
-export const logout=()=>signOut(auth);
-export const reset=email=>sendPasswordResetEmail(auth,email.trim().toLowerCase());
+export const logout=contexto=>signOut(ctx(contexto).auth);
+export const reset=(email,contexto)=>sendPasswordResetEmail(ctx(contexto).auth,email.trim().toLowerCase());
 export const brl=v=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format((Number(v)||0)/100);
 export const date=v=>v?.toDate?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(v.toDate()):'—';
 export const statusLabel={cotacao_pendente:'Aguardando cotação',cotada:'Cotação disponível',aguardando_motoboy:'Aguardando motoboy',aceita:'Aceita',coletada:'Coletada',em_transporte:'Em transporte',entregue:'Entregue',cancelada:'Cancelada'};
-export function useSession(){
+export function useSession(contexto){
+  const contextoSessao=contexto||routeContext();
   const [state,set]=useState({loading:true});
-  useEffect(()=>{let stop=()=>{},generation=0;const unsub=onAuthStateChanged(auth,user=>{
+  useEffect(()=>{let stop=()=>{},generation=0;const unsub=onAuthStateChanged(ctx(contextoSessao).auth,user=>{
     stop();const g=++generation;
     if(!user){set({loading:false,user:null});return}
     set({loading:true,user});
-    stop=onSnapshot(doc(db,'acessos',user.uid),async snap=>{
+    stop=onSnapshot(doc(ctx(contextoSessao).db,'acessos',user.uid),async snap=>{
       if(g!==generation)return;
       const access=snap.data()||null;
       try{
@@ -48,22 +54,24 @@ export function useSession(){
         }else set({loading:false,user,access});
       }catch(e){if(g===generation)set({loading:false,user,error:e.message})}
     },e=>{if(g===generation)set({loading:false,user,error:e.message})});
-  },e=>set({loading:false,error:e.message}));return()=>{generation++;stop();unsub()}},[]);
+  },e=>set({loading:false,error:e.message}));return()=>{generation++;stop();unsub()}},[contextoSessao]);
   return state;
 }
-export function useRecords(name,field='',value='',sort='criadoEm',size=100,enabled=true){
+export function useRecords(name,field='',value='',sort='criadoEm',size=100,enabled=true,contexto){
+  const contextoSessao=contexto||routeContext();
   const [state,set]=useState({items:[],loading:true,error:''});
   useEffect(()=>{
     if(!enabled){set({items:[],loading:false,error:''});return;}
     set({items:[],loading:true,error:''});
     const rules=[];if(field)rules.push(where(field,'==',value));if(sort)rules.push(orderBy(sort,'desc'));rules.push(limit(size));
-    return onSnapshot(query(collection(db,name),...rules),s=>set({items:s.docs.map(d=>({...d.data(),id:d.id})),loading:false,error:''}),e=>set({items:[],loading:false,error:e.message}));
-  },[name,field,value,sort,size,enabled]);
+    return onSnapshot(query(collection(ctx(contextoSessao).db,name),...rules),s=>set({items:s.docs.map(d=>({...d.data(),id:d.id})),loading:false,error:''}),e=>set({items:[],loading:false,error:e.message}));
+  },[name,field,value,sort,size,enabled,contextoSessao]);
   return state;
 }
-export function useDoc(name,id){
+export function useDoc(name,id,contexto){
+  const contextoSessao=contexto||routeContext();
   const [state,set]=useState({item:null,loading:true,error:''});
-  useEffect(()=>{set({item:null,loading:true,error:''});if(!id)return;return onSnapshot(doc(db,name,id),s=>set({item:s.exists()?{...s.data(),id:s.id}:null,loading:false,error:''}),e=>set({item:null,loading:false,error:e.message}))},[name,id]);return state;
+  useEffect(()=>{set({item:null,loading:true,error:''});if(!id)return;return onSnapshot(doc(ctx(contextoSessao).db,name,id),s=>set({item:s.exists()?{...s.data(),id:s.id}:null,loading:false,error:''}),e=>set({item:null,loading:false,error:e.message}))},[name,id,contextoSessao]);return state;
 }
 export function useAction(){
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(null);
