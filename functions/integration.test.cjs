@@ -296,7 +296,7 @@ test('cupons loja/plataforma, conta cliente e avaliação',async()=>{
   const v=await f.validarCupomPublico.run({data:{slug,codigo:'LOJA10',subtotalCentavos:2000}});
   assert.equal(v.descontoCentavos,200);
   await db.doc('config/pagamentoOnline').set({ativo:true,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398});
-  const order=await f.criarPedidoPublico.run({data:{slug,requestId:'fase-pedido-01',aceite:true,tipoEntrega:'retirada',formaPagamento:'pix',cliente:{nome:'Cliente Teste',celular:'(16) 99999-0001'},itens:[{tipo:'produto',id:'prod1234',quantidade:2}],cupomCodigo:'GERAL5'}});
+  const order=await f.criarPedidoPublico.run({data:{slug,requestId:'fase-pedido-01',aceite:true,tipoEntrega:'retirada',formaPagamento:'pix_online',cliente:{nome:'Cliente Teste',celular:'(16) 99999-0001'},itens:[{tipo:'produto',id:'prod1234',quantidade:2}],cupomCodigo:'GERAL5'}});
   assert.equal(order.descontoCentavos,500);assert.equal(order.totalCentavos,2000-500+299);
   await db.doc('pedidos/'+order.id).update({status:'entregue'});
   await f.avaliarPedidoPublico.run({data:{id:order.id,celular:'(16) 99999-0001',nota:5,notaEntrega:4,comentario:'Ótimo'}});
