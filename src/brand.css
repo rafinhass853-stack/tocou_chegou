@@ -124,3 +124,9 @@ a{color:var(--brand-dark)}
 .choice-card{display:inline-flex!important;align-items:center;gap:8px;background:#FFFCF8;border:1.5px solid #E8DDD2;border-radius:999px;padding:12px 17px;cursor:pointer;font-weight:750;min-height:50px}
 .choice-card input{accent-color:var(--brand);width:19px;height:19px;min-height:19px}
 .choice-card.selected{border-color:var(--brand);background:#FFF1E6;box-shadow:0 0 0 3px #FF4D2E1f;color:var(--brand-dark)}
+
+/* UX acessibilidade: foco visível e alvos de toque */
+:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
+button,.btn,.catalog-button{min-height:44px}
+.moto-tabs button{min-height:56px;font-size:1rem}
+@media (max-width:640px){.table-wrap{overflow-x:auto}.metrics{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}}

@@ -21,7 +21,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
   const logWebhook=async(gateway,tipo,gatewayId,pedidoId,resultado,estabelecimentoId)=>{try{await db.collection('webhookEventos').add({gateway,tipo:String(tipo||'').slice(0,60),gatewayId:String(gatewayId||'').slice(0,120),pedidoId:pedidoId||'',estabelecimentoId:estabelecimentoId||'',resultado,criadoEm:now()})}catch(_){}};
   const readGateway=async()=>{const s=await ref('config','pagamentoOnline').get();return {...B.defaultGateway,...(s.exists?s.data():{})}};
   const salvarPagamentoOnline=admin(async(a,d)=>{
-    const g={ativo:d.ativo===true,gateway:d.gateway==='asaas'?'asaas':'mercadopago',pixBps:d.pixBps??99,debitoBps:d.debitoBps??199,pixFixoCentavos:d.pixFixoCentavos??215,cartaoBps:d.cartaoBps??398,cartaoFixoCentavos:d.cartaoFixoCentavos??0,repassarTaxaGateway:d.repassarTaxaGateway!==false,carteiraPlataforma:D.clean(d.carteiraPlataforma,100)};
+    const g={ativo:d.ativo===true,gateway:'mercadopago',pixBps:d.pixBps??99,debitoBps:d.debitoBps??199,pixFixoCentavos:d.pixFixoCentavos??215,cartaoBps:d.cartaoBps??398,cartaoFixoCentavos:d.cartaoFixoCentavos??0,repassarTaxaGateway:d.repassarTaxaGateway!==false,carteiraPlataforma:D.clean(d.carteiraPlataforma,100)};
     need(B.gatewayValid(g),'Configuração de pagamento inválida.');
     if(g.ativo&&g.gateway==='asaas')need(g.carteiraPlataforma,'Informe a carteira (walletId) da plataforma no Asaas para ativar.');
     await db.runTransaction(async tx=>{tx.set(ref('config','pagamentoOnline'),{...g,atualizadoEm:now()});audit(tx,a.uid,g.ativo?'ativar_pagamento_online':'salvar_pagamento_online','pagamentoOnline')});
@@ -95,7 +95,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     need(p.pagamentoOnline?.status!=='pago','Este pedido já foi pago.','failed-precondition');
     const store=(await ref('estabelecimentos',p.estabelecimentoId).get()).data();
     need(store?.ativo===true&&store?.pausadaCobranca!==true,'Restaurante indisponível.','failed-precondition');
-    if(g.gateway==='asaas')need(store?.asaasWalletId,'Loja ainda sem carteira de pagamento online.','failed-precondition');else need(store?.mpConectado===true,'Loja ainda não conectou o Mercado Pago.','failed-precondition');
+    need(g.gateway==='mercadopago','Pagamento online é somente pelo Mercado Pago. Ative o Mercado Pago em Configurações.','failed-precondition');need(store?.mpConectado===true,'Loja ainda não conectou o Mercado Pago.','failed-precondition');
     const fin=(await ref('pedidosFinanceiro',pRef.id).get()).data()||{};
     const taxaPlataforma=B.platformFeeCents(p.taxaPedidoCentavos||299,fin.taxaEntregaPlataformaCentavos||0);
     const parteLoja=p.totalCentavos-taxaPlataforma; // produtos + líquido motoboy

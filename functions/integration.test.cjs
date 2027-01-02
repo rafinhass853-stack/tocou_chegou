@@ -148,7 +148,7 @@ test('cardápio grátis: restaurante publica sem plano, clientes isolados e sald
   await db.doc('acessos/'+storeUid).set({papel:'estabelecimento',ativo:true,entidadeId:storeId});
   await db.doc('acessos/'+otherUid).set({papel:'estabelecimento',ativo:true,entidadeId:otherId});
   for(const id of [storeId,otherId])await db.doc('estabelecimentos/'+id).set({nome:'Restaurante teste',ativo:true,producaoAtiva:true,saldoCentavos:5000,financeiroRevisado:true,mpConectado:true,endereco:'Rua fictícia, 1',cidade:'Teste/SP'});
-  const menu={nome:'Restaurante teste',slug:key,descricao:'Almoço',cor:'#B64324',contato:'16999999999',cadastroClientes:true,pagamentos:['pix','dinheiro'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,ativo:true}],combos:[],promocoes:[]};
+  const menu={nome:'Restaurante teste',slug:key,descricao:'Almoço',cor:'#B64324',contato:'16999999999',cadastroClientes:true,pagamentos:['pix_online','debito_online','cartao_online'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,ativo:true}],combos:[],promocoes:[]};
   assert.equal((await db.doc('estabelecimentos/'+storeId).get()).data().saldoCentavos,5000);
   const upload=await f.enviarFotoCardapio.run(sr({mime:'image/jpeg',base64:'/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDAooorxz1D/9k='}));
   assert.ok(upload.url);const imageResponse=await fetch(upload.url);assert.equal(imageResponse.status,200);assert.equal(imageResponse.headers.get('content-type'),'image/jpeg');
@@ -188,13 +188,14 @@ test('cardápio grátis: restaurante publica sem plano, clientes isolados e sald
 test('pedido público: carrinho, cliente salvo, taxa 2,99 e aceite da loja',async()=>{
   const key='pedido-'+Date.now(),storeId=key+'-store',storeUid=key+'-user';
   await db.doc('acessos/'+storeUid).set({papel:'estabelecimento',ativo:true,entidadeId:storeId});
-  await db.doc('estabelecimentos/'+storeId).set({nome:'Loja pedido',ativo:true,producaoAtiva:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:5000,financeiroRevisado:true});
-  await db.doc('cardapiosPublicos/'+key).set({nome:'Loja pedido',slug:key,estabelecimentoId:storeId,publicado:true,pagamentos:['pix','dinheiro'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
-  const data={slug:key,requestId:'pedido-req-001',itens:[{tipo:'produto',id:'produto-001',quantidade:2}],tipoEntrega:'retirada',cliente:{nome:'Cliente Completo',celular:'(16) 98888-7777'},formaPagamento:'pix',aceite:true};
+  await db.doc('estabelecimentos/'+storeId).set({nome:'Loja pedido',ativo:true,producaoAtiva:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:5000,financeiroRevisado:true,mpConectado:true});
+  await db.doc('cardapiosPublicos/'+key).set({nome:'Loja pedido',slug:key,estabelecimentoId:storeId,publicado:true,pagamentos:['pix_online','debito_online','cartao_online'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
+  await db.doc('config/pagamentoOnline').set({ativo:true,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398});
+  const data={slug:key,requestId:'pedido-req-001',itens:[{tipo:'produto',id:'produto-001',quantidade:2}],tipoEntrega:'retirada',cliente:{nome:'Cliente Completo',celular:'(16) 98888-7777'},formaPagamento:'pix_online',aceite:true};
   const out=await f.criarPedidoPublico.run({data,rawRequest:{ip:'127.0.0.10'}});
   assert.equal(out.totalCentavos,4000+299);
   const again=await f.criarPedidoPublico.run({data,rawRequest:{ip:'127.0.0.10'}});assert.equal(again.id,out.id);
-  const p=(await db.doc('pedidos/'+out.id).get()).data();assert.equal(p.status,'novo');assert.equal(p.pagamentoDiretoRestaurante,true);
+  const p=(await db.doc('pedidos/'+out.id).get()).data();assert.equal(p.status,'novo');assert.equal(p.pagamentoDiretoRestaurante,false);await assert.rejects(f.criarPedidoPublico.run({data:{...data,requestId:'pedido-direto',formaPagamento:'dinheiro'},rawRequest:{ip:'127.0.0.10'}}),/Mercado Pago/);await db.doc('pedidos/'+out.id).update({pagamentoOnline:{status:'pago'}});
   const fin=(await db.doc('pedidosFinanceiro/'+out.id).get()).data();assert.equal(fin.taxaPedidoCentavos,299);
   const clientes=await db.collection('clientesCardapio').where('estabelecimentoId','==',storeId).get();assert.equal(clientes.size,1);assert.equal(clientes.docs[0].data().nome,'Cliente Completo');
   await assert.rejects(f.criarPedidoPublico.run({data:{...data,requestId:'pedido-req-002',formaPagamento:'credito'},rawRequest:{ip:'127.0.0.10'}}),/pagamento/i);
@@ -221,9 +222,10 @@ test('adversário: outra loja, pedidoId falso, preço adulterado e consulta alhe
   await db.doc('acessos/'+storeUid).set({papel:'estabelecimento',ativo:true,entidadeId:storeId});
   await db.doc('acessos/'+otherUid).set({papel:'estabelecimento',ativo:true,entidadeId:otherId});
   for(const id of [storeId,otherId])await db.doc('estabelecimentos/'+id).set({nome:'Loja adv',ativo:true,producaoAtiva:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:9000,financeiroRevisado:true,mpConectado:true});
-  await db.doc('cardapiosPublicos/'+key).set({nome:'Loja adv',slug:key,estabelecimentoId:storeId,publicado:true,pagamentos:['pix'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
+  await db.doc('cardapiosPublicos/'+key).set({nome:'Loja adv',slug:key,estabelecimentoId:storeId,publicado:true,pagamentos:['pix_online','debito_online','cartao_online'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
   // Cliente tenta adulterar preço pelo F12: servidor recalcula pelo cardápio.
-  const data={slug:key,requestId:'adv-req-0001',itens:[{tipo:'produto',id:'produto-001',quantidade:1,precoCentavos:1}],tipoEntrega:'retirada',cliente:{nome:'Cliente Completo',celular:'(16) 97777-6666'},formaPagamento:'pix',aceite:true,totalCentavos:1};
+  await db.doc('config/pagamentoOnline').set({ativo:true,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398});
+  const data={slug:key,requestId:'adv-req-0001',itens:[{tipo:'produto',id:'produto-001',quantidade:1,precoCentavos:1}],tipoEntrega:'retirada',cliente:{nome:'Cliente Completo',celular:'(16) 97777-6666'},formaPagamento:'pix_online',aceite:true,totalCentavos:1};
   const out=await f.criarPedidoPublico.run({data,rawRequest:{ip:'127.0.0.11'}});
   assert.equal(out.totalCentavos,2000+299);
   // Reuso do requestId por outro celular não vaza o pedido.
@@ -244,10 +246,12 @@ test('adversário: outra loja, pedidoId falso, preço adulterado e consulta alhe
 test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1',async()=>{
   const key='prop-'+Date.now(),storeId=key+'-store',storeUid=key+'-user';
   await db.doc('acessos/'+storeUid).set({papel:'estabelecimento',ativo:true,entidadeId:storeId});
-  await db.doc('estabelecimentos/'+storeId).set({nome:'Loja própria',ativo:true,producaoAtiva:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:0,financeiroRevisado:true,entregaPropria:{ativa:true,taxaCentavos:500}});
-  await db.doc('cardapiosPublicos/'+key).set({nome:'Loja própria',slug:key,estabelecimentoId:storeId,publicado:true,pagamentos:['pix'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
-  const out=await f.criarPedidoPublico.run({data:{slug:key,requestId:'prop-req-0001',itens:[{tipo:'produto',id:'produto-001',quantidade:1}],tipoEntrega:'entrega',endereco:{texto:'Rua Bairro Teste',numero:'10'},cliente:{nome:'Cliente Completo',celular:'(16) 98888-1111'},formaPagamento:'pix',aceite:true},rawRequest:{ip:'127.0.0.20'}});
+  await db.doc('estabelecimentos/'+storeId).set({nome:'Loja própria',ativo:true,producaoAtiva:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:0,financeiroRevisado:true,entregaPropria:{ativa:true,taxaCentavos:500},mpConectado:true});
+  await db.doc('cardapiosPublicos/'+key).set({nome:'Loja própria',slug:key,estabelecimentoId:storeId,publicado:true,pagamentos:['pix_online','debito_online','cartao_online'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
+  await db.doc('config/pagamentoOnline').set({ativo:true,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398});
+  const out=await f.criarPedidoPublico.run({data:{slug:key,requestId:'prop-req-0001',itens:[{tipo:'produto',id:'produto-001',quantidade:1}],tipoEntrega:'entrega',endereco:{texto:'Rua Bairro Teste',numero:'10'},cliente:{nome:'Cliente Completo',celular:'(16) 98888-1111'},formaPagamento:'pix_online',aceite:true},rawRequest:{ip:'127.0.0.20'}});
   assert.equal(out.taxaEntregaCentavos,600);assert.equal(out.totalCentavos,2000+600+299);
+  await db.doc('pedidos/'+out.id).update({pagamentoOnline:{status:'pago'}});
   await f.atualizarPedido.run(req(storeUid,{id:out.id,status:'aceito'}));
   assert.equal((await db.doc('cobrancasPlataforma/pedido_'+out.id).get()).data().totalCentavos,299+100);
   const cad=await f.cadastrarMotoboyProprio.run(req(storeUid,{nome:'Motoboy da Loja',celular:'(16) 98888-2222',cpf:'390.533.447-05',placa:'abc-1d23',senha:'senha-forte-123'}));
@@ -282,15 +286,16 @@ test('cupons loja/plataforma, conta cliente e avaliação',async()=>{
   const set=(c,i,d)=>db.collection(c).doc(i).set(d);
   await set('acessos',shopUid,{papel:'estabelecimento',ativo:true,entidadeId:store});
   await set('acessos',adminUid,{papel:'adm',ativo:true});
-  await set('estabelecimentos',store,{nome:'Loja Fase',endereco:'Rua Teste, 1',cidade:'São Carlos/SP',ativo:true,producaoAtiva:true,slug:'loja-fase-'+prefix.slice(-6)});
+  await set('estabelecimentos',store,{nome:'Loja Fase',endereco:'Rua Teste, 1',cidade:'São Carlos/SP',ativo:true,producaoAtiva:true,slug:'loja-fase-'+prefix.slice(-6),mpConectado:true});
   const slug='loja-fase-'+prefix.slice(-6);
-  await set('cardapiosPublicos',slug,{publicado:true,vitrine:true,estabelecimentoId:store,nome:'Loja Fase',slug,pagamentos:['pix'],produtos:[{id:'prod1234',nome:'Bolo',categoria:'Doces',precoCentavos:1000}],combos:[],promocoes:[]});
+  await set('cardapiosPublicos',slug,{publicado:true,vitrine:true,estabelecimentoId:store,nome:'Loja Fase',slug,pagamentos:['pix_online','debito_online','cartao_online'],produtos:[{id:'prod1234',nome:'Bolo',categoria:'Doces',precoCentavos:1000}],combos:[],promocoes:[]});
   // loja não cria cupom plataforma; cria o dela. ADM cria plataforma.
   await assert.rejects(f.salvarCupom.run(req(shopUid,{cupom:{codigo:'GERAL10',escopo:'plataforma',tipo:'percentual',valor:10}})),/própria loja/);
   await f.salvarCupom.run(req(shopUid,{cupom:{codigo:'LOJA10',escopo:'loja',tipo:'percentual',valor:10,limiteUso:1}}));
   await f.salvarCupom.run(req(adminUid,{cupom:{codigo:'GERAL5',escopo:'plataforma',tipo:'fixo',valorCentavos:500}},true));
   const v=await f.validarCupomPublico.run({data:{slug,codigo:'LOJA10',subtotalCentavos:2000}});
   assert.equal(v.descontoCentavos,200);
+  await db.doc('config/pagamentoOnline').set({ativo:true,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398});
   const order=await f.criarPedidoPublico.run({data:{slug,requestId:'fase-pedido-01',aceite:true,tipoEntrega:'retirada',formaPagamento:'pix',cliente:{nome:'Cliente Teste',celular:'(16) 99999-0001'},itens:[{tipo:'produto',id:'prod1234',quantidade:2}],cupomCodigo:'GERAL5'}});
   assert.equal(order.descontoCentavos,500);assert.equal(order.totalCentavos,2000-500+299);
   await db.doc('pedidos/'+order.id).update({status:'entregue'});
@@ -316,10 +321,11 @@ test('produção: loja sem producaoAtiva não recebe pedido; ADM ativa e inativa
   const key='prod-'+Date.now(),storeId=key+'-store',adminUid=key+'-admin';
   await db.doc('acessos/'+adminUid).set({papel:'adm',ativo:true});
   // Loja legada da vitrine: sem o campo producaoAtiva = inativa.
-  await db.doc('estabelecimentos/'+storeId).set({nome:'Loja vitrine',ativo:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:5000,financeiroRevisado:true});
+  await db.doc('estabelecimentos/'+storeId).set({nome:'Loja vitrine',ativo:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:5000,financeiroRevisado:true,mpConectado:true});
   await db.doc('cardapios/'+storeId).set({slugReservado:key,publicado:true});
-  await db.doc('cardapiosPublicos/'+key).set({nome:'Loja vitrine',slug:key,estabelecimentoId:storeId,publicado:true,vitrine:true,pagamentos:['pix'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
-  const data={slug:key,requestId:'prod-req-0001',itens:[{tipo:'produto',id:'produto-001',quantidade:1}],tipoEntrega:'retirada',cliente:{nome:'Cliente Completo',celular:'(16) 98888-3333'},formaPagamento:'pix',aceite:true};
+  await db.doc('cardapiosPublicos/'+key).set({nome:'Loja vitrine',slug:key,estabelecimentoId:storeId,publicado:true,vitrine:true,pagamentos:['pix_online','debito_online','cartao_online'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
+  await db.doc('config/pagamentoOnline').set({ativo:true,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398});
+  const data={slug:key,requestId:'prod-req-0001',itens:[{tipo:'produto',id:'produto-001',quantidade:1}],tipoEntrega:'retirada',cliente:{nome:'Cliente Completo',celular:'(16) 98888-3333'},formaPagamento:'pix_online',aceite:true};
   await assert.rejects(f.criarPedidoPublico.run({data,rawRequest:{ip:'127.0.0.30'}}),/ativação/i);
   await assert.rejects(f.cotarPedidoPublico.run({data:{slug:key,tipoEntrega:'retirada'},rawRequest:{ip:'127.0.0.30'}}),/ativação/i);
   assert.equal((await db.collection('pedidos').where('estabelecimentoId','==',storeId).get()).size,0);

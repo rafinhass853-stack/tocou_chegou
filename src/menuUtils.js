@@ -1,3 +1,5 @@
+export const onlinePaymentMethods=['pix_online','debito_online','cartao_online'];
+export const isOnlinePayment=m=>onlinePaymentMethods.includes(m);
 export const paymentLabels={pix:'Pix direto ao restaurante (sem QR da plataforma)',dinheiro:'Dinheiro na entrega/retirada',credito:'Cartão de crédito na entrega',debito:'Cartão de débito na entrega',vale_refeicao:'Vale-refeição',vale_alimentacao:'Vale-alimentação',pix_online:'Pix online Mercado Pago (QR Code)',debito_online:'Débito online Mercado Pago',cartao_online:'Crédito online Mercado Pago'};
 export const weekdays=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
 export const planActive=(plan,ms=Date.now())=>plan?.ativo===true&&plan.venceEm?.toMillis?.()>ms;

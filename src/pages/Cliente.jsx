@@ -85,7 +85,7 @@ export function Cliente(){
       <button className="btn" disabled={action.busy} onClick={()=>action.run(async()=>{const r=await enablePush();if(!r.ok)throw Error(r.mensagem);return r})}>Ativar notificações neste aparelho</button></section>
     <section className="panel"><h2>Meus pedidos</h2>
       {!pedidos.items.length?<p>Nenhum pedido ainda nesta conta. Peça pelo cardápio de um restaurante logado aqui.</p>:
-      <ul className="cart-list">{pedidos.items.map(p=><li key={p.id}><span><strong>{p.estabelecimentoNome}</strong> · #{p.id.slice(-8)} · {date(p.criadoEm)}<br/><small>{p.status} · {brl(p.totalCentavos)}{p.descontoCentavos?' · desconto '+brl(p.descontoCentavos):''}</small></span>
+      <ul className="cart-list">{pedidos.items.map(p=><li key={p.id}><span><strong>{p.estabelecimentoNome}</strong> · #{p.id.slice(-8)} · {date(p.criadoEm)}<br/><small>{{novo:'Pedido recebido',aceito:'Aceito pela loja',preparando:'Em preparo',pronto:'Pronto',saiu_para_entrega:'Saiu para entrega',entregue:'Entregue',recusado:'Recusado',cancelado:'Cancelado'}[p.status]||p.status}{p.pagamentoOnline?.status==='pago'?' · pagamento confirmado':['pix_online','debito_online','cartao_online'].includes(p.formaPagamento)?' · aguardando pagamento':''} · {brl(p.totalCentavos)}{p.descontoCentavos?' · desconto '+brl(p.descontoCentavos):''}</small></span>
       <Link className="btn secondary" to={'/cardapio/'+p.slug}>Pedir de novo</Link></li>)}</ul>}</section>
     <section className="panel"><h2>Favoritos</h2>
       {!favoritos.length?<p>Nenhum favorito salvo.</p>:<ul className="cart-list">{favoritos.map(s=><li key={s}><span>{s}</span><span className="toolbar"><Link className="btn secondary" to={'/cardapio/'+s}>Abrir</Link>
