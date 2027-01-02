@@ -365,30 +365,11 @@ exports.salvarTarifas=admin(async(a,d)=>{
   const r=Object.fromEntries(Object.keys(D.defaultRates).map(k=>[k,d[k]]));need(D.ratesValid(r),'Tarifas inválidas.');
   await db.runTransaction(async tx=>{tx.set(ref('config','tarifasV2'),{...r,atualizadoEm:now()});audit(tx,a.uid,'alterar_tarifas','tarifasV2')});return {ok:true};
 });
-exports.creditar=admin(async(a,d)=>{
-  const eRef=ref('estabelecimentos',id(d.id)),lRef=ref('lancamentos','credito_'+id(d.requestId)),amount=d.centavos,reason=D.clean(d.motivo,250);
-  need(D.safeMoney(amount)&&amount>0&&reason.length>=5,'Informe valor positivo e justificativa.');
-  return db.runTransaction(async tx=>{
-    const l=await tx.get(lRef),e=(await tx.get(eRef)).data();need(e,'Estabelecimento não encontrado.','not-found');
-    if(l.exists){need(l.data().estabelecimentoId===eRef.id&&l.data().valorCentavos===amount,'Identificador de operação já usado.','already-exists');return {ok:true}}
-    const saldo=e.financeiroRevisado===true?e.saldoCentavos:0;
-    need(e.financeiroRevisado===true||d.conciliar===true,'Confirme a conciliação do saldo legado.','failed-precondition');
-    need(D.safeMoney(saldo)&&D.safeMoney(saldo+amount),'Saldo inválido.');
-    tx.update(eRef,{saldoCentavos:saldo+amount,financeiroRevisado:true,atualizadoEm:now()});
-    tx.create(lRef,{tipo:'credito',estabelecimentoId:eRef.id,valorCentavos:amount,motivo:reason,criadoEm:now(),autorUid:a.uid});
-    audit(tx,a.uid,'creditar',lRef.id);return {ok:true};
-  });
-});
-exports.conciliarZero=admin(async(a,d)=>{
-  const eRef=ref('estabelecimentos',id(d.id)),motivo=D.clean(d.motivo,250);
-  need(motivo.length>=5,'Informe a justificativa da conciliação.');
-  return db.runTransaction(async tx=>{
-    const e=(await tx.get(eRef)).data();need(e&&e.financeiroRevisado!==true,'Saldo já conciliado ou cadastro inexistente.','failed-precondition');
-    tx.update(eRef,{saldoCentavos:0,financeiroRevisado:true,atualizadoEm:now()});
-    tx.create(ref('lancamentos','conciliacao_'+eRef.id),{tipo:'conciliacao',estabelecimentoId:eRef.id,valorCentavos:0,motivo,autorUid:a.uid,criadoEm:now()});
-    audit(tx,a.uid,'conciliar_zero',eRef.id);return {ok:true};
-  });
-});
+// Crédito manual/recarga de saldo removidos: tudo pelo Mercado Pago.
+// Endpoints mantidos como stub p/ deploy não-interativo não travar ao
+// excluir função; histórico e saldo legado permanecem intactos/legíveis.
+exports.creditar=admin(async()=>{need(false,'Crédito manual removido. Use o Mercado Pago da loja.','failed-precondition')});
+exports.conciliarZero=admin(async()=>{need(false,'Conciliação de saldo removida. O saldo antigo permanece somente como histórico.','failed-precondition')});
 async function routeMeters(origin,stops){
   const key=process.env.ROUTES_API_KEY;
   if(!key)return null; // Human quote remains possible when server key is not configured.

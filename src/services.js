@@ -23,7 +23,7 @@ export function friendlyError(error,fallback='Não foi possível concluir a oper
 }
 // When ADM opens a store screen, store-scoped calls carry that store id; backend only honors it for ADM.
 let admStoreId=null;export const setAdmStoreId=id=>{admStoreId=id||null};
-const storeOps=new Set(['solicitarEntrega','confirmarEntrega','salvarCardapio','despublicarCardapio','enviarFotoCardapio','excluirFotoCardapio','salvarClienteCardapio','excluirClienteCardapio','atualizarPedido','salvarEntregaPropria','cadastrarMotoboyProprio','alterarMotoboyProprio','atribuirMotoboyProprio','criarRecargaSaldo','iniciarConexaoMercadoPago','verificarConexaoMercadoPago','desconectarMercadoPago','rastrearEntregaLoja','salvarCupom','excluirCupom']);
+const storeOps=new Set(['solicitarEntrega','confirmarEntrega','salvarCardapio','despublicarCardapio','enviarFotoCardapio','excluirFotoCardapio','salvarClienteCardapio','excluirClienteCardapio','atualizarPedido','salvarEntregaPropria','cadastrarMotoboyProprio','alterarMotoboyProprio','atribuirMotoboyProprio','iniciarConexaoMercadoPago','verificarConexaoMercadoPago','desconectarMercadoPago','rastrearEntregaLoja','salvarCupom','excluirCupom']);
 export const call=async(name,data={})=>{try{const payload=routeContext()==='adm'&&admStoreId&&storeOps.has(name)?{...data,estabelecimentoId:admStoreId}:data;return (await httpsCallable(ctx().functions,name)(payload)).data}catch(error){throw Error(friendlyError(error))}};
 export const login=async(identifier,password,contexto)=>{
   if(contexto==='motoboy'){

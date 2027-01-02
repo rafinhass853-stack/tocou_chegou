@@ -428,39 +428,10 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     return {ok:true};
   });
 
-  // Recarga de saldo legada via Mercado Pago (conta da plataforma, sem
-  // split): Checkout Pro Preferences; webhook payment credita idempotente.
-  // Orders de recarga antiga continua só no webhook histórico.
-  const criarRecargaSaldo=op(['estabelecimento','adm'],async(a,d)=>{
-    const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId;
-    need(B.recargaValida(d.valorCentavos,d.metodo),'Informe valor entre R$ 10 e R$ 5.000 e método Pix, débito ou crédito.');
-    need(D.validId(d.requestId),'Identificador da recarga inválido.');
-    const g=await readGateway();
-    need(g.ativo===true&&g.gateway==='mercadopago','Pagamento online desligado. Ative o Mercado Pago em Configurações.','failed-precondition');
-    need(mpAccessToken.value(),'Mercado Pago sem credencial da plataforma configurada.','failed-precondition');
-    const store=(await ref('estabelecimentos',storeId).get()).data();
-    need(store?.ativo===true,'Restaurante indisponível.','permission-denied');
-    const {totalCentavos,taxaGatewayCentavos}=B.grossUp(d.valorCentavos,d.metodo,g);
-    const recRef=ref('recargasSaldo',storeId+'_'+d.requestId);
-    const claim=await db.runTransaction(async tx=>{
-      const existing=(await tx.get(recRef)).data();
-      if(existing?.status==='pago')return {pago:true};
-      if(existing?.invoiceUrl&&existing.status==='pendente')return {existing};
-      if(existing?.status==='criando'&&(existing.criadoEm?.toMillis?.()||0)>Date.now()-600000)need(false,'Recarga em criação. Aguarde alguns segundos.','aborted');
-      tx.set(recRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome||'',valorCentavos:d.valorCentavos,metodo:d.metodo,gateway:'mercadopago',totalCentavos,taxaGatewayCentavos,status:'criando',criadoEm:now(),atualizadoEm:now()});
-      return {};
-    });
-    if(claim.pago)return {ok:true,status:'pago'};
-    if(claim.existing)return {ok:true,invoiceUrl:claim.existing.invoiceUrl,totalCentavos:claim.existing.totalCentavos,taxaGatewayCentavos:claim.existing.taxaGatewayCentavos,valorCentavos:claim.existing.valorCentavos};
-    try{
-      const email=D.emailValid(store.email||'')?store.email:'loja'+storeId.slice(-8)+'@tocouchegou.com';
-      const pref=await mp('/checkout/preferences',B.mpPreferenceBody({pedidoId:recRef.id,totalCentavos,metodo:d.metodo,email,titulo:'Recarga de saldo Tocou, Chegou',descricao:'Recarga de saldo Tocou, Chegou',notificationUrl:MP_WEBHOOK_URL+'?recargaId='+encodeURIComponent(recRef.id),expiraEmIso:isoMp(Date.now()+24*3600000)}),null,recRef.id);
-      need(pref.id&&pref.init_point,'Mercado Pago não gerou o checkout.','failed-precondition');
-      await recRef.update({api:'checkout_pro',gatewayId:String(pref.id),invoiceUrl:pref.init_point,status:'pendente',atualizadoEm:now()});
-      audit2(a.uid,'criar_recarga_saldo',recRef.id);
-      return {ok:true,invoiceUrl:pref.init_point,totalCentavos,taxaGatewayCentavos,valorCentavos:d.valorCentavos};
-    }catch(ex){await recRef.set({status:'erro',atualizadoEm:now()},{merge:true}).catch(()=>{});throw ex}
-  });
+  // Nova recarga de saldo removida: tudo pelo Mercado Pago da loja.
+  // Stub mantém o endpoint p/ deploy não-interativo; webhook histórico
+  // continua confirmando recarga antiga já paga, sem criar cobrança nova.
+  const criarRecargaSaldo=op(['estabelecimento','adm'],async()=>{need(false,'Recarga de saldo removida. Use o Mercado Pago da loja.','failed-precondition')});
   const audit2=(uid,action,target)=>db.collection('auditoria').add({uid,acao:action,alvo:target,criadoEm:now()}).catch(()=>{});
   // Repasse Pix ao motoboy via Payouts MP. Produção exige liberação comercial
   // e assinatura do corpo (X-signature) do MP: sem MP_PAYOUTS_ATIVO=1 o
