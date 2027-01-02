@@ -177,9 +177,9 @@ test('cardápio grátis: restaurante publica sem plano, clientes isolados e sald
   await f.excluirFotoCardapio.run(sr({id:upload.id}));
   await f.despublicarCardapio.run(sr({}));
   assert.equal((await db.doc('cardapiosPublicos/'+key).get()).data().publicado,false);
-  await db.doc('estabelecimentos/'+storeId).update({saldoCentavos:0});
-  await assert.rejects(f.solicitarEntrega.run(sr({requestId:'no-saldo-001',destinos:['Rua fictícia, 2']})),/saldo/i);
-  await db.doc('estabelecimentos/'+storeId).update({saldoCentavos:5000,mpConectado:true});
+  await db.doc('estabelecimentos/'+storeId).update({saldoCentavos:0,mpConectado:false});
+  await assert.rejects(f.solicitarEntrega.run(sr({requestId:'no-saldo-001',destinos:['Rua fictícia, 2']})),/Mercado Pago/i);
+  await db.doc('estabelecimentos/'+storeId).update({saldoCentavos:0,mpConectado:true});
   const out=await f.solicitarEntrega.run(sr({requestId:'multi-item-001',destinos:['Rua fictícia, 2','Rua fictícia, 3'],volumesPorDestino:[{quantidade:2,descricao:'Duas refeições'},{quantidade:3,descricao:'Três refeições'}]}));
   const order=(await db.doc('entregas/'+out.id).get()).data();assert.equal(order.totalVolumes,5);
   await f.cotarManual.run(ar({id:out.id,distanciaMetros:2000}));await f.confirmarEntrega.run(sr({id:out.id}));
