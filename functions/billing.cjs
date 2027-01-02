@@ -215,7 +215,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       await ref('estabelecimentos',storeId).update({mpConectado:false,atualizadoEm:now()});
       return {ok:false,valida:false,mensagem:'O Mercado Pago não reconheceu mais esta conexão. Reconecte conferindo a conta da loja.'};
     }
-    await ref('estabelecimentos',storeId).update({mpConectado:true,mpUserId:conta.userId,mpConta:conta,atualizadoEm:now()});
+    await ref('estabelecimentos',storeId).update({mpConectado:true,mpUserId:conta.userId,mpConta:conta,mpVerificadoEm:now(),atualizadoEm:now()});
     return {ok:true,valida:true,conta};
   });
   const desconectarMercadoPago=op(['adm','estabelecimento'],async(a,d)=>{
@@ -233,6 +233,16 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       const dataId=String(req.body?.data?.id||req.query['data.id']||'');
       if(secret){const parts=Object.fromEntries(sig.split(',').map(x=>x.trim().split('=')));const manifest='id:'+dataId+';request-id:'+reqId+';ts:'+(parts.ts||'')+';';const expected=createHmac('sha256',secret).update(manifest).digest('hex');if(!parts.v1||parts.v1.length!==expected.length||!timingSafeEqual(Buffer.from(parts.v1),Buffer.from(expected)))return res.status(401).json({erro:'nao autorizado'})}
       const tipo=String(req.body?.type||''),acao=String(req.body?.action||'');
+      if(tipo==='mp-connect'||acao.startsWith('application.')){
+        const mpUserId=String(req.body?.user_id||dataId||'');
+        let lojaId='';
+        if(mpUserId){const snap=await db.collection('estabelecimentos').where('mpUserId','==',mpUserId).limit(1).get();if(!snap.empty){lojaId=snap.docs[0].id;
+          if(acao==='application.deauthorized'){await db.runTransaction(async tx=>{tx.delete(ref('pagamentosCredenciaisLoja',lojaId));tx.update(ref('estabelecimentos',lojaId),{mpConectado:false,mpUserId:'',mpConta:null,mpConectadoEm:null,atualizadoEm:now()})});}
+          else await ref('estabelecimentos',lojaId).update({mpVinculoWebhookEm:now(),atualizadoEm:now()});
+        }}
+        await logWebhook('mercadopago','mp-connect:'+(acao||tipo),mpUserId,'',acao==='application.deauthorized'?'desvinculado':'vinculado',lojaId);
+        return res.json({ok:true});
+      }
       if(!dataId||!(tipo==='order'||acao.startsWith('order')||tipo==='payment'||acao.startsWith('payment')))return res.json({ok:true,ignorado:true});
       let pedidoId,totalEsperado=null;
       if(tipo==='order'||acao.startsWith('order')){
