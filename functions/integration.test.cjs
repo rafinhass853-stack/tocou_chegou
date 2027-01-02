@@ -198,7 +198,7 @@ test('pedido público: carrinho, cliente salvo, taxa 2,99 e aceite da loja',asyn
   const p=(await db.doc('pedidos/'+out.id).get()).data();assert.equal(p.status,'novo');assert.equal(p.pagamentoDiretoRestaurante,false);await assert.rejects(f.criarPedidoPublico.run({data:{...data,requestId:'pedido-direto',formaPagamento:'dinheiro'},rawRequest:{ip:'127.0.0.10'}}),/Mercado Pago/);await db.doc('pedidos/'+out.id).update({pagamentoOnline:{status:'pago'}});
   const fin=(await db.doc('pedidosFinanceiro/'+out.id).get()).data();assert.equal(fin.taxaPedidoCentavos,299);
   const clientes=await db.collection('clientesCardapio').where('estabelecimentoId','==',storeId).get();assert.equal(clientes.size,1);assert.equal(clientes.docs[0].data().nome,'Cliente Completo');
-  await assert.rejects(f.criarPedidoPublico.run({data:{...data,requestId:'pedido-req-002',formaPagamento:'credito'},rawRequest:{ip:'127.0.0.10'}}),/pagamento/i);
+  await assert.rejects(f.criarPedidoPublico.run({data:{...data,requestId:'pedido-req-002',formaPagamento:'credito'},rawRequest:{ip:'127.0.0.10'}}),/Mercado Pago/);
   const status=await f.consultarPedidoPublico.run({data:{slug:key,id:out.id,celular:'16988887777'}});assert.equal(status.status,'novo');
   await f.atualizarPedido.run(req(storeUid,{id:out.id,status:'aceito'}));
   assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'aceito');
