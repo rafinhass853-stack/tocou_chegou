@@ -498,7 +498,7 @@ exports.cancelarEntrega=op(['adm','estabelecimento'],async(a,d)=>{
   return db.runTransaction(async tx=>{
     const r=(await tx.get(rRef)).data();need(r&&(a.papel==='adm'||r.estabelecimentoId===a.entidadeId),'Entrega não autorizada.','permission-denied');
     if(r.status==='cancelada')return {ok:true};
-    need(['cotacao_pendente','cotada','aguardando_motoboy','aceita'].includes(r.status)&&(a.papel==='adm'||r.status!=='aceita'),'Não é possível cancelar nesta etapa.','failed-precondition');
+    need(['cotacao_pendente','cotada','aguardando_motoboy','aceita'].includes(r.status)&&(a.papel==='adm'||r.status!=='aceita'||r.tipo==='propria'),'Não é possível cancelar nesta etapa.','failed-precondition');
     const refund=r.tipo!=='propria'&&['aguardando_motoboy','aceita'].includes(r.status)&&D.safeMoney(r.saldoReservadoCentavos)&&r.saldoReservadoCentavos>0;const estornoCentavos=refund?r.saldoReservadoCentavos:0;
     // Libera o entregador atribuído na MESMA transação, com ou sem saldo
     // reservado p/ estornar (plataforma e própria).
