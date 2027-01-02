@@ -50,7 +50,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
     const d=request.data||{},{menu,store,storeId}=await publicMenu(d.slug),rates=await readRates();
     await rateLimit(storeId,String(request.rawRequest?.ip||'desconhecido').slice(0,100),[300,30]);
     const q=d.tipoEntrega==='retirada'?{taxaEntregaCentavos:0,distanciaMetros:0,modoEntrega:'retirada'}:await deliveryQuote(store,d.endereco,rates);
-    const gw=(await ref('config','pagamentoOnline').get()).data()||{};return {taxaEntregaCentavos:q.taxaEntregaCentavos,distanciaMetros:q.distanciaMetros,modoEntrega:q.modoEntrega,taxaPedidoCentavos:rates.taxaPedidoCentavos??299,pagamentos:menu.pagamentos||[],pagamentoOnlineAtivo:gw.ativo===true&&(gw.gateway==='asaas'?!!store.asaasWalletId:store.mpConectado===true),gateway:gw.gateway||'mercadopago',taxaGatewayPixBps:gw.pixBps??99};
+    const gw=(await ref('config','pagamentoOnline').get()).data()||{};const onlineAtivo=gw.ativo===true&&(gw.gateway==='asaas'?!!store.asaasWalletId:store.mpConectado===true);return {taxaEntregaCentavos:q.taxaEntregaCentavos,distanciaMetros:q.distanciaMetros,modoEntrega:q.modoEntrega,taxaPedidoCentavos:rates.taxaPedidoCentavos??299,pagamentos:menu.pagamentos||[],pagamentoOnlineAtivo:onlineAtivo,pagamentoOnlineMotivo:onlineAtivo?'':(gw.ativo!==true?'desligado':'loja_nao_conectada'),gateway:gw.gateway||'mercadopago',taxaGatewayPixBps:gw.pixBps??99};
   });
   const criarPedidoPublico=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{};

@@ -413,14 +413,16 @@ exports.solicitarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
   need(totalVolumes<=100,'Limite de 100 volumes por solicitação. Confirme a capacidade de transporte.');
   const rRef=ref('entregas',storeId+'_'+id(d.requestId));
   const existing=await rRef.get();if(existing.exists)return {id:rRef.id,status:existing.data().status};
-  const currentRates=await readRates();
-  need(e.financeiroRevisado===true&&D.available(e.saldoCentavos,currentRates.minimoCentavos),'Saldo não liberado ou insuficiente para abrir a solicitação. Solicite crédito ao ADM.','failed-precondition');
+  // Sem saldo prévio (decisão Rafael 2027-01-02): chamar motoboy exige a
+  // conta Mercado Pago da loja conectada; repasse sai dela, já descontadas
+  // as taxas da plataforma no split/cobrança. Nada de depósito antecipado.
+  need(e.mpConectado===true,'Conecte o Mercado Pago da loja para chamar motoboy da plataforma. Sem saldo prévio: o repasse sai da conta MP da loja.','failed-precondition');
   let meters=null;try{meters=await routeMeters(e.endereco,stops)}catch(_){/* manual quote fallback */}
   return db.runTransaction(async tx=>{
     const r=await tx.get(rRef),store=(await tx.get(eRef)).data(),rates=await readRates(tx);
     if(r.exists)return {id:rRef.id,status:r.data().status};
     need(store?.ativo===true&&store.endereco===e.endereco,'Endereço alterado; solicite novamente.','failed-precondition');
-    need(store.financeiroRevisado===true&&D.available(store.saldoCentavos,rates.minimoCentavos),'Saldo não liberado ou insuficiente para abrir a solicitação. Solicite crédito ao ADM.','failed-precondition');
+    need(store.mpConectado===true,'Conecte o Mercado Pago da loja para chamar motoboy da plataforma.','failed-precondition');
     if(d.pedidoId!==undefined&&d.pedidoId!==''){
       need(D.validId(d.pedidoId),'Pedido inválido.');
       const pedido=(await tx.get(ref('pedidos',d.pedidoId))).data();
@@ -450,11 +452,14 @@ exports.confirmarEntrega=op(['estabelecimento','adm'],async(a,d)=>{
     const r=(await tx.get(rRef)).data(),e=(await tx.get(eRef)).data(),fin=(await tx.get(ref('entregasFinanceiro',rRef.id))).data()||r;
     need(r&&r.estabelecimentoId===storeId&&e?.ativo===true&&e?.pausadaCobranca!==true,'Entrega não autorizada.','permission-denied');
     if(r.status==='aguardando_motoboy')return {ok:true};
-    need(r.status==='cotada'&&e.financeiroRevisado===true,'Cotação ou saldo não disponível.','failed-precondition');
-    const reservaCentavos=fin.repasseCentavos;need(D.safeMoney(reservaCentavos)&&D.available(e.saldoCentavos,reservaCentavos),'Saldo insuficiente para o repasse do motoboy.','failed-precondition');
-    tx.update(eRef,{saldoCentavos:e.saldoCentavos-reservaCentavos,atualizadoEm:now()});
-    tx.update(rRef,{status:'aguardando_motoboy',saldoReservadoCentavos:reservaCentavos,eventos:FieldValue.arrayUnion(evento('confirmada',{totalCentavos:r.totalCentavos,reservaCentavos,saldoAposCentavos:e.saldoCentavos-reservaCentavos})),atualizadoEm:now()});
-    tx.create(ref('lancamentos','reserva_'+rRef.id),{tipo:'debito_reserva',estabelecimentoId:storeId,entregaId:rRef.id,valorCentavos:-reservaCentavos,criadoEm:now()});
+    need(r.status==='cotada','Cotação não disponível.','failed-precondition');
+    need(e.mpConectado===true,'Conecte o Mercado Pago da loja para chamar motoboy. O repasse sai da conta MP da loja, sem saldo prévio.','failed-precondition');
+    // Confirmar = loja autoriza debitar o repasse da conta MP dela ao
+    // entregar (Payouts Pix, quando liberado pelo MP). Taxas da plataforma
+    // já saem no split do pagamento online ou na cobrança da entrega.
+    const reservaCentavos=fin.repasseCentavos;need(D.safeMoney(reservaCentavos)&&reservaCentavos>0,'Repasse inválido.','failed-precondition');
+    tx.update(rRef,{status:'aguardando_motoboy',fontePagamento:'mercado_pago_loja',repasseAutorizadoCentavos:reservaCentavos,saldoReservadoCentavos:0,eventos:FieldValue.arrayUnion(evento('confirmada',{totalCentavos:r.totalCentavos,reservaCentavos,fontePagamento:'mercado_pago_loja'})),atualizadoEm:now()});
+    tx.create(ref('lancamentos','reserva_'+rRef.id),{tipo:'repasse_autorizado_mp',estabelecimentoId:storeId,entregaId:rRef.id,valorCentavos:reservaCentavos,criadoEm:now()});
     tx.create(ref('ofertas',rRef.id),{estabelecimentoNome:r.estabelecimentoNome,cidade:r.cidade,distanciaMetros:r.distanciaMetros,repasseCentavos:fin.repasseCentavos,paradas:r.destinos.length,totalVolumes:r.totalVolumes||r.destinos.length,criadoEm:now()});
     return {ok:true,notify:{nome:r.estabelecimentoNome,repasseCentavos:fin.repasseCentavos}};
   }).then(async result=>{if(result.notify){try{const pres=await db.collection('presencas').where('online','==',true).get();const fresh=pres.docs.filter(x=>D.presenceFresh(x.data()));await pushTo(fresh.map(x=>x.id),'Nova entrega Tocou, Chegou',result.notify.nome+' · você recebe R$ '+(result.notify.repasseCentavos/100).toFixed(2).replace('.',','),'/motoboy')}catch(_){}}return {ok:true}});
@@ -491,7 +496,7 @@ exports.avancarEntrega=op(['motoboy','motoboy_proprio'],async(a,d)=>{
       const comprovacao=D.clean(d.comprovacao,250);need(comprovacao.length>=3,'Registre a confirmação de entrega.');if(r.pedidoId){const ped=(await tx.get(ref('pedidos',r.pedidoId))).data();if(ped?.codigoEntrega)need(String(d.codigoEntrega||'')===String(ped.codigoEntrega),'Informe o PIN de entrega correto do cliente.','permission-denied');update.pinConfirmado=!!(ped?.codigoEntrega&&String(d.codigoEntrega)===String(ped.codigoEntrega))}
       update.entregueEm=now();update.comprovacao=comprovacao;if(fotoEntrega)update.fotoEntrega=fotoEntrega;
       tx.update(mRef,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
-      if(r.tipo!=='propria'){tx.create(ref('lancamentos','repasse_'+rRef.id),{tipo:'repasse_a_pagar',estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,criadoEm:now()});tx.create(ref('repassesMotoboy',rRef.id),{estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,motoboyId:a.entidadeId,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,status:'pendente',criadoEm:now(),atualizadoEm:now()});
+      if(r.tipo!=='propria'){tx.create(ref('lancamentos','repasse_'+rRef.id),{tipo:'repasse_a_pagar',estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,criadoEm:now()});tx.create(ref('repassesMotoboy',rRef.id),{estabelecimentoId:r.estabelecimentoId,motoboyUid:a.uid,motoboyId:a.entidadeId,entregaId:rRef.id,valorCentavos:fin.repasseCentavos,fontePagamento:r.fontePagamento||'legado_saldo',status:'pendente',motivo:'aguardando_liberacao_payouts_mp',criadoEm:now(),atualizadoEm:now()});
       tx.create(ref('lancamentos','taxa_'+rRef.id),{tipo:'taxa_plataforma',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:fin.taxaCentavos,criadoEm:now()});if(!r.pedidoId){const B=require('./billing-domain.cjs');tx.set(ref('cobrancasPlataforma','entrega_'+rRef.id),{estabelecimentoId:r.estabelecimentoId,estabelecimentoNome:r.estabelecimentoNome||'',entregaId:rRef.id,tipo:'entrega',taxaPedidoCentavos:0,taxaEntregaPlataformaCentavos:fin.taxaCentavos,totalCentavos:fin.taxaCentavos,periodo:B.periodKey(),status:'aberta',criadoEm:now(),atualizadoEm:now()})}}
     }
     if(r.pedidoId&&(d.status==='em_transporte'||d.status==='entregue'))tx.update(ref('pedidos',r.pedidoId),{status:d.status==='entregue'?'entregue':'saiu_para_entrega',statusEm:now(),eventos:FieldValue.arrayUnion(evento(d.status==='entregue'?'entregue':'saiu_para_entrega')),atualizadoEm:now()});
@@ -504,7 +509,7 @@ exports.cancelarEntrega=op(['adm','estabelecimento'],async(a,d)=>{
     const r=(await tx.get(rRef)).data();need(r&&(a.papel==='adm'||r.estabelecimentoId===a.entidadeId),'Entrega não autorizada.','permission-denied');
     if(r.status==='cancelada')return {ok:true};
     need(['cotacao_pendente','cotada','aguardando_motoboy','aceita'].includes(r.status)&&(a.papel==='adm'||r.status!=='aceita'),'Não é possível cancelar nesta etapa.','failed-precondition');
-    const refund=r.tipo!=='propria'&&['aguardando_motoboy','aceita'].includes(r.status);const estornoCentavos=D.safeMoney(r.saldoReservadoCentavos)?r.saldoReservadoCentavos:r.totalCentavos;
+    const refund=r.tipo!=='propria'&&['aguardando_motoboy','aceita'].includes(r.status)&&D.safeMoney(r.saldoReservadoCentavos)&&r.saldoReservadoCentavos>0;const estornoCentavos=refund?r.saldoReservadoCentavos:0;
     if(refund){
       const eRef=ref('estabelecimentos',r.estabelecimentoId),e=(await tx.get(eRef)).data();
       need(D.safeMoney(e?.saldoCentavos)&&D.safeMoney(e.saldoCentavos+estornoCentavos),'Saldo inválido.','failed-precondition');

@@ -9,7 +9,7 @@ test('server enforces quotation, reserve, concurrent acceptance, transition and 
   const set=(c,i,d)=>db.collection(c).doc(i).set(d);
   await set('acessos',shopUid,{papel:'estabelecimento',ativo:true,entidadeId:store});
   await set('acessos',adminUid,{papel:'adm',ativo:true});
-  await set('estabelecimentos',store,{nome:'Teste',endereco:'Rua Teste, 123',cidade:'Teste/SP',ativo:true,financeiroRevisado:true,saldoCentavos:5000});
+  await set('estabelecimentos',store,{nome:'Teste',endereco:'Rua Teste, 123',cidade:'Teste/SP',ativo:true,financeiroRevisado:true,saldoCentavos:5000,mpConectado:true});
   for(const uid of couriers){await set('acessos',uid,{papel:'motoboy',ativo:true,entidadeId:uid});await set('motoboys',uid,{ativo:true,elegibilidadeVerificada:true,cnhValidade:'2099-01-01',pix:uid+'@example.com'});await set('presencas',uid,{online:true,atualizadoEm:Timestamp.now()})}
   const created=await f.solicitarEntrega.run(req(shopUid,{requestId:'test-request-01',destinos:['Rua Teste, 321']}));
   assert.equal(created.status,'cotacao_pendente');
@@ -17,7 +17,7 @@ test('server enforces quotation, reserve, concurrent acceptance, transition and 
   await f.cotarManual.run(req(adminUid,{id:created.id,distanciaMetros:3000},true));
   await Promise.all([f.confirmarEntrega.run(req(shopUid,{id:created.id})),f.confirmarEntrega.run(req(shopUid,{id:created.id}))]);
   const orderRef=db.doc('entregas/'+created.id);const order=(await orderRef.get()).data();
-  assert.equal((await db.doc('estabelecimentos/'+store).get()).data().saldoCentavos,5000-(order.totalCentavos-100));
+  assert.equal((await db.doc('estabelecimentos/'+store).get()).data().saldoCentavos,5000);assert.equal((await db.doc('entregas/'+created.id).get()).data().fontePagamento,'mercado_pago_loja');
   const attempts=await Promise.allSettled(couriers.map(uid=>f.aceitarEntrega.run(req(uid,{id:created.id}))));
   assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
   const winner=(await orderRef.get()).data().motoboyUid,loser=couriers.find(u=>u!==winner);
@@ -32,7 +32,7 @@ test('server enforces quotation, reserve, concurrent acceptance, transition and 
   const second=await f.solicitarEntrega.run(req(shopUid,{requestId:'test-request-02',destinos:['Rua Teste, 999']}));
   await f.cotarManual.run(req(adminUid,{id:second.id,distanciaMetros:2000},true));await f.confirmarEntrega.run(req(shopUid,{id:second.id}));
   await Promise.all([f.cancelarEntrega.run(req(shopUid,{id:second.id,motivo:'cancelamento teste'})),f.cancelarEntrega.run(req(shopUid,{id:second.id,motivo:'cancelamento teste'}))]);
-  assert.equal((await db.doc('estabelecimentos/'+store).get()).data().saldoCentavos,5000-(order.totalCentavos-100));
+  assert.equal((await db.doc('estabelecimentos/'+store).get()).data().saldoCentavos,5000);assert.equal((await db.doc('entregas/'+created.id).get()).data().fontePagamento,'mercado_pago_loja');
 });
 test('admin creates store with CPF/CNPJ login without contact email, rotates password and revokes previous session',async()=>{
   const {getAuth}=require('firebase-admin/auth'),auth=getAuth(),uid='test-admin-'+Date.now(),D=require('./domain.cjs');
@@ -147,7 +147,7 @@ test('cardápio grátis: restaurante publica sem plano, clientes isolados e sald
   await db.doc('acessos/'+adminUid).set({papel:'adm',ativo:true});
   await db.doc('acessos/'+storeUid).set({papel:'estabelecimento',ativo:true,entidadeId:storeId});
   await db.doc('acessos/'+otherUid).set({papel:'estabelecimento',ativo:true,entidadeId:otherId});
-  for(const id of [storeId,otherId])await db.doc('estabelecimentos/'+id).set({nome:'Restaurante teste',ativo:true,producaoAtiva:true,saldoCentavos:5000,financeiroRevisado:true,endereco:'Rua fictícia, 1',cidade:'Teste/SP'});
+  for(const id of [storeId,otherId])await db.doc('estabelecimentos/'+id).set({nome:'Restaurante teste',ativo:true,producaoAtiva:true,saldoCentavos:5000,financeiroRevisado:true,mpConectado:true,endereco:'Rua fictícia, 1',cidade:'Teste/SP'});
   const menu={nome:'Restaurante teste',slug:key,descricao:'Almoço',cor:'#B64324',contato:'16999999999',cadastroClientes:true,pagamentos:['pix','dinheiro'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,ativo:true}],combos:[],promocoes:[]};
   assert.equal((await db.doc('estabelecimentos/'+storeId).get()).data().saldoCentavos,5000);
   const upload=await f.enviarFotoCardapio.run(sr({mime:'image/jpeg',base64:'/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDAooorxz1D/9k='}));
@@ -179,7 +179,7 @@ test('cardápio grátis: restaurante publica sem plano, clientes isolados e sald
   assert.equal((await db.doc('cardapiosPublicos/'+key).get()).data().publicado,false);
   await db.doc('estabelecimentos/'+storeId).update({saldoCentavos:0});
   await assert.rejects(f.solicitarEntrega.run(sr({requestId:'no-saldo-001',destinos:['Rua fictícia, 2']})),/saldo/i);
-  await db.doc('estabelecimentos/'+storeId).update({saldoCentavos:5000});
+  await db.doc('estabelecimentos/'+storeId).update({saldoCentavos:5000,mpConectado:true});
   const out=await f.solicitarEntrega.run(sr({requestId:'multi-item-001',destinos:['Rua fictícia, 2','Rua fictícia, 3'],volumesPorDestino:[{quantidade:2,descricao:'Duas refeições'},{quantidade:3,descricao:'Três refeições'}]}));
   const order=(await db.doc('entregas/'+out.id).get()).data();assert.equal(order.totalVolumes,5);
   await f.cotarManual.run(ar({id:out.id,distanciaMetros:2000}));await f.confirmarEntrega.run(sr({id:out.id}));
@@ -220,7 +220,7 @@ test('adversário: outra loja, pedidoId falso, preço adulterado e consulta alhe
   const key='adv-'+Date.now(),storeId=key+'-store',otherId=key+'-other',storeUid=key+'-user',otherUid=key+'-other-user';
   await db.doc('acessos/'+storeUid).set({papel:'estabelecimento',ativo:true,entidadeId:storeId});
   await db.doc('acessos/'+otherUid).set({papel:'estabelecimento',ativo:true,entidadeId:otherId});
-  for(const id of [storeId,otherId])await db.doc('estabelecimentos/'+id).set({nome:'Loja adv',ativo:true,producaoAtiva:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:9000,financeiroRevisado:true});
+  for(const id of [storeId,otherId])await db.doc('estabelecimentos/'+id).set({nome:'Loja adv',ativo:true,producaoAtiva:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:9000,financeiroRevisado:true,mpConectado:true});
   await db.doc('cardapiosPublicos/'+key).set({nome:'Loja adv',slug:key,estabelecimentoId:storeId,publicado:true,pagamentos:['pix'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
   // Cliente tenta adulterar preço pelo F12: servidor recalcula pelo cardápio.
   const data={slug:key,requestId:'adv-req-0001',itens:[{tipo:'produto',id:'produto-001',quantidade:1,precoCentavos:1}],tipoEntrega:'retirada',cliente:{nome:'Cliente Completo',celular:'(16) 97777-6666'},formaPagamento:'pix',aceite:true,totalCentavos:1};

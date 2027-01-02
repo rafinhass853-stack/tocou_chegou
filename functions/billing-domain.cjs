@@ -24,6 +24,18 @@ function mpOrderBody({pedidoId,totalCentavos,marketplaceFeeCentavos=0,metodo,ema
   if(!excl)throw Error('Método online inválido.');
   return {type:'online',processing_mode:'manual',capture_mode:'automatic_async',total_amount:money(totalCentavos),external_reference:pedidoId,...(marketplaceFeeCentavos>0?{marketplace_fee:money(marketplaceFeeCentavos)}:{}),expiration_time:'P1D',description:descricao||'Pedido Tocou, Chegou',payer:{email},items:[{title:titulo||('Pedido Tocou, Chegou #'+String(pedidoId).slice(-8)),quantity:1,unit_price:money(totalCentavos)}],config:{online:{success_url:baseUrl+'/',failure_url:baseUrl+'/',pending_url:baseUrl+'/',auto_return:'approved'},payment_method:{not_allowed_types:excl,max_installments:1}}};
 }
+// Pix online: order automática (Checkout Transparente via Orders) gera
+// QR Code + copia-e-cola na resposta, sem sair da nossa tela. Split igual:
+// marketplace_fee com token OAuth da loja.
+function mpPixOrderBody({pedidoId,totalCentavos,marketplaceFeeCentavos=0,email,nome}){
+  const partes=String(nome||'Cliente').trim().split(/\s+/).filter(Boolean);
+  return {type:'online',processing_mode:'automatic',capture_mode:'automatic',total_amount:money(totalCentavos),external_reference:pedidoId,...(marketplaceFeeCentavos>0?{marketplace_fee:money(marketplaceFeeCentavos)}:{}),expiration_time:'PT30M',description:'Pedido Tocou, Chegou',payer:{email,first_name:partes[0]||'Cliente',...(partes.length>1?{last_name:partes.slice(1).join(' ')}:{})},items:[{title:'Pedido Tocou, Chegou #'+String(pedidoId).slice(-8),quantity:1,unit_price:money(totalCentavos)}],transactions:{payments:[{amount:money(totalCentavos),payment_method:{id:'pix',type:'bank_transfer'}}]}};
+}
+function mpPixData(order){
+  const pay=order?.transactions?.payments?.[0],pm=pay?.payment_method||{};
+  const td=pay?.point_of_interaction?.transaction_data||pm.point_of_interaction?.transaction_data||{};
+  return {pixCopiaCola:String(pm.qr_code||td.qr_code||''),pixQrBase64:String(pm.qr_code_base64||td.qr_code_base64||''),ticketUrl:String(pm.ticket_url||td.ticket_url||order?.checkout_url||''),status:String(order?.status||''),statusDetail:String(order?.status_detail||pay?.status_detail||'')};
+}
 function mpOrderPaid(order,totalCentavos){
   if(!order)return false;
   const paid=Math.round(Number(order.total_paid_amount||0)*100);
@@ -34,4 +46,4 @@ const recargaValida=(v,m)=>Number.isSafeInteger(v)&&v>=1000&&v<=500000&&['pix_on
 // Tipo da chave Pix do motoboy p/ Payouts MP.
 function pixKeyType(chave){const c=String(chave||'').trim();if(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c))return 'EMAIL';const d=c.replace(/\D/g,'');if(d.length===11&&/^[\d.\-]+$/.test(c))return 'CPF';if(d.length===14&&/^[\d.\-/]+$/.test(c))return 'CNPJ';if(/^\+?55\d{10,11}$/.test(c.replace(/[\s()-]/g,'')))return 'PHONE';if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c))return 'PIX_CODE';return null}
 function mpPayoutBody({entregaId,valorCentavos,chavePix,notificationUrl}){const tipo=pixKeyType(chavePix);if(!tipo)throw Error('Chave Pix do motoboy inválida.');const ref=('repasse-'+entregaId).slice(0,50);return {external_reference:ref,description:'Repasse motoboy Tocou Chegou',...(notificationUrl?{config:{notification_url:notificationUrl}}:{}),transactions:[{description:'Entrega Tocou Chegou',type:'pix',pix:{type:tipo,chave:String(chavePix).trim()},amount:{currency:'BRL',value:valorCentavos/100},external_reference:ref}]}}
-module.exports={defaultGateway,gatewayValid,platformFeeCents,grossUp,periodKey,mpOrderBody,mpOrderPaid,recargaValida,pixKeyType,mpPayoutBody};
+module.exports={defaultGateway,gatewayValid,platformFeeCents,grossUp,periodKey,mpOrderBody,mpPixOrderBody,mpPixData,mpOrderPaid,recargaValida,pixKeyType,mpPayoutBody};
