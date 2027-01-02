@@ -10,7 +10,7 @@ test('server enforces quotation, reserve, concurrent acceptance, transition and 
   await set('acessos',shopUid,{papel:'estabelecimento',ativo:true,entidadeId:store});
   await set('acessos',adminUid,{papel:'adm',ativo:true});
   await set('estabelecimentos',store,{nome:'Teste',endereco:'Rua Teste, 123',cidade:'Teste/SP',ativo:true,financeiroRevisado:true,saldoCentavos:5000,mpConectado:true});
-  for(const uid of couriers){await set('acessos',uid,{papel:'motoboy',ativo:true,entidadeId:uid});await set('motoboys',uid,{ativo:true,elegibilidadeVerificada:true,cpf:'52998224725',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23',pix:uid+'@example.com'});await set('presencas',uid,{online:true,atualizadoEm:Timestamp.now()})}
+  for(const uid of couriers){await set('acessos',uid,{papel:'motoboy',ativo:true,entidadeId:uid});await set('motoboys',uid,{ativo:true,elegibilidadeVerificada:true,cpf:'52998224725',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23',pix:uid+'@example.com',anexos:{fotoPerfil:{estado:'recebido'},habilitacao:{estado:'recebido'},comprovanteEndereco:{estado:'recebido'},documentoVeiculo:{estado:'recebido'}}});await set('presencas',uid,{online:true,atualizadoEm:Timestamp.now(),expiraEm:Timestamp.fromMillis(Date.now()+120000)})}
   const created=await f.solicitarEntrega.run(req(shopUid,{requestId:'test-request-01',destinos:['Rua Teste, 321']}));
   assert.equal(created.status,'cotacao_pendente');
   await assert.rejects(f.cotarManual.run(req(shopUid,{id:created.id,distanciaMetros:1000})));
@@ -259,7 +259,7 @@ test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1
   await db.doc('pedidos/'+out.id).update({pagamentoOnline:{status:'pago'}});
   await f.atualizarPedido.run(req(storeUid,{id:out.id,status:'aceito'}));
   assert.equal((await db.doc('cobrancasPlataforma/pedido_'+out.id).get()).data().totalCentavos,299+100);
-  const cad=await f.cadastrarMotoboyProprio.run(req(storeUid,{nome:'Motoboy da Loja',celular:'(16) 98888-2222',cpf:'390.533.447-05',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'abc-1d23',senha:'senha-forte-123'}));
+  const cad=await f.cadastrarMotoboyProprio.run(req(storeUid,{nome:'Motoboy da Loja',celular:'(16) 98888-2222',cpf:'390.533.447-05',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'abc-1d23',elegibilidadeVerificada:true,senha:'senha-forte-123'}));
   const atrib=await f.atribuirMotoboyProprio.run(req(storeUid,{pedidoId:out.id,motoboyProprioId:cad.id}));
   const view=(await db.doc('entregasMotoboy/'+atrib.id).get()).data();
   assert.equal(view.propria,true);assert.equal(view.repasseCentavos,null);assert.equal(view.totalCentavos,undefined);
@@ -298,7 +298,7 @@ test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1
   assert.equal((await db.doc('cobrancasPlataforma/entrega_'+cancelada.id).get()).data().status,'cancelada');
   assert.equal((await db.doc('motoboysProprios/'+cad.id).get()).data().entregaAtualId,undefined);
   // Edição espelhada pela loja: troca telefone-login/CPF/placa, mesma conta.
-  const edited=await f.alterarMotoboyProprio.run(req(storeUid,{id:cad.id,dados:{nome:'Motoboy da Loja',celular:'(16) 98888-1111',email:'contato@example.com',cpf:'390.533.447-05',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'XYZ9A87'}}));
+  const edited=await f.alterarMotoboyProprio.run(req(storeUid,{id:cad.id,dados:{nome:'Motoboy da Loja',celular:'(16) 98888-1111',email:'contato@example.com',cpf:'390.533.447-05',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'XYZ9A87',elegibilidadeVerificada:true}}));
   assert.equal(edited.ok,true);assert.equal(edited.pendente,undefined,edited.mensagem);
   const m2=(await db.doc('motoboysProprios/'+cad.id).get()).data();
   assert.equal(m2.celularNorm,'5516988881111');assert.equal(m2.placa,'XYZ9A87');assert.equal(m2.authUid,m.authUid);
