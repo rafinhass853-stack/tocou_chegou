@@ -428,7 +428,7 @@ test('mesas: garçom abre comanda, lança pelo cardápio, cozinha entrega e loja
   const g=(await db.doc('garcons/'+garcom.id).get()).data();
   assert.equal(g.estabelecimentoId,store);
   assert.equal((await auth.getUser(g.authUid)).email,D.waiterLoginEmail('16977771234'));
-  const gr=d=>req(g.authUid,d);
+  const gr=d=>req(g.authUid,d,false,D.waiterLoginEmail('16977771234'));
   const comanda=await f.abrirComandaMesa.run(gr({mesaId:mesa.id,requestId:'abrir-mesa-7-01',pessoas:2}));
   await assert.rejects(f.abrirComandaMesa.run(gr({mesaId:mesa.id,requestId:'abrir-mesa-7-02'})),/já ocupada/);
   const lanc=await f.lancarItensMesa.run(gr({comandaId:comanda.id,requestId:'lancar-mesa-7-01',itens:[{tipo:'produto',id:'prato-001',quantidade:2,adicionais:['extra-001'],observacao:'sem cebola'}]}));
