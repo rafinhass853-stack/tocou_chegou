@@ -163,10 +163,23 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     return data;
   }
   const mpRedirectUri=()=>process.env.MP_REDIRECT_URI||'https://us-central1-tocouchegou.cloudfunctions.net/callbackMercadoPago';
+  const maskEmail=e=>{const [u,d]=String(e||'').split('@');return u&&d?u.slice(0,2)+'•••@'+d:''};
+  // Identidade da conta MP dona do token: valida o vínculo na API oficial
+  // antes de marcar "conectado". Sem identidade válida, não conecta.
+  async function mpIdentidade(token){
+    const r=await fetch('https://api.mercadolibre.com/users/me',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
+    const u=await r.json().catch(()=>({}));
+    if(!r.ok||!u.id)return null;
+    return {userId:String(u.id),nickname:String(u.nickname||''),nome:[u.first_name,u.last_name].filter(Boolean).join(' '),emailMascarado:maskEmail(u.email)};
+  }
+  const contaPublica=(store)=>store?.mpConta?{...store.mpConta,conectadoEm:store.mpConectadoEm?.toMillis?.()||null}:(store?.mpUserId?{userId:String(store.mpUserId),nickname:'',nome:'',emailMascarado:'',conectadoEm:null}:null);
   // OAuth da loja: ADM ou a própria loja gera link; state aleatório hasheado, 15 min.
   const iniciarConexaoMercadoPago=op(['adm','estabelecimento'],async(a,d)=>{
     const storeId=a.papel==='estabelecimento'?a.entidadeId:id(d.estabelecimentoId);
     need(mpClientId.value(),'Configure MP_CLIENT_ID nos Secrets antes de conectar lojas.','failed-precondition');
+    const store=(await ref('estabelecimentos',storeId).get()).data();
+    need(store,'Loja não encontrada.','not-found');
+    if(store.mpConectado===true&&d.confirmarTroca!==true)return {ok:false,precisaConfirmar:true,contaAtual:contaPublica(store)};
     const state=randomBytes(32).toString('base64url');
     await ref('mpOAuthStates',createHash('sha256').update(state).digest('hex')).set({estabelecimentoId:storeId,uid:a.uid,expiraEm:Timestamp.fromMillis(Date.now()+900000),criadoEm:now()});
     const url='https://auth.mercadolivre.com.br/authorization?response_type=code&client_id='+encodeURIComponent(mpClientId.value())+'&redirect_uri='+encodeURIComponent(mpRedirectUri())+'&state='+encodeURIComponent(state);
@@ -181,13 +194,38 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       const r=await fetch('https://api.mercadolibre.com/oauth/token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({grant_type:'authorization_code',client_id:mpClientId.value(),client_secret:mpClientSecret.value(),code,redirect_uri:mpRedirectUri()}),signal:AbortSignal.timeout(15000)});
       const tok=await r.json().catch(()=>({}));
       if(!r.ok||!tok.access_token)return res.status(400).send('Mercado Pago não autorizou. Tente novamente.');
+      const conta=await mpIdentidade(tok.access_token);
+      if(!conta||(tok.user_id&&conta.userId!==String(tok.user_id)))return res.status(400).send('Não foi possível confirmar a conta Mercado Pago autorizada. Nada foi conectado — tente novamente conferindo a conta da loja.');
       await db.runTransaction(async tx=>{
-        tx.set(ref('pagamentosCredenciaisLoja',s.estabelecimentoId),{mpAccessToken:tok.access_token,mpRefreshToken:tok.refresh_token||'',mpUserId:String(tok.user_id||''),atualizadoEm:now()},{merge:true});
-        tx.update(ref('estabelecimentos',s.estabelecimentoId),{mpConectado:true,mpUserId:String(tok.user_id||''),atualizadoEm:now()});
+        tx.set(ref('pagamentosCredenciaisLoja',s.estabelecimentoId),{mpAccessToken:tok.access_token,mpRefreshToken:tok.refresh_token||'',mpUserId:conta.userId,atualizadoEm:now()},{merge:true});
+        tx.update(ref('estabelecimentos',s.estabelecimentoId),{mpConectado:true,mpUserId:conta.userId,mpConta:conta,mpConectadoEm:now(),atualizadoEm:now()});
         tx.delete(sRef);audit(tx,s.uid,'conectar_mercado_pago',s.estabelecimentoId);
       });
-      return res.send('Mercado Pago conectado! Pode fechar esta página e voltar ao Tocou, Chegou.');
+      const quem=[conta.nome,conta.nickname&&'@'+conta.nickname,conta.emailMascarado].filter(Boolean).join(' · ');
+      return res.send('Mercado Pago conectado na conta: '+quem+' (ID '+conta.userId+'). Confira se é a conta da loja. Pode fechar esta página e voltar ao Tocou, Chegou.');
     }catch(ex){require('./observability.cjs').log('ERROR',{event:'webhook_erro',code:ex?.code||ex?.name||'desconhecido'});return res.status(500).send('Falha ao conectar. Tente novamente.')}
+  });
+  // Confere agora, na API MP, de quem é a conta conectada (token guardado).
+  const verificarConexaoMercadoPago=op(['adm','estabelecimento'],async(a,d)=>{
+    const storeId=a.papel==='estabelecimento'?a.entidadeId:id(d.estabelecimentoId);
+    const cred=(await ref('pagamentosCredenciaisLoja',storeId).get()).data();
+    need(cred?.mpAccessToken,'Loja sem conta Mercado Pago conectada.','failed-precondition');
+    const conta=await mpIdentidade(cred.mpAccessToken);
+    if(!conta){
+      await ref('estabelecimentos',storeId).update({mpConectado:false,atualizadoEm:now()});
+      return {ok:false,valida:false,mensagem:'O Mercado Pago não reconheceu mais esta conexão. Reconecte conferindo a conta da loja.'};
+    }
+    await ref('estabelecimentos',storeId).update({mpConectado:true,mpUserId:conta.userId,mpConta:conta,atualizadoEm:now()});
+    return {ok:true,valida:true,conta};
+  });
+  const desconectarMercadoPago=op(['adm','estabelecimento'],async(a,d)=>{
+    const storeId=a.papel==='estabelecimento'?a.entidadeId:id(d.estabelecimentoId);
+    await db.runTransaction(async tx=>{
+      tx.delete(ref('pagamentosCredenciaisLoja',storeId));
+      tx.update(ref('estabelecimentos',storeId),{mpConectado:false,mpUserId:'',mpConta:null,mpConectadoEm:null,atualizadoEm:now()});
+      audit(tx,a.uid,'desconectar_mercado_pago',storeId);
+    });
+    return {ok:true};
   });
   const webhookMercadoPago=onRequest({region:'us-central1',invoker:'public'},async(req,res)=>{
     try{
@@ -318,5 +356,5 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     const r=await tentarRepasse(repRef);audit2(a.uid,'processar_repasse',repRef.id);return r;
   });
   // Sem trigger Firestore (deploy Eventarc): repasse nasce pendente e o ADM processa pelo botão; com Payouts liberado, processarRepasseMotoboy envia o Pix.
-  return {criarRecargaSaldo,processarRepasseMotoboy,salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,definirCarteiraLoja,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
+  return {criarRecargaSaldo,processarRepasseMotoboy,salvarPagamentoOnline,fecharCobrancas,registrarBaixaCobranca,verificarAtrasos,definirCarteiraLoja,criarPagamentoOnline,webhookAsaas,iniciarConexaoMercadoPago,verificarConexaoMercadoPago,desconectarMercadoPago,callbackMercadoPago,webhookMercadoPago,registrarTokenPush,readGateway};
 };

@@ -120,7 +120,32 @@ function RatesForm({initial}){
 function RecargaSaldo({access}){
   const [valor,setValor]=useState('100'),[metodo,setMetodo]=useState('pix_online'),action=useAction();
   const recargas=useRecords('recargasSaldo','estabelecimentoId',access.entidadeId,'criadoEm',20);const loja=useDoc('estabelecimentos',access.entidadeId);
-  return <section className="panel form"><h2>Mercado Pago da loja</h2><p>{loja.item?.mpConectado?'✓ Conta Mercado Pago conectada — cliente paga online e o split cai direto.':'Conecte a conta Mercado Pago da loja para receber Pix/débito/crédito online com split automático.'}</p><Button secondary disabled={action.busy} onClick={async()=>{const r=await action.run(()=>call('iniciarConexaoMercadoPago',{}),'Abrindo Mercado Pago…');if(r?.url)window.open(r.url,'_blank')}}>{loja.item?.mpConectado?'Reconectar Mercado Pago':'Conectar Mercado Pago'}</Button><h2>Recarregar saldo (Mercado Pago)</h2><p className="muted">Pix, débito ou crédito: o saldo cai automático assim que o Mercado Pago confirmar. A taxa do gateway é somada por cima — o valor recarregado entra cheio no saldo para chamar motoboy.</p>
+  const conta=loja.item?.mpConta,quem=conta?[conta.nome,conta.nickname&&'@'+conta.nickname,conta.emailMascarado].filter(Boolean).join(' · '):'';
+  const conectar=async()=>{
+    if(!window.confirm('Antes de abrir o Mercado Pago: confira que você está logado na conta Mercado Pago DA LOJA (não na sua conta pessoal). A tela oficial do Mercado Pago pode pedir login ou QR Code de segurança — é assim mesmo. Se abrir já logado em outra conta, saia dela no Mercado Pago e entre com a da loja. Continuar?'))return;
+    let r=await action.run(()=>call('iniciarConexaoMercadoPago',{}),'Abrindo Mercado Pago…');
+    if(r?.precisaConfirmar){
+      const atual=r.contaAtual?[r.contaAtual.nome,r.contaAtual.nickname&&'@'+r.contaAtual.nickname,r.contaAtual.emailMascarado].filter(Boolean).join(' · ')||('ID '+r.contaAtual.userId):'conta atual';
+      if(!window.confirm('Já existe uma conta conectada: '+atual+'. Trocar pela conta que você autorizar agora no Mercado Pago?'))return;
+      r=await action.run(()=>call('iniciarConexaoMercadoPago',{confirmarTroca:true}),'Abrindo Mercado Pago…');
+    }
+    if(r?.url)window.open(r.url,'_blank');
+  };
+  return <section className="panel form"><h2>Mercado Pago da loja</h2>
+  {loja.item?.mpConectado?<>
+    <p>✓ Conta Mercado Pago conectada{quem?<> : <strong>{quem}</strong></>:''}{conta?.userId?<> · ID {conta.userId}</>:loja.item?.mpUserId?<> · ID {loja.item.mpUserId}</>:''}{loja.item?.mpConectadoEm?<> · desde {date(loja.item.mpConectadoEm)}</>:''}</p>
+    {!quem&&<p className="muted">Conexão antiga sem identificação gravada — toque em “Verificar conta conectada” para o Mercado Pago confirmar de quem é.</p>}
+    <div className="toolbar">
+      <Button secondary disabled={action.busy} onClick={async()=>{const r=await action.run(()=>call('verificarConexaoMercadoPago',{}),'Verificando no Mercado Pago…');if(r?.valida)action.run(async()=>r,'Conta confirmada no Mercado Pago: '+[r.conta.nome,r.conta.nickname&&'@'+r.conta.nickname,r.conta.emailMascarado].filter(Boolean).join(' · ')+' (ID '+r.conta.userId+')');else if(r)action.run(async()=>r,r.mensagem)}}>Verificar conta conectada</Button>
+      <Button secondary disabled={action.busy} onClick={conectar}>Trocar conta</Button>
+      <Button secondary disabled={action.busy} onClick={async()=>{if(window.confirm('Desconectar o Mercado Pago desta loja? Pagamento online para até reconectar.'))await action.run(()=>call('desconectarMercadoPago',{}),'Mercado Pago desconectado.')}}>Desconectar</Button>
+    </div>
+  </>:<>
+    <p>Conecte a conta Mercado Pago <strong>da loja</strong> para receber Pix/débito/crédito online com split automático. Confira que está logado na conta da loja — a tela oficial do Mercado Pago pode pedir login ou QR Code de segurança.</p>
+    <Button secondary disabled={action.busy} onClick={conectar}>Conectar Mercado Pago</Button>
+  </>}
+  <Notice message={action.message}/>
+  <h2>Recarregar saldo (Mercado Pago)</h2><p className="muted">Pix, débito ou crédito: o saldo cai automático assim que o Mercado Pago confirmar. A taxa do gateway é somada por cima — o valor recarregado entra cheio no saldo para chamar motoboy.</p>
   <div className="form-grid"><Field label="Valor da recarga (R$)"><input type="number" min="10" max="5000" step="1" value={valor} onChange={e=>setValor(e.target.value)}/></Field>
   <Field label="Forma de pagamento"><select value={metodo} onChange={e=>setMetodo(e.target.value)}><option value="pix_online">Pix</option><option value="debito_online">Débito</option><option value="cartao_online">Crédito</option></select></Field></div>
   <div className="toolbar">{[50,100,200].map(v=><Button key={v} secondary onClick={()=>setValor(String(v))}>R$ {v}</Button>)}</div>
