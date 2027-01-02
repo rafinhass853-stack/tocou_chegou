@@ -3,7 +3,7 @@ if(!process.env.FIRESTORE_EMULATOR_HOST||!process.env.FIREBASE_AUTH_EMULATOR_HOS
 process.env.GCLOUD_PROJECT='demo-tocou-chegou';process.env.ROUTES_API_KEY='';
 const {getFirestore,Timestamp}=require('firebase-admin/firestore');
 const f=require('./index.cjs'),db=getFirestore();
-const req=(uid,data={},admin=false)=>({auth:{uid,token:admin?{admin:true}:{}},data});
+const req=(uid,data={},admin=false,email)=>({auth:{uid,token:{...(admin?{admin:true}:{}),...(email?{email}:{})}},data});
 test('server enforces quotation, reserve, concurrent acceptance, transition and exactly-once settlement',async()=>{
   const prefix='int-'+Date.now(),store=prefix+'-store',shopUid=prefix+'-shop',adminUid=prefix+'-admin',couriers=[prefix+'-courierA',prefix+'-courierB'];
   const set=(c,i,d)=>db.collection(c).doc(i).set(d);
@@ -259,11 +259,12 @@ test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1
   const {getAuth}=require('firebase-admin/auth'),D=require('./domain.cjs');
   assert.equal((await getAuth().getUser(m.authUid)).email,D.courierLoginEmail('16988882222'));
   await assert.rejects(f.cadastrarMotoboyProprio.run(req(storeUid,{nome:'Outro',celular:'+5516988882222',senha:'senha-forte-456'})),/telefone/);
-  await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'coletada'}));
-  await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'em_transporte'}));
+  const mReq=d=>req(m.authUid,d,false,D.courierLoginEmail('16988882222'));
+  await f.avancarEntrega.run(mReq({id:atrib.id,status:'coletada'}));
+  await f.avancarEntrega.run(mReq({id:atrib.id,status:'em_transporte'}));
   assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'saiu_para_entrega');
-  await assert.rejects(f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'entregue',comprovacao:'Entregue ao cliente'})),/PIN/);
-  await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'entregue',comprovacao:'Entregue ao cliente',codigoEntrega:out.codigoEntrega}));
+  await assert.rejects(f.avancarEntrega.run(mReq({id:atrib.id,status:'entregue',comprovacao:'Entregue ao cliente'})),/PIN/);
+  await f.avancarEntrega.run(mReq({id:atrib.id,status:'entregue',comprovacao:'Entregue ao cliente',codigoEntrega:out.codigoEntrega}));
   assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'entregue');
   assert.equal((await db.doc('lancamentos/repasse_'+atrib.id).get()).exists,false);
   // Edição espelhada pela loja: troca telefone-login/CPF/placa, mesma conta.
