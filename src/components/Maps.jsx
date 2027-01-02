@@ -130,3 +130,94 @@ export async function optimizeStops(origin,originAddress,stops){
   while(remaining.length){let best=0,bd=Infinity;remaining.forEach((x,k)=>{const d=haversine(prev,x.pt);if(d<bd){bd=d;best=k;}});const [x]=remaining.splice(best,1);order.push(x.i);prev=x.pt;}
   return order;
 }
+
+// Mapa do motoboy (PWA): híbrido, centrado nele sem entrega; com entrega
+// aceita, trajeto coleta (loja) -> destinos com marcadores e linha da rota.
+// O Directions é chamado uma vez por entrega/endereços (cache de módulo
+// entre abas e etapas); o GPS só move o marcador dele, sem recalcular rota.
+const courierRouteCache=new Map();
+export function CourierMap({position,route,stageLabel,height=320}){
+  const el=useRef(null),mapRef=useRef(null),selfRef=useRef(null),routeOverlays=useRef([]);
+  const [ready,setReady]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[follow,setFollow]=useState(true),[summary,setSummary]=useState('');
+  const followRef=useRef(true);followRef.current=follow;
+  const routeKey=route?.key||'';
+  useEffect(()=>onAuthFailure(()=>setError('Google Maps recusou a chave (autenticação). Confira sites liberados e APIs na chave.')),[]);
+  useEffect(()=>{let alive=true;loadMaps().then(g=>{
+    if(!alive||!el.current)return;
+    const center=validPoint(position)?mapPoint(position):{lat:-22.0175,lng:-47.8908};
+    const map=new g.Map(el.current,{center,zoom:validPoint(position)?15:13,mapTypeId:'hybrid',streetViewControl:false,mapTypeControl:false,fullscreenControl:true,gestureHandling:'greedy'});
+    mapRef.current=map;
+    map.addListener('dragstart',()=>setFollow(false));
+    setReady(true);
+  }).catch(e=>alive&&setError(e.message));return()=>{alive=false;routeOverlays.current.forEach(x=>x.setMap(null));routeOverlays.current=[];if(selfRef.current)selfRef.current.setMap(null);selfRef.current=null;if(mapRef.current&&window.google)window.google.maps.event.clearInstanceListeners(mapRef.current);mapRef.current=null}},[]);
+  // Marcador dele + centralização: só posição, nenhum custo de rota.
+  useEffect(()=>{
+    if(!ready||!mapRef.current||!validPoint(position))return;
+    const g=window.google.maps,pt=mapPoint(position);
+    if(!selfRef.current){
+      selfRef.current=new g.Marker({map:mapRef.current,position:pt,title:'Você',zIndex:10,icon:{path:g.SymbolPath.CIRCLE,scale:9,fillColor:'#2373C8',fillOpacity:1,strokeColor:'#FFFFFF',strokeWeight:3}});
+      if(!routeKey){mapRef.current.setZoom(15);mapRef.current.panTo(pt);}
+    }else selfRef.current.setPosition(pt);
+    if(followRef.current&&!routeKey)mapRef.current.panTo(pt);
+  },[ready,position?.lat,position?.lng,routeKey]);
+  // Rota: depende só da entrega/endereços (routeKey), nunca do GPS.
+  useEffect(()=>{
+    if(!ready||!mapRef.current)return;
+    let alive=true;
+    routeOverlays.current.forEach(x=>x.setMap(null));routeOverlays.current=[];
+    setSummary('');setNote('');
+    if(!route)return;
+    const g=window.google.maps,map=mapRef.current;
+    const drawMarkers=points=>{
+      const labels=['L',...route.destinos.map((_,i)=>String(i+1))];
+      const titles=['Coleta (loja)',...route.destinos.map((_,i)=>'Destino '+(i+1))];
+      points.forEach((pt,i)=>{if(pt)routeOverlays.current.push(new g.Marker({map,position:pt,title:titles[i],label:labels[i]}));});
+      const bounds=new g.LatLngBounds();points.filter(Boolean).forEach(pt=>bounds.extend(pt));
+      if(validPoint(position))bounds.extend(mapPoint(position));
+      if(!bounds.isEmpty())map.fitBounds(bounds,56);
+    };
+    const drawDirections=res=>{
+      const renderer=new g.DirectionsRenderer({map,suppressMarkers:true,polylineOptions:{strokeColor:'#F5C400',strokeWeight:6,strokeOpacity:.95}});
+      renderer.setDirections(res);routeOverlays.current.push(renderer);
+      const legs=res.routes[0].legs;
+      drawMarkers([legs[0].start_location,...legs.map(l=>l.end_location)]);
+      const meters=legs.reduce((n,l)=>n+(l.distance?.value||0),0),seconds=legs.reduce((n,l)=>n+(l.duration?.value||0),0);
+      if(meters)setSummary('Rota loja → cliente: '+(meters/1000).toFixed(1).replace('.',',')+' km'+(seconds?' · ~'+Math.max(1,Math.round(seconds/60))+' min':''));
+    };
+    const fallback=async()=>{
+      if(!g.Geocoder){if(alive)setNote('Rota indisponível no mapa agora. Use os botões de navegação abaixo.');return;}
+      const geocoder=new g.Geocoder(),points=[];
+      for(const address of [route.origin,...route.destinos]){
+        try{const r=await geocoder.geocode({address,region:'BR'});const loc=r.results?.[0]?.geometry?.location;points.push(loc?{lat:loc.lat(),lng:loc.lng()}:null);}catch{points.push(null);}
+      }
+      if(!alive)return;
+      const pts=points.filter(Boolean);
+      if(pts.length>=2)routeOverlays.current.push(new g.Polyline({map,path:pts,strokeColor:'#F5C400',strokeWeight:5,strokeOpacity:.95}));
+      drawMarkers(points);
+      setNote('Rota aproximada em linha reta (Directions indisponível). Os botões de navegação continuam valendo.');
+    };
+    const cached=courierRouteCache.get(routeKey);
+    if(cached){drawDirections(cached);return()=>{alive=false};}
+    if(!g.DirectionsService){fallback();return()=>{alive=false};}
+    new g.DirectionsService().route({origin:route.origin,destination:route.destination,waypoints:route.waypoints.map(location=>({location,stopover:true})),travelMode:g.TravelMode.DRIVING,region:'BR'},(res,status)=>{
+      if(!alive)return;
+      if(status==='OK'&&res?.routes?.[0]){
+        if(courierRouteCache.size>20)courierRouteCache.clear();
+        courierRouteCache.set(routeKey,res);drawDirections(res);
+      }else fallback();
+    });
+    return()=>{alive=false};
+  },[ready,routeKey]);
+  if(error)return <div className="empty" style={{minHeight:120}}>{error} Os endereços e botões de navegação continuam disponíveis.</div>;
+  return <div className="moto-map-wrap">
+    <div ref={el} className="map moto-map" style={{height}} aria-label="Mapa com sua localização e a rota da entrega"/>
+    <div className="moto-map-legend">
+      <span><i className="dot self"/>Você</span>
+      {route&&<><span><i className="dot store"/>Coleta (loja)</span><span><i className="dot dest"/>Destino</span></>}
+      <button type="button" className="small-link" onClick={()=>{setFollow(true);if(mapRef.current&&validPoint(position)){mapRef.current.setZoom(Math.max(mapRef.current.getZoom()||15,15));mapRef.current.panTo(mapPoint(position));}}}>Centralizar em mim</button>
+    </div>
+    {stageLabel&&<p className="moto-map-stage">{stageLabel}</p>}
+    {summary&&<p className="muted">{summary}</p>}
+    {note&&<small className="muted">{note}</small>}
+  </div>;
+}

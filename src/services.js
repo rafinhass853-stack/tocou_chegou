@@ -8,7 +8,7 @@ import {sessionContextForPath} from './accessRoutes';
 // token de ADM nunca vai em chamada de motoboy/loja/cliente e vice-versa.
 const routeContext=()=>sessionContextForPath(typeof location!=='undefined'?location.pathname:'/');
 const ctx=name=>firebaseContext(name||routeContext());
-import {loginIdentifier} from './credentials';
+import {loginIdentifier,courierLoginIdentifier,normalizePhoneBR} from './credentials';
 const firebaseMessages={'permission-denied':'Você não tem permissão para realizar esta operação.','unauthenticated':'Sua sessão expirou. Entre novamente para continuar.','failed-precondition':'A operação não pode ser concluída neste momento. Revise os dados e tente novamente.','already-exists':'Este registro já existe. Confira os dados informados.','not-found':'Registro não encontrado ou já removido.','deadline-exceeded':'A operação demorou mais que o esperado. Tente novamente.','unavailable':'Serviço temporariamente indisponível. Verifique sua conexão e tente novamente.','internal':'Falha de comunicação com o servidor. Atualize a página (Ctrl+F5) e tente novamente; se persistir, avise a administração.'};
 export function friendlyError(error,fallback='Não foi possível concluir a operação.'){
   if(!error)return fallback;
@@ -22,6 +22,21 @@ let admStoreId=null;export const setAdmStoreId=id=>{admStoreId=id||null};
 const storeOps=new Set(['solicitarEntrega','confirmarEntrega','salvarCardapio','despublicarCardapio','enviarFotoCardapio','excluirFotoCardapio','salvarClienteCardapio','excluirClienteCardapio','atualizarPedido','salvarEntregaPropria','cadastrarMotoboyProprio','alterarMotoboyProprio','atribuirMotoboyProprio','criarRecargaSaldo','iniciarConexaoMercadoPago','rastrearEntregaLoja','salvarCupom','excluirCupom']);
 export const call=async(name,data={})=>{try{const payload=routeContext()==='adm'&&admStoreId&&storeOps.has(name)?{...data,estabelecimentoId:admStoreId}:data;return (await httpsCallable(ctx().functions,name)(payload)).data}catch(error){throw Error(friendlyError(error))}};
 export const login=async(identifier,password,contexto)=>{
+  if(contexto==='motoboy'){
+    // Só telefone + senha. Conta antiga por e-mail é migrada no servidor
+    // (mesmo UID/senha) e a tentativa se repete uma vez; o erro é sempre
+    // genérico, sem dizer se o telefone existe.
+    const phone=normalizePhoneBR(identifier);
+    if(!phone)throw Error('Informe seu telefone com DDD, ex.: (16) 99999-9999.');
+    const email=await courierLoginIdentifier(phone);
+    try{return await signInWithEmailAndPassword(ctx(contexto).auth,email,password)}
+    catch(e){
+      if(e.code==='auth/network-request-failed'||e.code==='auth/too-many-requests')throw Error(friendlyError(e));
+      try{await httpsCallable(ctx(contexto).functions,'prepararLoginMotoboy')({telefone:phone})}catch{}
+      try{return await signInWithEmailAndPassword(ctx(contexto).auth,email,password)}
+      catch(e2){if(e2.code==='auth/network-request-failed'||e2.code==='auth/too-many-requests')throw Error(friendlyError(e2));throw Error('Telefone ou senha inválidos. Confira os dados ou procure a administração.')}
+    }
+  }
   const email=await loginIdentifier(identifier);
   try{return await signInWithEmailAndPassword(ctx(contexto).auth,email,password)}
   catch(e){if(e.code==='auth/network-request-failed'||e.code==='auth/too-many-requests')throw Error(friendlyError(e));throw Error('Login ou senha inválidos. Confira os dados ou procure a administração.')}

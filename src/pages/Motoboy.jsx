@@ -1,28 +1,54 @@
-import React,{useEffect,useRef,useState} from 'react';
-import {useSession,logout,call,useRecords,brl,statusLabel} from '../services';
+import React,{useEffect,useRef,useState,Suspense,lazy} from 'react';
+import {useSession,logout,call,useRecords,useDoc,brl,statusLabel} from '../services';
+import {maskPhone,maskPlate,maskDocumentPartial} from '../credentials';
 import {Login} from './Auth';
 import {enablePush} from '../push';
 import {LogoMark} from '../components/Logo';
+// Mapa sob demanda: o PWA abre sem baixar o módulo de mapas.
+const CourierMap=lazy(()=>import('../components/Maps').then(m=>({default:m.CourierMap})));
+import {courierRoute,courierStageLabel} from '../courierMap';
 
 export function Motoboy(){
   const {loading,user,access}=useSession('motoboy');
-  const [tab,setTab]=useState('inicio'),[online,setOnline]=useState(false),[sharing,setSharing]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejected,setRejected]=useState([]),[proof,setProof]=useState(''),[foto,setFoto]=useState(null),[install,setInstall]=useState(null);
+  const [tab,setTab]=useState('inicio'),[online,setOnline]=useState(false),[sharing,setSharing]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejected,setRejected]=useState([]),[proof,setProof]=useState(''),[foto,setFoto]=useState(null),[install,setInstall]=useState(null),[position,setPosition]=useState(null),[geoMsg,setGeoMsg]=useState('');
   const pos=useRef(null),watch=useRef(null),beat=useRef(null),sharingRef=useRef(false),lastPub=useRef(0);
   const proprio=access?.papel==='motoboy_proprio';
+  const perfil=useDoc(proprio?'motoboysProprios':'motoboys',access?.entidadeId||null);
   const offers=useRecords('ofertas','','','criadoEm',50,online&&!proprio&&!!user);
   const deliveries=useRecords('entregasMotoboy','motoboyUid',user?.uid||'x','criadoEm',100,!!user);
   const ledger=useRecords('lancamentos','motoboyUid',user?.uid||'x','criadoEm',100,!!user&&!proprio);const repasses=useRecords('repassesMotoboy','motoboyUid',user?.uid||'x','criadoEm',100,!!user&&!proprio);
   const current=deliveries.items.find(x=>['aceita','coletada','em_transporte'].includes(x.status));
   const mapsUrl=address=>`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address||'')}`;
   useEffect(()=>{const h=e=>{e.preventDefault();setInstall(e)};window.addEventListener('beforeinstallprompt',h);return()=>window.removeEventListener('beforeinstallprompt',h)},[]);
-  useEffect(()=>()=>{clearInterval(beat.current);if(watch.current!=null)navigator.geolocation?.clearWatch(watch.current)},[]);
+  // GPS local para o mapa desde a abertura; publicar a posição para a
+  // operação continua sendo o botão "Compartilhar posição" (sharingRef).
+  useEffect(()=>{
+    if(!access||!['motoboy','motoboy_proprio'].includes(access.papel))return;
+    if(!navigator.geolocation){setGeoMsg('GPS não disponível neste aparelho. O mapa abre na região de São Carlos e os botões de navegação continuam valendo.');return;}
+    watch.current=navigator.geolocation.watchPosition(p=>{
+      const pt={lat:p.coords.latitude,lng:p.coords.longitude};
+      pos.current=pt;setPosition(pt);setGeoMsg('');
+      if(sharingRef.current&&Date.now()-lastPub.current>15000)publish().catch(()=>{});
+    },e=>{
+      setGeoMsg(e.code===1?'Permissão de localização negada. Ative a localização deste site no navegador para ver você no mapa e compartilhar sua posição; sem isso, use os botões de navegação dos endereços.':'Não consegui obter sua localização agora (sinal de GPS). O mapa continua disponível e os botões de navegação também.');
+      if(e.code===1){sharingRef.current=false;setSharing(false);}
+    },{enableHighAccuracy:true,maximumAge:10000,timeout:20000});
+    return()=>{if(watch.current!=null)navigator.geolocation.clearWatch(watch.current);watch.current=null};
+  },[access?.papel]);
+  useEffect(()=>()=>{clearInterval(beat.current)},[]);
   async function run(fn){if(busy)return;setBusy(true);setMsg('');try{return await fn()}catch(e){setMsg(e.message)}finally{setBusy(false)}}
   async function publish(){lastPub.current=Date.now();await call('atualizarPresenca',{online:true,compartilhar:sharingRef.current&&!!pos.current,...(sharingRef.current&&pos.current?pos.current:{})})}
   async function goOnline(){await run(async()=>{await call('atualizarPresenca',{online:true,compartilhar:false});setOnline(true);beat.current=setInterval(()=>publish().catch(()=>{}),20000);enablePush().then(r=>{if(!r.ok)setMsg(r.mensagem)}).catch(()=>{})})}
-  async function goOffline(){clearInterval(beat.current);if(watch.current!=null)navigator.geolocation?.clearWatch(watch.current);watch.current=null;pos.current=null;sharingRef.current=false;setSharing(false);setOnline(false);try{await call('atualizarPresenca',{online:false})}catch{}}
-  function share(){if(sharing){if(watch.current!=null)navigator.geolocation.clearWatch(watch.current);watch.current=null;pos.current=null;sharingRef.current=false;setSharing(false);run(()=>call('atualizarPresenca',{online:true,compartilhar:false}));return}
+  async function goOffline(){clearInterval(beat.current);sharingRef.current=false;setSharing(false);setOnline(false);try{await call('atualizarPresenca',{online:false})}catch{}}
+  function share(){
+    if(sharing){sharingRef.current=false;setSharing(false);run(()=>call('atualizarPresenca',{online:true,compartilhar:false}));return}
     if(!navigator.geolocation){setMsg('GPS não disponível neste aparelho.');return}
-    sharingRef.current=true;setSharing(true);watch.current=navigator.geolocation.watchPosition(p=>{pos.current={lat:p.coords.latitude,lng:p.coords.longitude};if(Date.now()-lastPub.current>15000)publish().catch(()=>{})},()=>{sharingRef.current=false;setSharing(false);setMsg('Permissão de localização não concedida.')},{enableHighAccuracy:false,maximumAge:30000});}
+    sharingRef.current=true;setSharing(true);
+    if(pos.current)publish().catch(()=>{});
+    else navigator.geolocation.getCurrentPosition(p=>{const pt={lat:p.coords.latitude,lng:p.coords.longitude};pos.current=pt;setPosition(pt);setGeoMsg('');publish().catch(()=>{})},e=>{sharingRef.current=false;setSharing(false);setMsg(e.code===1?'Permissão de localização negada. Ative a localização deste site no navegador para compartilhar sua posição.':'Não consegui obter sua localização agora (sinal de GPS).');},{enableHighAccuracy:true,timeout:20000});
+  }
+  const route=courierRoute(current),stageLabel=current?courierStageLabel(current.status):'';
+  const mapa=<><Suspense fallback={<div className="moto-map" style={{height:tab==='inicio'?340:300}} aria-label="Carregando mapa"/>}><CourierMap position={position} route={route} stageLabel={stageLabel} height={tab==='inicio'?340:300}/></Suspense>{geoMsg&&<p className="moto-msg" role="alert">{geoMsg}</p>}{!position&&!geoMsg&&<p className="muted">Buscando sua localização…</p>}</>;
   if(loading)return <main className="moto"><p>Verificando acesso…</p></main>;
   if(!user)return <Login contexto="motoboy"/>;
   if(!access||access.ativo!==true||!['motoboy','motoboy_proprio'].includes(access.papel))return <main className="moto"><section className="moto-card"><h1>Acesso não habilitado</h1><p>Solicite o vínculo da sua conta.</p><button className="btn" onClick={()=>logout('motoboy')}>Sair</button></section></main>;
@@ -32,16 +58,16 @@ export function Motoboy(){
     <header className="moto-head"><LogoMark size={46}/><div className="moto-head-text"><strong>Tocou, Chegou</strong><small>{access.nome}{proprio?' · entrega própria':''}</small></div><button className="btn secondary" onClick={async()=>{await goOffline();logout('motoboy')}}>Sair</button></header>
     {msg&&<p className="moto-msg" role="alert">{msg}</p>}{(offers.error||deliveries.error)&&<p className="moto-msg" role="alert">Não foi possível carregar ofertas/entregas. Verifique a conexão e recarregue.</p>}
     {install&&<button className="btn moto-install" onClick={async()=>{install.prompt();await install.userChoice;setInstall(null)}}>Instalar app na tela inicial</button>}
-    {tab==='inicio'&&<section className="moto-card"><h1>{online?'Disponível':'Indisponível'}</h1><p>{proprio?'Fique online para a loja acompanhar sua entrega.':'Fique online para receber ofertas.'}</p>
+    {tab==='inicio'&&<section className="moto-card"><h1>{online?'Disponível':'Indisponível'}</h1>{mapa}<p>{proprio?'Fique online para a loja acompanhar sua entrega.':'Fique online para receber ofertas.'}</p>
       <button className="btn" disabled={busy} onClick={online?goOffline:goOnline}>{online?'Ficar offline':'Ficar online'}</button>
       {online&&<button className="btn secondary" onClick={share}>{sharing?'Parar de compartilhar posição':'Compartilhar posição (GPS)'}</button>}
-      <p>{current?'Entrega em andamento: '+statusLabel[current.status]:'Sem entrega em andamento.'}</p>
+      <p>{current?'Entrega em andamento: '+statusLabel[current.status]:'Sem entrega em andamento.'}</p>{perfil.item&&<p><small>Login: {maskPhone(perfil.item.celularNorm||perfil.item.celular)}{perfil.item.placa?' · Placa '+maskPlate(perfil.item.placa):''}{(perfil.item.cpf||perfil.item.documentoNorm)?' · CPF '+maskDocumentPartial(perfil.item.cpf||perfil.item.documentoNorm):''}</small></p>}
       <button className="btn secondary" onClick={()=>setTab(current?'entrega':'ofertas')}>{current?'Abrir entrega':'Ver ofertas'}</button></section>}
     {tab==='ofertas'&&<section><h1>Ofertas</h1>{proprio?<p>Entrega própria: as entregas chegam direto da sua loja, sem ofertas.</p>:!online?<p>Ative a disponibilidade na tela Início.</p>:offers.items.filter(o=>!rejected.includes(o.id)).map(o=><article className="moto-card" key={o.id}><h2>{o.estabelecimentoNome}</h2><p>{o.cidade} · {o.distanciaMetros?(o.distanciaMetros/1000).toFixed(1)+' km · ':''}{o.paradas} parada(s)</p><p>Você recebe</p><strong className="moto-amount">{brl(o.repasseCentavos)}</strong>
       <button className="btn" disabled={busy||!!current} onClick={()=>run(async()=>{await call('aceitarEntrega',{id:o.id});setTab('entrega')})}>Aceitar oferta</button>
       <button className="btn secondary" onClick={()=>setRejected(x=>[...x,o.id])}>Recusar</button></article>)}
       {online&&!proprio&&!offers.loading&&!offers.items.filter(o=>!rejected.includes(o.id)).length&&<p>Nenhuma oferta disponível.</p>}</section>}
-    {tab==='entrega'&&<section><h1>Entrega atual</h1>{!current?<p>Nenhuma entrega em andamento.</p>:<article className="moto-card"><h2>{statusLabel[current.status]}</h2><p><strong>Coleta:</strong> {current.coleta}</p><a className="btn secondary" href={mapsUrl(current.coleta)} target="_blank" rel="noreferrer">Abrir coleta no mapa</a>
+    {tab==='entrega'&&<section><h1>Entrega atual</h1>{!current?<><p>Nenhuma entrega em andamento.</p>{mapa}</>:<article className="moto-card"><h2>{statusLabel[current.status]}</h2>{mapa}<p><strong>Coleta:</strong> {current.coleta}</p><a className="btn secondary" href={mapsUrl(current.coleta)} target="_blank" rel="noreferrer">Abrir coleta no mapa</a>
       {current.destinos?.map((x,i)=><div className="moto-stop" key={i}><p><strong>Destino {i+1}:</strong> {x}</p><a className="btn secondary" href={mapsUrl(x)} target="_blank" rel="noreferrer">Abrir destino {i+1} no mapa</a></div>)}
       {current.observacoes&&<p>{current.observacoes}</p>}
       {!proprio&&current.repasseCentavos!=null&&<><p>Você recebe</p><strong className="moto-amount">{brl(current.repasseCentavos)}</strong></>}

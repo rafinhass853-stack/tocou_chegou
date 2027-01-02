@@ -40,53 +40,123 @@ function normalizedFence(raw){
   const raio=Number(raw.raio);need(Number.isFinite(raio)&&raio>=20&&raio<=20000,'Raio deve estar entre 20 e 20.000 metros.');
   return {tipo:'circulo',...point(raw),raio};
 }
-function form(t,d){
-  const nome=D.clean(d.nome,180),numero=D.digits(t==='motoboy'?d.cpf:d.documento),email=D.clean(d.email,254).toLowerCase();
-  need(nome.length>=2,'Informe o nome.');need(D.validDocument(numero,t),'CPF/CNPJ inválido.');need(t==='estabelecimento'?(!email||D.emailValid(email)):D.emailValid(email),t==='estabelecimento'?'E-mail de contato inválido.':'Informe um e-mail real para o acesso.');
-  const celular=D.digits(d.celular);need(celular.length>=10&&celular.length<=13,'Telefone inválido.');
+// legado=true é só para reler cadastro antigo ao definir senha/reativar: o
+// telefone da loja (contato, não credencial) e um e-mail de contato inválido
+// não travam a operação. Cadastro/edição (salvarCadastro) é sempre estrito e,
+// para o motoboy, o telefone é a credencial: inválido bloqueia até corrigir.
+function form(t,d,{legado=false}={}){
+  const nome=D.clean(d.nome,180),numero=D.digits(t==='motoboy'?d.cpf:d.documento);
+  let email=D.clean(d.email,254).toLowerCase();
+  need(nome.length>=2,'Informe o nome.');need(D.validDocument(numero,t),'CPF/CNPJ inválido.');
+  if(email&&!D.emailValid(email)){need(legado,'E-mail de contato inválido.');email=''}
+  const celularNorm=D.normalizePhone(d.celular);
+  need(celularNorm||(legado&&t==='estabelecimento'&&D.digits(d.celular).length>=10),t==='motoboy'?'Informe o telefone brasileiro com DDD do motoboy — é o login dele no app.':'Informe um telefone brasileiro com DDD.');
+  const celular=celularNorm||D.digits(d.celular);
   if(t==='estabelecimento'){
     const endereco=D.clean(d.endereco,350),responsavel=D.clean(d.responsavel),cidade=D.clean(d.cidade,100);
     need(endereco&&responsavel&&cidade,'Informe endereço, cidade e responsável.');
     const slug=D.slug(d.slug||d.slugManual||nome).slice(0,64);need(slug.length>=3,'Slug precisa de 3 a 64 caracteres.');
-    return {nome,documento:numero,documentoNorm:numero,email,celular,endereco,responsavel,cidade,slug,cerca:normalizedFence(d.cerca),...(typeof d.producaoAtiva==='boolean'?{producaoAtiva:d.producaoAtiva}:{})};
+    return {nome,documento:numero,documentoNorm:numero,email,celular,celularNorm:celularNorm||'',endereco,responsavel,cidade,slug,cerca:normalizedFence(d.cerca),...(typeof d.producaoAtiva==='boolean'?{producaoAtiva:d.producaoAtiva}:{})};
   }
-  const cnh=D.clean(d.cnh,30),cnhCategoria=D.clean(d.cnhCategoria,10).toUpperCase(),cnhValidade=D.clean(d.cnhValidade,10),placa=D.clean(d.placa,10).toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const cnh=D.clean(d.cnh,30),cnhCategoria=D.clean(d.cnhCategoria,10).toUpperCase(),cnhValidade=D.clean(d.cnhValidade,10),placa=D.normalizePlate(D.clean(d.placa,10));
   need(/^\d{4}-\d{2}-\d{2}$/.test(cnhValidade)&&!Number.isNaN(Date.parse(cnhValidade))&&new Date(cnhValidade+'T23:59:59-03:00')>new Date(),'Informe validade da CNH vigente (AAAA-MM-DD).');
-  need(cnh&&cnhCategoria.includes('A')&&/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placa),'Confira CNH, categoria e placa.');
+  need(cnh&&cnhCategoria.includes('A')&&D.validPlate(placa),'Confira CNH, categoria e placa (Mercosul ABC1D23 ou antiga ABC1234).');
   need(d.elegibilidadeVerificada===true,'Confirme que a documentação e a elegibilidade do adulto foram verificadas.');
   const pix=D.clean(d.pix,160);need(pix.length>=3,'Informe a chave Pix para repasse.');
-  return {nome,cpf:numero,documentoNorm:numero,email,celular,cnh,cnhCategoria,cnhValidade,placa,modelo:D.clean(d.modelo,80),pix,elegibilidadeVerificada:true,testeSemAnexos:d.testeSemAnexos===true};
+  return {nome,cpf:numero,documentoNorm:numero,email,celular,celularNorm:celular,cnh,cnhCategoria,cnhValidade,placa,modelo:D.clean(d.modelo,80),pix,elegibilidadeVerificada:true,testeSemAnexos:d.testeSemAnexos===true};
 }
 // Exceção de teste (só ADM marca no cadastro): libera acesso sem os 4 anexos.
 // Regra geral de produção continua exigindo foto, CNH, endereço e documento do veículo.
 const anexosOk=e=>e?.testeSemAnexos===true||['fotoPerfil','habilitacao','comprovanteEndereco','documentoVeiculo'].every(k=>e?.anexos?.[k]?.estado==='recebido');
+// Login do motoboy é o telefone, único entre motoboys da plataforma e
+// motoboys próprios de loja (mesmo PWA /motoboy). Loja/cliente podem ter o
+// mesmo telefone: não são credencial de motoboy. A reserva em
+// identificadores fecha a corrida; as consultas por variantes acham o
+// cadastro legado gravado sem o 55.
+const courierPapel=collName=>collName==='motoboysProprios'?'motoboy_proprio':'motoboy';
+async function courierPhoneOwners(phone,exclude){
+  const owners=new Map();
+  for(const collName of ['motoboys','motoboysProprios']){
+    const snaps=await Promise.all([
+      db.collection(collName).where('celularNorm','==',phone).get(),
+      db.collection(collName).where('celular','in',D.phoneVariants(phone)).get(),
+    ]);
+    for(const snap of snaps)for(const doc of snap.docs){
+      if(exclude&&exclude.coll===collName&&exclude.id===doc.id)continue;
+      const data=doc.data();
+      if(D.normalizePhone(data.celularNorm||data.celular)===phone)owners.set(collName+'/'+doc.id,{coll:collName,id:doc.id,data});
+    }
+  }
+  return [...owners.values()];
+}
+async function assertCourierPhoneFree(phone,exclude){
+  need(!(await courierPhoneOwners(phone,exclude)).length,'Este telefone já é o login de outro motoboy. Confira o número ou revise o cadastro existente.','already-exists');
+}
+// Troca o e-mail da conta Auth existente pelo derivado do telefone,
+// preservando UID e senha (histórico, entregas e repasses intactos). Não
+// devolve nem expõe o e-mail anterior. Se o derivado já for de outra conta,
+// para sem tocar em nada.
+async function migrateCourierLogin(collName,entityId,opts={}){
+  const eRef=ref(collName,entityId),e=(await eRef.get()).data();
+  need(e?.authUid,'Motoboy sem acesso vinculado.','failed-precondition');
+  const phone=D.normalizePhone(opts.phone||e.celularNorm||e.celular);
+  need(phone,'Telefone do motoboy inválido. Corrija o cadastro antes de habilitar o login.','failed-precondition');
+  const login=D.courierLoginEmail(phone),papel=courierPapel(collName);
+  const access=(await ref('acessos',e.authUid).get()).data();
+  need(access&&access.entidadeId===entityId&&access.papel===papel,'Vínculo de acesso precisa de revisão.','failed-precondition');
+  await assertCourierPhoneFree(phone,{coll:collName,id:entityId});
+  let account;
+  try{account=await auth.getUser(e.authUid)}catch(ex){if(ex.code==='auth/user-not-found')err('Conta vinculada não encontrada. Revise o vínculo no Firebase.','failed-precondition');throw ex}
+  need(account.customClaims?.admin!==true&&!account.disabled,'Conta protegida ou desativada no Firebase; revise o vínculo.','failed-precondition');
+  if(account.email!==login){
+    try{const other=await auth.getUserByEmail(login);need(other.uid===e.authUid,'Este telefone já pertence a outra conta de acesso. Revise no Firebase.','already-exists')}
+    catch(ex){if(ex.code!=='auth/user-not-found')throw ex}
+    await auth.updateUser(e.authUid,{email:login,emailVerified:false});
+  }
+  const contactEmail=Object.hasOwn(opts,'contactEmail')?opts.contactEmail:(e.email||'');
+  await db.runTransaction(async tx=>{
+    const current=(await tx.get(eRef)).data();
+    need(current?.authUid===e.authUid,'Cadastro mudou; revise e tente novamente.','aborted');
+    const key=ref('identificadores',publicKey('motoboy-telefone',phone)),keySnap=await tx.get(key);
+    need(!keySnap.exists||keySnap.data().entidadeId===entityId,'Este telefone já é o login de outro motoboy.','already-exists');
+    tx.set(key,{entidadeId:entityId,tipo:papel});
+    tx.update(eRef,{celular:phone,celularNorm:phone,acessoLogin:'telefone',atualizadoEm:now()});
+    tx.update(ref('acessos',e.authUid),{loginEmail:login,email:contactEmail,nome:opts.nome||current.nome||access.nome,atualizadoEm:now()});
+    audit(tx,e.authUid,'migrar_login_telefone',entityId);
+  });
+  return {ok:true};
+}
 async function provision(actor,t,entityId){
   need(t==='motoboy','Para estabelecimentos, utilize Definir senha.','failed-precondition');
   const eRef=ref(coll(t),entityId),s=await eRef.get(),e=s.data();
   need(e&&e.ativo!==false,'Cadastro inexistente ou suspenso.','failed-precondition');
   if(t==='motoboy')need(anexosOk(e),'Anexe foto, habilitação, comprovante de endereço e documento do veículo antes de emitir o acesso.','failed-precondition');
   need(!operacaoAtiva(e),'Outra alteração de acesso está em andamento.','aborted');
-  const data=form(t,e);
+  const data=form(t,e,{legado:true}),login=D.courierLoginEmail(data.celular);
+  await assertCourierPhoneFree(data.celular,{coll:coll(t),id:entityId});
   // Deterministic server UID makes retry after a partial Auth operation safe.
   const uid=e.authUid||'tc_'+entityId;
   let account;
   try {account=await auth.getUser(uid)} catch(ex){if(ex.code!=='auth/user-not-found')throw ex}
-  if(account){need(account.email===data.email,'E-mail do acesso existente diverge. Solicite revisão.','failed-precondition')}
-  else {
-    try {account=await auth.createUser({uid,email:data.email,password:randomBytes(32).toString('base64url'),displayName:data.nome});}
-    catch(ex){if(ex.code==='auth/email-already-exists')err('Este e-mail já pertence a outra conta. Use um e-mail exclusivo ou revise a conta no Firebase.','already-exists');throw ex}
+  if(account){
+    need(account.email===login||account.email===data.email,'Acesso existente diverge do cadastro. Solicite revisão.','failed-precondition');
+    if(account.email!==login)await auth.updateUser(uid,{email:login,emailVerified:false});
+  } else {
+    try {account=await auth.createUser({uid,email:login,password:randomBytes(32).toString('base64url'),displayName:data.nome});}
+    catch(ex){if(ex.code==='auth/email-already-exists')err('Este telefone já pertence a outra conta de acesso. Revise o cadastro no Firebase.','already-exists');throw ex}
   }
   await db.runTransaction(async tx=>{
     const current=(await tx.get(eRef)).data();
-    need(current&&current.ativo!==false&&!operacaoAtiva(current)&&current.email===data.email&&(!current.authUid||current.authUid===uid),'Cadastro mudou; revise e tente novamente.','failed-precondition');
+    need(current&&current.ativo!==false&&!operacaoAtiva(current)&&D.normalizePhone(current.celularNorm||current.celular)===data.celular&&(!current.authUid||current.authUid===uid),'Cadastro mudou; revise e tente novamente.','failed-precondition');
     const aRef=ref('acessos',uid),previous=(await tx.get(aRef)).data();
     need(!previous||(previous.entidadeId===entityId&&previous.papel===t),'Vínculo de acesso conflitante.','failed-precondition');
-    tx.set(aRef,{papel:t,entidadeId:entityId,nome:data.nome,email:data.email,ativo:true,atualizadoEm:now()},{merge:true});
-    tx.update(eRef,{authUid:uid,acessoStatus:'ativo',senhaPainel:FieldValue.delete(),atualizadoEm:now()});
+    tx.set(ref('identificadores',publicKey('motoboy-telefone',data.celular)),{entidadeId:entityId,tipo:t});
+    tx.set(aRef,{papel:t,entidadeId:entityId,nome:data.nome,email:data.email,loginEmail:login,ativo:true,atualizadoEm:now()},{merge:true});
+    tx.update(eRef,{authUid:uid,acessoStatus:'ativo',acessoLogin:'telefone',celular:data.celular,celularNorm:data.celular,senhaPainel:FieldValue.delete(),atualizadoEm:now()});
     audit(tx,actor.uid,'provisionar_acesso',entityId);
   });
   // Never store the invitation URL in Firestore or logs. The ADMIN shares it privately.
-  const invite=await auth.generatePasswordResetLink(data.email);
+  const invite=await auth.generatePasswordResetLink(login);
   return {id:entityId,invite};
 }
 const operacaoAtiva=e=>Number(e?.acessoOperacao?.ateMs)>Date.now();
@@ -100,9 +170,11 @@ async function setPassword(actor,t,entityId,password){
   const eRef=ref(coll(t),entityId),initial=(await eRef.get()).data();
   need(initial&&initial.ativo!==false,'Cadastro inexistente ou suspenso.','failed-precondition');
   if(t==='motoboy')need(anexosOk(initial),'Anexe foto, habilitação, comprovante de endereço e documento do veículo antes de definir o acesso.','failed-precondition');
-  const data=form(t,{...initial,documento:initial.documento||initial.documentoNorm||initial.cpf,cpf:initial.cpf||initial.documentoNorm});
+  const data=form(t,{...initial,documento:initial.documento||initial.documentoNorm||initial.cpf,cpf:initial.cpf||initial.documentoNorm},{legado:true});
   checkPassword(password,data.documentoNorm);
-  const login=t==='estabelecimento'?D.loginEmail(data.documentoNorm):data.email;
+  if(t==='motoboy')need(password!==data.celular&&password!==data.celular.slice(2),'Não utilize o telefone como senha.');
+  const login=t==='estabelecimento'?D.loginEmail(data.documentoNorm):D.courierLoginEmail(data.celular);
+  if(t==='motoboy')await assertCourierPhoneFree(data.celular,{coll:coll(t),id:entityId});
   // Move a legacy store from email to a separate document account. Updating
   // the old Auth email would generate a recovery link to the former address.
   const migrating=t==='estabelecimento'&&!!initial.authUid&&initial.acessoLogin!=='documento';
@@ -113,7 +185,10 @@ async function setPassword(actor,t,entityId,password){
   await db.runTransaction(async tx=>{
     const current=(await tx.get(eRef)).data(),a=(await tx.get(aRef)).data(),oldAccess=oldRef?(await tx.get(oldRef)).data():a;
     const key=ref('identificadores',publicKey(t,data.documentoNorm)),keySnap=await tx.get(key);
-    need(current&&current.ativo!==false&&!operacaoAtiva(current)&&current.authUid===initial.authUid&&D.digits(current.documentoNorm||current.documento||current.cpf)===data.documentoNorm&&current.email===initial.email,'Cadastro mudou ou acesso em alteração. Tente novamente.','aborted');
+    const phoneKey=t==='motoboy'?ref('identificadores',publicKey('motoboy-telefone',data.celular)):null,phoneSnap=phoneKey?await tx.get(phoneKey):null;
+    need(!phoneSnap?.exists||phoneSnap.data().entidadeId===entityId,'Este telefone já é o login de outro motoboy.','already-exists');
+    if(phoneKey)tx.set(phoneKey,{entidadeId:entityId,tipo:t});
+    need(current&&current.ativo!==false&&!operacaoAtiva(current)&&current.authUid===initial.authUid&&D.digits(current.documentoNorm||current.documento||current.cpf)===data.documentoNorm,'Cadastro mudou ou acesso em alteração. Tente novamente.','aborted');
     need(!a||(a.entidadeId===entityId&&a.papel===t),'Vínculo de acesso conflitante.','failed-precondition');
     if(initial.authUid)need(oldAccess&&oldAccess.entidadeId===entityId&&oldAccess.papel===t,'Vínculo existente precisa de revisão.','failed-precondition');
     need(!keySnap.exists||keySnap.data().entidadeId===entityId,'Documento já cadastrado.','already-exists');
@@ -130,7 +205,10 @@ async function setPassword(actor,t,entityId,password){
     if(account){
       need(account.customClaims?.admin!==true&&!account.disabled,'Conta protegida ou desativada no Firebase; revise o vínculo.','failed-precondition');
       need((initial.authUid&&!migrating)||account.email===login,'Conta conflitante. Revise o vínculo no Firebase.','failed-precondition');
-      if(t==='motoboy')need(account.email===login,'E-mail da conta diverge. Revise o vínculo.','failed-precondition');
+      if(account.email!==login){
+        try{const other=await auth.getUserByEmail(login);need(other.uid===uid,'Este login já pertence a outra conta de acesso. Revise no Firebase.','already-exists')}
+        catch(ex){if(ex.code!=='auth/user-not-found')throw ex}
+      }
       await auth.updateUser(uid,{email:login,emailVerified:false,password,displayName:data.nome});
     } else {
       need(!initial.authUid||migrating,'Conta vinculada não encontrada. Revise o vínculo no Firebase.','failed-precondition');
@@ -141,10 +219,10 @@ async function setPassword(actor,t,entityId,password){
     await db.runTransaction(async tx=>{
       const current=(await tx.get(eRef)).data(),a=(await tx.get(aRef)).data(),prior=oldRef?(await tx.get(oldRef)).data():null;
       need(current?.acessoOperacao?.id===lock&&current.ativo!==false&&(!a||(a.entidadeId===entityId&&a.papel===t))&&(!oldRef||(prior?.entidadeId===entityId&&prior?.papel===t)),'Cadastro mudou; revise e tente novamente.','aborted');
-      tx.set(aRef,{papel:t,entidadeId:entityId,nome:data.nome,email:t==='estabelecimento'?data.email:login,...(t==='estabelecimento'?{loginEmail:login}:{}),ativo:true,senhaRedefinidaEmSeg:minSession,atualizadoEm:now()},{merge:true});
+      tx.set(aRef,{papel:t,entidadeId:entityId,nome:data.nome,email:data.email,loginEmail:login,ativo:true,senhaRedefinidaEmSeg:minSession,atualizadoEm:now()},{merge:true});
       if(oldRef)tx.update(oldRef,{ativo:false,migradoParaUid:uid,atualizadoEm:now()});
-      tx.update(eRef,{authUid:uid,acessoStatus:'ativo',acessoLogin:t==='estabelecimento'?'documento':'email',documentoNorm:data.documentoNorm,senhaDefinidaEm:now(),senhaPainel:FieldValue.delete(),acessoOperacao:FieldValue.delete(),atualizadoEm:now()});
-      audit(tx,actor.uid,migrating?'migrar_login_documento':initial.authUid?'redefinir_senha':'criar_acesso',entityId);
+      tx.update(eRef,{authUid:uid,acessoStatus:'ativo',acessoLogin:t==='estabelecimento'?'documento':'telefone',documentoNorm:data.documentoNorm,...(t==='motoboy'?{celular:data.celular,celularNorm:data.celular}:{}),senhaDefinidaEm:now(),senhaPainel:FieldValue.delete(),acessoOperacao:FieldValue.delete(),atualizadoEm:now()});
+      audit(tx,actor.uid,migrating?'migrar_login_documento':t==='motoboy'&&initial.authUid&&initial.acessoLogin!=='telefone'?'migrar_login_telefone':initial.authUid?'redefinir_senha':'criar_acesso',entityId);
     });
     if(migrating){
       try{await auth.updateUser(initial.authUid,{disabled:true});await auth.revokeRefreshTokens(initial.authUid)}
@@ -168,7 +246,9 @@ async function setPassword(actor,t,entityId,password){
 exports.definirSenha=admin((a,d)=>setPassword(a,type(d.tipo),id(d.id),d.senha));
 exports.salvarCadastro=admin(async (a,d)=>{
   const t=type(d.tipo),data=form(t,d.dados||{}),eRef=d.id?ref(coll(t),id(d.id)):db.collection(coll(t)).doc();
-  if(d.senha!==undefined&&d.senha!=='')checkPassword(d.senha,data.documentoNorm);
+  if(d.senha!==undefined&&d.senha!==''){checkPassword(d.senha,data.documentoNorm);if(t==='motoboy')need(d.senha!==data.celular&&d.senha!==data.celular.slice(2),'Não utilize o telefone como senha.')}
+  if(t==='motoboy')await assertCourierPhoneFree(data.celular,{coll:coll(t),id:eRef.id});
+  const before=d.id?(await eRef.get()).data():null;
   // Legacy records lack documentoNorm; compare canonical values during transition.
   const legacy=await db.collection(coll(t)).get();
   need(!legacy.docs.some(x=>x.id!==eRef.id&&D.digits(x.data().documentoNorm||x.data().documento||x.data().cpf)===data.documentoNorm),'Documento já cadastrado.','already-exists');
@@ -177,13 +257,23 @@ exports.salvarCadastro=admin(async (a,d)=>{
     const old=(await tx.get(eRef)).data();
     if(d.id)need(old,'Cadastro não encontrado.','not-found');
     need(!operacaoAtiva(old),'Outra alteração de acesso está em andamento.','aborted');
-    if(old?.authUid)need(D.digits(old.documentoNorm||old.documento||old.cpf)===data.documentoNorm&&(t==='estabelecimento'||old.email===data.email),'Documento ou e-mail de login vinculados exigem revisão administrativa específica.','failed-precondition');
+    // Documento vinculado não muda; telefone do motoboy pode mudar (é o login
+    // e a conta Auth acompanha abaixo, mesmo UID/senha) e e-mail é só contato.
+    if(old?.authUid)need(D.digits(old.documentoNorm||old.documento||old.cpf)===data.documentoNorm,'Documento vinculado ao acesso exige revisão administrativa específica.','failed-precondition');
     const key=ref('identificadores',publicKey(t,data.documentoNorm)),keySnap=await tx.get(key);
     need(!keySnap.exists||keySnap.data().entidadeId===eRef.id,'Documento já cadastrado.','already-exists');
     const slugKey=t==='estabelecimento'?ref('identificadores',publicKey('slug',data.slug)):null;
     const draft=t==='estabelecimento'&&old?(await tx.get(ref('cardapios',eRef.id))).data():null;
     if(slugKey){const k=await tx.get(slugKey);need(!k.exists||k.data().entidadeId===eRef.id,'Slug já utilizado.','already-exists')}
+    const phoneKey=t==='motoboy'?ref('identificadores',publicKey('motoboy-telefone',data.celular)):null;
+    const phoneSnap=phoneKey?await tx.get(phoneKey):null;
+    need(!phoneSnap?.exists||phoneSnap.data().entidadeId===eRef.id,'Este telefone já é o login de outro motoboy.','already-exists');
+    const oldPhone=t==='motoboy'?D.normalizePhone(old?.celularNorm||old?.celular):null;
+    const oldPhoneKey=oldPhone&&oldPhone!==data.celular?ref('identificadores',publicKey('motoboy-telefone',oldPhone)):null;
+    const oldPhoneSnap=oldPhoneKey?await tx.get(oldPhoneKey):null;
     tx.set(key,{entidadeId:eRef.id,tipo:t});
+    if(phoneKey)tx.set(phoneKey,{entidadeId:eRef.id,tipo:t});
+    if(oldPhoneSnap?.exists&&oldPhoneSnap.data().entidadeId===eRef.id)tx.delete(oldPhoneKey);
     if(slugKey)tx.set(slugKey,{entidadeId:eRef.id,tipo:'slug'});
     if(old?.documentoNorm&&old.documentoNorm!==data.documentoNorm)tx.delete(ref('identificadores',publicKey(t,old.documentoNorm)));
     if(old?.slug&&old.slug!==data.slug)tx.delete(ref('identificadores',publicKey('slug',old.slug)));
@@ -194,7 +284,7 @@ exports.salvarCadastro=admin(async (a,d)=>{
       tx.create(eRef,{...fixed,ativo:true,acessoStatus:'pendente',criadoEm:now(),...(t==='estabelecimento'?{saldoCentavos:0,financeiroRevisado:true,producaoAtiva:fixed.producaoAtiva===true}:{} )});
     }
     if(t==='estabelecimento'&&old&&typeof data.producaoAtiva==='boolean'&&draft?.slugReservado){tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:data.producaoAtiva,vitrine:data.producaoAtiva&&old.ativo===true&&old.pausadaCobranca!==true},{merge:true})}
-    if(old?.authUid)tx.update(ref('acessos',old.authUid),{nome:data.nome,...(t==='estabelecimento'?{email:data.email}:{}),atualizadoEm:now()});
+    if(old?.authUid)tx.update(ref('acessos',old.authUid),{nome:data.nome,email:data.email,atualizadoEm:now()});
     audit(tx,a.uid,old?'editar_cadastro':'criar_cadastro',eRef.id);
   });
   if(d.senha!==undefined&&d.senha!==''){
@@ -205,16 +295,43 @@ exports.salvarCadastro=admin(async (a,d)=>{
     try {return await provision(a,t,eRef.id)}
     catch(ex){return {id:eRef.id,pendente:true,mensagem:ex instanceof HttpsError?ex.message:'Cadastro salvo; a emissão do convite falhou. Tente novamente na lista.'}}
   }
+  // Telefone novo (ou conta antiga por e-mail): migra o login preservando
+  // UID/senha. Se falhar aqui, o primeiro acesso pelo telefone conclui a
+  // migração (prepararLoginMotoboy) — o cadastro já está salvo e espelhado.
+  if(t==='motoboy'&&before?.authUid&&(before.acessoLogin!=='telefone'||D.normalizePhone(before.celularNorm||before.celular)!==data.celular)){
+    try{await migrateCourierLogin(coll(t),eRef.id,{phone:data.celular,contactEmail:data.email,nome:data.nome})}
+    catch{return {id:eRef.id,pendente:true,mensagem:'Cadastro salvo. O login pelo telefone será concluído no primeiro acesso do motoboy; se ele não entrar, defina uma nova senha na lista.'}}
+  }
   return {id:eRef.id};
 });
 exports.emitirConvite=admin((a,d)=>provision(a,type(d.tipo),id(d.id)));
+// Primeiro acesso do motoboy antigo (conta por e-mail real): o app chama
+// isto só depois que o login derivado falha, e tenta de novo com a mesma
+// senha. A resposta é sempre {ok:true} — não enumera contas, não devolve
+// e-mail de ninguém e não concede acesso (a senha continua sendo exigida
+// pelo Firebase Auth). Telefone duplicado entre cadastros, cadastro sem
+// acesso ou telefone inválido: nada acontece e o login falha genérico até
+// o ADM/loja corrigir o cadastro e definir a senha.
+exports.prepararLoginMotoboy=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
+  try{
+    const phone=D.normalizePhone(request.data?.telefone);
+    if(!phone)return {ok:true};
+    const owners=await courierPhoneOwners(phone);
+    if(owners.length!==1)return {ok:true};
+    const owner=owners[0];
+    if(!owner.data.authUid||owner.data.ativo===false)return {ok:true};
+    if(owner.data.acessoLogin==='telefone'&&owner.data.celularNorm===phone)return {ok:true};
+    await migrateCourierLogin(owner.coll,owner.id,{phone});
+  }catch{/* resposta genérica sempre */}
+  return {ok:true};
+});
 exports.alterarAtivo=admin(async(a,d)=>{
   const t=type(d.tipo),entityId=id(d.id),eRef=ref(coll(t),entityId);
   need(typeof d.ativo==='boolean','Status inválido.');
   await db.runTransaction(async tx=>{
     const e=(await tx.get(eRef)).data();need(e,'Cadastro não encontrado.','not-found');
     need(!operacaoAtiva(e),'Outra alteração de acesso está em andamento.','aborted');
-    if(d.ativo&&t==='motoboy')form(t,e);
+    if(d.ativo&&t==='motoboy')form(t,e,{legado:true});
     const ar=e.authUid?ref('acessos',e.authUid):null,as=ar?await tx.get(ar):null;
     const draft=t==='estabelecimento'?(await tx.get(ref('cardapios',entityId))).data():null;
     tx.update(eRef,{ativo:d.ativo,atualizadoEm:now()});
@@ -457,24 +574,38 @@ exports.salvarEntregaPropria=op(['estabelecimento','adm'],async(a,d)=>{
     audit(tx,a.uid,'salvar_entrega_propria',storeId);
   });return {ok:true};
 });
+// Motoboy próprio: mesmo login do motoboy da plataforma (telefone + senha no
+// PWA), telefone único entre os dois cadastros. E-mail é contato opcional;
+// CPF e placa são opcionais e, quando informados, validados e espelhados.
+function proprioForm(d){
+  const nome=D.clean(d.nome,120),email=D.clean(d.email,254).toLowerCase();
+  need(nome.length>=2,'Informe o nome do motoboy.');
+  need(!email||D.emailValid(email),'E-mail de contato inválido.');
+  const celular=D.normalizePhone(d.celular);
+  need(celular,'Informe o telefone brasileiro com DDD do motoboy — é o login dele no app.');
+  const cpf=D.digits(d.cpf);
+  need(!cpf||D.validDocument(cpf,'motoboy'),'CPF inválido.');
+  const placa=D.normalizePlate(D.clean(d.placa,10));
+  need(!placa||D.validPlate(placa),'Placa inválida (Mercosul ABC1D23 ou antiga ABC1234).');
+  return {nome,email,celular,celularNorm:celular,cpf,documentoNorm:cpf,placa};
+}
 exports.cadastrarMotoboyProprio=op(['estabelecimento','adm'],async(a,d)=>{
   const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId;
-  const nome=D.clean(d.nome,120),email=D.clean(d.email,254).toLowerCase(),celular=D.digits(d.celular);
-  const placa=D.clean(d.placa,10).toUpperCase().replace(/[^A-Z0-9]/g,'');
-  need(nome.length>=2&&D.emailValid(email)&&celular.length>=10&&celular.length<=13,'Informe nome, e-mail real e celular do motoboy.');
-  need(!placa||/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placa),'Placa inválida.');
-  need(D.validPassword(d.senha),'Defina uma senha de 10 a 128 caracteres para o motoboy.');
+  const data=proprioForm(d),login=D.courierLoginEmail(data.celular);
+  need(D.validPassword(d.senha)&&d.senha!==data.celular&&d.senha!==data.celular.slice(2),'Defina uma senha de 10 a 128 caracteres para o motoboy, diferente do telefone.');
   const store=(await ref('estabelecimentos',storeId).get()).data();
   need(store?.ativo===true,'Restaurante indisponível.','permission-denied');
-  const dup=await db.collection('motoboysProprios').where('estabelecimentoId','==',storeId).where('email','==',email).get();
-  need(dup.empty,'Este e-mail já é motoboy próprio desta loja.','already-exists');
+  await assertCourierPhoneFree(data.celular);
   const mRef=db.collection('motoboysProprios').doc(),uid='tc_prop_'+mRef.id;
-  try{await auth.createUser({uid,email,password:d.senha,displayName:nome})}
-  catch(ex){if(ex.code==='auth/email-already-exists')err('Este e-mail já pertence a outra conta. Use um e-mail exclusivo.','already-exists');throw ex}
+  try{await auth.createUser({uid,email:login,password:d.senha,displayName:data.nome})}
+  catch(ex){if(ex.code==='auth/email-already-exists')err('Este telefone já tem acesso de motoboy. Use outro número ou revise o cadastro existente.','already-exists');throw ex}
   try{
     await db.runTransaction(async tx=>{
-      tx.create(mRef,{estabelecimentoId:storeId,nome,email,celular,placa,authUid:uid,ativo:true,criadoEm:now(),atualizadoEm:now()});
-      tx.create(ref('acessos',uid),{papel:'motoboy_proprio',entidadeId:mRef.id,estabelecimentoId:storeId,nome,email,ativo:true,atualizadoEm:now()});
+      const key=ref('identificadores',publicKey('motoboy-telefone',data.celular)),keySnap=await tx.get(key);
+      need(!keySnap.exists,'Este telefone já é o login de outro motoboy.','already-exists');
+      tx.set(key,{entidadeId:mRef.id,tipo:'motoboy_proprio'});
+      tx.create(mRef,{estabelecimentoId:storeId,...data,authUid:uid,ativo:true,acessoLogin:'telefone',criadoEm:now(),atualizadoEm:now()});
+      tx.create(ref('acessos',uid),{papel:'motoboy_proprio',entidadeId:mRef.id,estabelecimentoId:storeId,nome:data.nome,email:data.email,loginEmail:login,ativo:true,atualizadoEm:now()});
       audit(tx,a.uid,'cadastrar_motoboy_proprio',mRef.id);
     });
   }catch(ex){try{await auth.deleteUser(uid)}catch{};throw ex}
@@ -482,13 +613,48 @@ exports.cadastrarMotoboyProprio=op(['estabelecimento','adm'],async(a,d)=>{
 });
 exports.alterarMotoboyProprio=op(['estabelecimento','adm'],async(a,d)=>{
   const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId,mRef=ref('motoboysProprios',id(d.id));
+  const m=(await mRef.get()).data();
+  need(m&&m.estabelecimentoId===storeId,'Motoboy não autorizado.','permission-denied');
+  // Edição espelhada (nome/telefone-login/e-mail contato/CPF/placa e, se
+  // informada, nova senha). Trocar o telefone migra a conta Auth no mesmo
+  // UID; ninguém edita motoboy de outra loja.
+  if(d.dados){
+    const data=proprioForm(d.dados);
+    await assertCourierPhoneFree(data.celular,{coll:'motoboysProprios',id:mRef.id});
+    if(d.senha)need(D.validPassword(d.senha)&&d.senha!==data.celular&&d.senha!==data.celular.slice(2),'Defina uma senha de 10 a 128 caracteres, diferente do telefone.');
+    await db.runTransaction(async tx=>{
+      const current=(await tx.get(mRef)).data();
+      need(current&&current.estabelecimentoId===storeId,'Motoboy não autorizado.','permission-denied');
+      const key=ref('identificadores',publicKey('motoboy-telefone',data.celular)),keySnap=await tx.get(key);
+      need(!keySnap.exists||keySnap.data().entidadeId===mRef.id,'Este telefone já é o login de outro motoboy.','already-exists');
+      const oldPhone=D.normalizePhone(current.celularNorm||current.celular);
+      const oldKey=oldPhone&&oldPhone!==data.celular?ref('identificadores',publicKey('motoboy-telefone',oldPhone)):null;
+      const oldSnap=oldKey?await tx.get(oldKey):null;
+      tx.set(key,{entidadeId:mRef.id,tipo:'motoboy_proprio'});
+      if(oldSnap?.exists&&oldSnap.data().entidadeId===mRef.id)tx.delete(oldKey);
+      tx.update(mRef,{...data,atualizadoEm:now()});
+      if(current.authUid)tx.update(ref('acessos',current.authUid),{nome:data.nome,email:data.email,atualizadoEm:now()});
+      audit(tx,a.uid,'editar_motoboy_proprio',mRef.id);
+    });
+    let pendente=false;
+    if(m.authUid&&(m.acessoLogin!=='telefone'||D.normalizePhone(m.celularNorm||m.celular)!==data.celular)){
+      try{await migrateCourierLogin('motoboysProprios',mRef.id,{phone:data.celular,contactEmail:data.email,nome:data.nome})}catch{pendente=true}
+    }
+    if(d.senha){
+      need(m.authUid,'Motoboy sem acesso vinculado.','failed-precondition');
+      await auth.updateUser(m.authUid,{password:d.senha,displayName:data.nome});
+      await auth.revokeRefreshTokens(m.authUid);
+      await ref('acessos',m.authUid).update({senhaRedefinidaEmSeg:Math.floor(Date.now()/1000),atualizadoEm:now()});
+    }
+    return pendente?{ok:true,pendente:true,mensagem:'Motoboy salvo. O login pelo telefone será concluído no primeiro acesso dele.'}:{ok:true};
+  }
   need(typeof d.ativo==='boolean','Status inválido.');
   await db.runTransaction(async tx=>{
-    const m=(await tx.get(mRef)).data();
-    need(m&&m.estabelecimentoId===storeId,'Motoboy não autorizado.','permission-denied');
+    const current=(await tx.get(mRef)).data();
+    need(current&&current.estabelecimentoId===storeId,'Motoboy não autorizado.','permission-denied');
     tx.update(mRef,{ativo:d.ativo,atualizadoEm:now()});
-    if(m.authUid)tx.update(ref('acessos',m.authUid),{ativo:d.ativo,atualizadoEm:now()});
-    if(!d.ativo&&m.authUid)tx.delete(ref('presencas',m.authUid));
+    if(current.authUid)tx.update(ref('acessos',current.authUid),{ativo:d.ativo,atualizadoEm:now()});
+    if(!d.ativo&&current.authUid)tx.delete(ref('presencas',current.authUid));
     audit(tx,a.uid,d.ativo?'reativar_motoboy_proprio':'suspender_motoboy_proprio',mRef.id);
   });return {ok:true};
 });

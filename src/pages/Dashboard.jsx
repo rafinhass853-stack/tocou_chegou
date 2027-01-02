@@ -3,6 +3,7 @@ import {Link} from 'react-router-dom';
 import {brl,call,date,statusLabel,useAction,useRecords,useDoc} from '../services';
 import {Page,Metric,State,Notice,Empty,Button,Field,More} from '../components/UI';
 import {MapPanel} from '../components/Maps';
+import {maskDocument,maskPhone} from '../credentials';
 function useClock(){const [t,set]=useState(Date.now());useEffect(()=>{const timer=setInterval(()=>set(Date.now()),15000);return()=>clearInterval(timer)},[]);return t}
 const isFresh=(p,now)=>p.online===true&&p.atualizadoEm?.toMillis?.()>now-120000;
 export function Dashboard({access}){
@@ -127,4 +128,4 @@ function RecargaSaldo({access}){
   {recargas.items.length>0&&<><h3>Últimas recargas</h3>{recargas.items.slice(0,5).map(r=><div className="activity" key={r.id}><span>{date(r.criadoEm)} · {brl(r.valorCentavos)} · {payLabels[r.metodo]||r.metodo}</span><span className={'status '+(r.status==='pago'?'green':'amber')}>{r.status==='pago'?'Saldo creditado':r.status}</span></div>)}</>}
   </section>;
 }
-export function StoreProfile({access}){const s=useDoc('estabelecimentos',access.entidadeId);return <Page title="Minha loja" subtitle="Dados vinculados ao seu acesso."><State state={s}><section className="panel"><h2>{s.item?.nome}</h2><p>{s.item?.endereco}</p><p>{s.item?.cidade}</p><p>Responsável: {s.item?.responsavel}</p><p>Contato: {s.item?.celular}</p><p>Alterações devem ser solicitadas à administração.</p></section></State></Page>}
+export function StoreProfile({access}){const s=useDoc('estabelecimentos',access.entidadeId);return <Page title="Minha loja" subtitle="Dados vinculados ao seu acesso."><State state={s}><section className="panel"><h2>{s.item?.nome}</h2><p>{s.item?.endereco}</p><p>{s.item?.cidade}</p><p>CPF/CNPJ (login): {maskDocument(s.item?.documentoNorm||s.item?.documento||s.item?.cpf)||'—'}</p><p>Responsável: {s.item?.responsavel}</p><p>Telefone / WhatsApp: {maskPhone(s.item?.celularNorm||s.item?.celular)||'—'}</p>{s.item?.email&&<p>E-mail de contato: {s.item.email}</p>}<p>Alterações devem ser solicitadas à administração.</p></section></State></Page>}

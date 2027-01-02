@@ -5,3 +5,21 @@ test('transições, saldo e validade de presença',()=>{assert(d.canTransition('
 test('e-mail real e documentos id',()=>{assert(d.emailValid('loja@example.com'));assert(!d.emailValid('123@tocouchegou.app'));assert(!d.validId('../teste'));assert(d.validId('abc12345'))});
 
 test('credenciais de estabelecimento e política de senha',()=>{assert.equal(d.loginEmail('04.252.011/0001-10'),d.loginEmail('04252011000110'));assert(!d.emailValid(d.loginEmail('04252011000110')));assert(!d.validPassword('12345'));assert(d.validPassword('Exemplo-1234'));assert(!d.validPassword('          '));});
+
+test('telefone BR canônico, variantes legadas e login do motoboy',()=>{
+  for(const v of ['16999999999','(16) 99999-9999','+55 16 99999-9999','0055 16 99999-9999','016999999999','5516999999999'])
+    assert.equal(d.normalizePhone(v),'5516999999999',v);
+  assert.equal(d.normalizePhone('1633334444'),'551633334444');
+  for(const v of ['999999999','0169999999','123','telefone','55169999999999','',null,undefined])
+    assert.equal(d.normalizePhone(v),null,String(v));
+  assert.deepEqual(d.phoneVariants('(16) 99999-9999'),['5516999999999','16999999999','016999999999']);
+  assert.equal(d.courierLoginEmail('(16) 99999-9999'),d.courierLoginEmail('+5516999999999'));
+  assert.match(d.courierLoginEmail('16999999999'),/^motoboy\.[0-9a-f]{48}@telefone\.tocouchegou\.invalid$/);
+  assert(!d.courierLoginEmail('16999999999').includes('99999'));
+  assert.equal(d.courierLoginEmail('123'),null);
+  assert(!d.emailValid(d.courierLoginEmail('16999999999')));
+});
+test('placa Mercosul e antiga normalizadas',()=>{
+  assert.equal(d.normalizePlate('abc-1d23'),'ABC1D23');assert(d.validPlate('ABC1D23'));
+  assert(d.validPlate('abc1234'));assert(!d.validPlate('AB12345'));assert(!d.validPlate('ABC12D3'));assert(!d.validPlate(''));
+});

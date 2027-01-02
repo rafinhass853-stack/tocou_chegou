@@ -83,24 +83,31 @@ test('migrates an existing email login, disables the old access and preserves st
   assert.equal((await db.doc('acessos/'+uid).get()).data().ativo,false);
   assert.equal((await db.doc('acessos/'+e.authUid).get()).data().entidadeId,id);
 });
-test('courier retains email invitations and supports admin password reset',async()=>{
-  const {getAuth}=require('firebase-admin/auth'),auth=getAuth(),uid='courier-admin-'+Date.now(),adminReq=d=>req(uid,d,true);
+test('motoboy entra só com telefone+senha; convite e senha do ADM usam o derivado',async()=>{
+  const {getAuth}=require('firebase-admin/auth'),auth=getAuth(),D=require('./domain.cjs'),uid='courier-admin-'+Date.now(),adminReq=d=>req(uid,d,true);
   await db.doc('acessos/'+uid).set({papel:'adm',ativo:true});
-  const data={nome:'Entregador teste',cpf:'529.982.247-25',email:'courier-test@example.com',celular:'11999999999',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23',pix:'courier@example.com',elegibilidadeVerificada:true};
+  const data={nome:'Entregador teste',cpf:'529.982.247-25',email:'courier-test@example.com',celular:'(16) 97777-6666',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'abc-1d23',pix:'courier@example.com',elegibilidadeVerificada:true};
   const privateFile='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
   const saved=await f.salvarCadastro.run(req(uid,{tipo:'motoboy',dados:data},true));
   for(const tipo of ['fotoPerfil','habilitacao','comprovanteEndereco','documentoVeiculo']){const attachment=await f.enviarAnexoMotoboy.run(adminReq({id:saved.id,tipo,mime:'image/png',base64:privateFile}));assert.equal(attachment.ok,true)}
   const out=await f.emitirConvite.run(adminReq({tipo:'motoboy',id:saved.id}));assert.ok(out.invite,out.mensagem);
-  const e=(await db.doc('motoboys/'+out.id).get()).data();
-  assert.equal((await auth.getUser(e.authUid)).email,data.email);
+  const e=(await db.doc('motoboys/'+out.id).get()).data(),login=D.courierLoginEmail(data.celular);
+  assert.equal(e.celular,'5516977776666');assert.equal(e.celularNorm,'5516977776666');assert.equal(e.placa,'ABC1D23');assert.equal(e.acessoLogin,'telefone');
+  assert.equal((await auth.getUser(e.authUid)).email,login);
+  const {courierLoginIdentifier}=await import('../src/credentials.js');
+  assert.equal(await courierLoginIdentifier(data.celular),login);
   const rotated=await f.definirSenha.run(req(uid,{tipo:'motoboy',id:out.id,senha:'Senha-Exemplo-123'},true));assert.ok(rotated.ok);
-  assert.equal((await auth.getUser(e.authUid)).email,data.email);
+  assert.equal((await auth.getUser(e.authUid)).email,login);
+  const signIn=await fetch('http://'+process.env.FIREBASE_AUTH_EMULATOR_HOST+'/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:login,password:'Senha-Exemplo-123',returnSecureToken:true})});
+  assert.equal(signIn.ok,true);
+  // Telefone é credencial única: outro motoboy com o mesmo número é barrado.
+  await assert.rejects(f.salvarCadastro.run(adminReq({tipo:'motoboy',dados:{...data,cpf:'390.533.447-05',celular:'+55 16 97777-6666'}})),/telefone já é o login/);
 });
 
 test('motoboy de teste: ADM libera acesso sem anexos, regra geral continua exigindo',async()=>{
   const uid='courier-test-flag-'+Date.now(),adminReq=d=>req(uid,d,true);
   await db.doc('acessos/'+uid).set({papel:'adm',ativo:true});
-  const base={nome:'Motoboy teste sem anexos',cpf:'111.444.777-35',email:'courier-sem-anexos-'+Date.now()+'@example.com',celular:'11999999999',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23',pix:'teste@example.com',elegibilidadeVerificada:true};
+  const base={nome:'Motoboy teste sem anexos',cpf:'111.444.777-35',celular:'16977775555',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1D23',pix:'teste@example.com',elegibilidadeVerificada:true};
   const saved=await f.salvarCadastro.run(adminReq({tipo:'motoboy',dados:base}));
   await assert.rejects(f.definirSenha.run(adminReq({tipo:'motoboy',id:saved.id,senha:'Senha-Exemplo-123'})),/Anexe/);
   const flagged=await f.salvarCadastro.run(adminReq({tipo:'motoboy',id:saved.id,dados:{...base,testeSemAnexos:true}}));
@@ -108,6 +115,31 @@ test('motoboy de teste: ADM libera acesso sem anexos, regra geral continua exigi
   const out=await f.definirSenha.run(adminReq({tipo:'motoboy',id:saved.id,senha:'Senha-Exemplo-123'}));
   assert.ok(out.ok);
   assert.ok((await db.doc('motoboys/'+saved.id).get()).data().authUid);
+});
+test('conta legada por e-mail migra para telefone no 1º acesso, mesmo UID/senha',async()=>{
+  const {getAuth}=require('firebase-admin/auth'),auth=getAuth(),D=require('./domain.cjs'),adminUid='legacy-courier-admin-'+Date.now();
+  await db.doc('acessos/'+adminUid).set({papel:'adm',ativo:true});
+  const id='legacy-courier-'+Date.now(),uid='legacy-courier-user-'+Date.now(),email='motoboy-legado-'+Date.now()+'@example.com',password='Senha-Legada-123';
+  await auth.createUser({uid,email,password});
+  await db.doc('acessos/'+uid).set({papel:'motoboy',ativo:true,entidadeId:id,email});
+  await db.doc('motoboys/'+id).set({nome:'Motoboy legado',cpf:'39053344705',documentoNorm:'39053344705',email,celular:'16966664444',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC1234',pix:'legado@example.com',elegibilidadeVerificada:true,testeSemAnexos:true,ativo:true,authUid:uid});
+  // Telefone desconhecido: resposta genérica, nada vaza.
+  assert.deepEqual(await f.prepararLoginMotoboy.run({data:{telefone:'(16) 90000-0000'}}),{ok:true});
+  assert.deepEqual(await f.prepararLoginMotoboy.run({data:{telefone:'(16) 96666-4444'}}),{ok:true});
+  const login=D.courierLoginEmail('16966664444');
+  assert.equal((await auth.getUser(uid)).email,login);
+  const e=(await db.doc('motoboys/'+id).get()).data();
+  assert.equal(e.authUid,uid);assert.equal(e.acessoLogin,'telefone');assert.equal(e.celularNorm,'5516966664444');assert.equal(e.email,email);
+  assert.equal((await db.doc('acessos/'+uid).get()).data().loginEmail,login);
+  const signIn=async(em,pw)=>fetch('http://'+process.env.FIREBASE_AUTH_EMULATOR_HOST+'/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:em,password:pw,returnSecureToken:true})});
+  assert.equal((await signIn(login,password)).ok,true);
+  assert.equal((await signIn(email,password)).ok,false);
+  // Trocar o telefone no cadastro migra o login junto, senha preservada.
+  const dados={nome:'Motoboy legado',cpf:'390.533.447-05',email,celular:'(16) 96666-3333',cnh:'TESTE',cnhCategoria:'A',cnhValidade:'2099-01-01',placa:'ABC-1234',pix:'legado@example.com',elegibilidadeVerificada:true,testeSemAnexos:true};
+  const saved=await f.salvarCadastro.run(req(adminUid,{tipo:'motoboy',id,dados},true));
+  assert.equal(saved.pendente,undefined,saved.mensagem);
+  assert.equal((await auth.getUser(uid)).email,D.courierLoginEmail('16966663333'));
+  assert.equal((await signIn(D.courierLoginEmail('16966663333'),password)).ok,true);
 });
 test('cardápio grátis: restaurante publica sem plano, clientes isolados e saldo de entregas independente',async()=>{
   const M=require('./menu-domain.cjs'),key='menu-'+Date.now(),storeId=key+'-store',otherId=key+'-other',storeUid=key+'-user',otherUid=key+'-other-user',adminUid=key+'-admin';
@@ -218,11 +250,15 @@ test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1
   assert.equal(out.taxaEntregaCentavos,600);assert.equal(out.totalCentavos,2000+600+299);
   await f.atualizarPedido.run(req(storeUid,{id:out.id,status:'aceito'}));
   assert.equal((await db.doc('cobrancasPlataforma/pedido_'+out.id).get()).data().totalCentavos,299+100);
-  const cad=await f.cadastrarMotoboyProprio.run(req(storeUid,{nome:'Motoboy da Loja',email:key+'@example.com',celular:'16988882222',placa:'ABC1D23',senha:'senha-forte-123'}));
+  const cad=await f.cadastrarMotoboyProprio.run(req(storeUid,{nome:'Motoboy da Loja',celular:'(16) 98888-2222',cpf:'390.533.447-05',placa:'abc-1d23',senha:'senha-forte-123'}));
   const atrib=await f.atribuirMotoboyProprio.run(req(storeUid,{pedidoId:out.id,motoboyProprioId:cad.id}));
   const view=(await db.doc('entregasMotoboy/'+atrib.id).get()).data();
   assert.equal(view.propria,true);assert.equal(view.repasseCentavos,null);assert.equal(view.totalCentavos,undefined);
   const m=(await db.doc('motoboysProprios/'+cad.id).get()).data();
+  assert.equal(m.celularNorm,'5516988882222');assert.equal(m.cpf,'39053344705');assert.equal(m.placa,'ABC1D23');assert.equal(m.email,'');assert.equal(m.acessoLogin,'telefone');
+  const {getAuth}=require('firebase-admin/auth'),D=require('./domain.cjs');
+  assert.equal((await getAuth().getUser(m.authUid)).email,D.courierLoginEmail('16988882222'));
+  await assert.rejects(f.cadastrarMotoboyProprio.run(req(storeUid,{nome:'Outro',celular:'+5516988882222',senha:'senha-forte-456'})),/telefone/);
   await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'coletada'}));
   await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'em_transporte'}));
   assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'saiu_para_entrega');
@@ -230,6 +266,14 @@ test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1
   await f.avancarEntrega.run(req(m.authUid,{id:atrib.id,status:'entregue',comprovacao:'Entregue ao cliente',codigoEntrega:out.codigoEntrega}));
   assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'entregue');
   assert.equal((await db.doc('lancamentos/repasse_'+atrib.id).get()).exists,false);
+  // Edição espelhada pela loja: troca telefone-login/CPF/placa, mesma conta.
+  const edited=await f.alterarMotoboyProprio.run(req(storeUid,{id:cad.id,dados:{nome:'Motoboy da Loja',celular:'(16) 98888-1111',email:'contato@example.com',cpf:'390.533.447-05',placa:'XYZ9A87'}}));
+  assert.equal(edited.ok,true);assert.equal(edited.pendente,undefined,edited.mensagem);
+  const m2=(await db.doc('motoboysProprios/'+cad.id).get()).data();
+  assert.equal(m2.celularNorm,'5516988881111');assert.equal(m2.placa,'XYZ9A87');assert.equal(m2.authUid,m.authUid);
+  assert.equal((await getAuth().getUser(m.authUid)).email,D.courierLoginEmail('16988881111'));
+  const signIn=await fetch('http://'+process.env.FIREBASE_AUTH_EMULATOR_HOST+'/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:D.courierLoginEmail('16988881111'),password:'senha-forte-123',returnSecureToken:true})});
+  assert.equal(signIn.ok,true);
 });
 
 test('cupons loja/plataforma, conta cliente e avaliação',async()=>{

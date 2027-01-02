@@ -6,6 +6,7 @@ import {useSession,logout,call,useRecords,useDoc,brl,date,useAction,friendlyErro
 import {Notice} from '../components/UI';
 import {Logo} from '../components/Logo';
 import {enablePush} from '../push';
+import {maskPhone,normalizePhoneBR} from '../credentials';
 
 export function Cliente(){
   const {loading,user,access}=useSession('cliente');
@@ -19,10 +20,10 @@ export function Cliente(){
     <Logo sub="Minha conta"/>
     <h1>{mode==='login'?'Entrar':'Criar conta'}</h1>
     <form className="form" onSubmit={async e=>{e.preventDefault();
-      if(mode==='login'){const r=await action.run(async()=>{try{const login=form.email.trim().toLowerCase(),email=login.includes('@')?login:'cliente'+login.replace(/\D/g,'')+'@tocouchegou.com';await signInWithEmailAndPassword(firebaseContext('cliente').auth,email,form.senha)}catch(err){throw Error('Celular/e-mail ou senha inválidos.')}return {ok:true}},'Bem-vindo!');}
+      if(mode==='login'){const r=await action.run(async()=>{try{const login=form.email.trim().toLowerCase(),phone=normalizePhoneBR(login),email=login.includes('@')?login:phone?'cliente'+phone+'@tocouchegou.com':'';if(!email)throw Error('Celular/e-mail ou senha inválidos.');await signInWithEmailAndPassword(firebaseContext('cliente').auth,email,form.senha)}catch(err){throw Error('Celular/e-mail ou senha inválidos.')}return {ok:true}},'Bem-vindo!');}
       else{const r=await action.run(()=>call('cadastrarContaCliente',{nome:form.nome,email:form.email,celular:form.celular,senha:form.senha,aceite:form.aceite}),'Conta criada! Agora faça login.');if(r?.ok)setMode('login')}}}>
       {mode==='cadastro'&&<><label>Nome completo<input required value={form.nome} onChange={e=>setForm({...form,nome:e.target.value})} autoComplete="name"/></label>
-      <label>Celular (WhatsApp)<input required type="tel" value={form.celular} onChange={e=>setForm({...form,celular:e.target.value})} autoComplete="tel"/></label></>}
+      <label>Celular (WhatsApp)<input required type="tel" value={form.celular} onChange={e=>setForm({...form,celular:maskPhone(e.target.value)})} autoComplete="tel" placeholder="(16) 99999-9999"/></label></>}
       <label>{mode==='login'?'Celular ou e-mail':'E-mail (opcional)'}<input required={mode==='login'} type={mode==='login'?'text':'email'} value={form.email} onChange={e=>setForm({...form,email:e.target.value})} autoComplete="email"/></label>
       <label>Senha<input required type="password" value={form.senha} onChange={e=>setForm({...form,senha:e.target.value})} autoComplete={mode==='login'?'current-password':'new-password'}/>{mode==='cadastro'&&<small>Mínimo de 10 caracteres.</small>}</label>
       {mode==='cadastro'&&<label className="check"><input type="checkbox" required checked={form.aceite} onChange={e=>setForm({...form,aceite:e.target.checked})}/> Autorizo salvar meus dados para pedidos e acompanhamento.</label>}

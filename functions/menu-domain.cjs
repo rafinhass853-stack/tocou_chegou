@@ -27,9 +27,8 @@ function normalizeContact(tipo,value){
   check(tipo==='telefone'||tipo==='email','Tipo de contato inválido.');
   const raw=str(value,254,'Contato',true);
   if(tipo==='email'){const email=raw.toLowerCase();check(D.emailValid(email),'E-mail inválido.');return email}
-  check(/^[\d+() .-]+$/.test(raw),'Telefone inválido.');let n=D.digits(raw);
-  if(n.length===10||n.length===11)n='55'+n;
-  check(/^55[1-9]\d[2-9]\d{7,8}$/.test(n),'Informe um telefone brasileiro com DDD.');return n;
+  const n=D.normalizePhone(raw);
+  check(n,'Informe um telefone brasileiro com DDD.');return n;
 }
 function menu(raw){
   check(raw&&typeof raw==='object','Cardápio inválido.');
