@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Button,Field} from './UI';
 import {courierMarkerIcon} from '../courierIcon.js';
+import {storeMarkerIcon} from '../storeIcon.js';
 let loadPromise,authFailed=false;
 function onAuthFailure(cb){const h=()=>cb();window.addEventListener('tc-maps-auth-failure',h);if(authFailed)cb();return()=>window.removeEventListener('tc-maps-auth-failure',h);}
 function loadMaps(){
@@ -20,11 +21,11 @@ function loadMaps(){
 const validPoint=p=>p?.lat!=null&&p?.lng!=null&&Number.isFinite(Number(p.lat))&&Number.isFinite(Number(p.lng));
 const mapPoint=p=>({lat:Number(p.lat),lng:Number(p.lng)});
 export function MapPanel({establishments=[],presence=[],draft,onClick,height=440}){
-  const el=useRef(null),mref=useRef(null),[map,setMap]=useState(null),[error,setError]=useState('');
+  const el=useRef(null),mref=useRef(null),fitted=useRef(false),[map,setMap]=useState(null),[error,setError]=useState('');
   useEffect(()=>onAuthFailure(()=>setError('Google Maps recusou a chave (autenticação). Confira sites liberados e APIs Places/Maps na chave.')),[]);
   useEffect(()=>{let alive=true;loadMaps().then(g=>{
     if(!alive||!el.current)return;
-    const dc=validPoint(draft)?mapPoint(draft):Array.isArray(draft?.pontos)&&validPoint(draft.pontos[0])?mapPoint(draft.pontos[0]):null;const m=new g.Map(el.current,{center:dc||{lat:-22.0175,lng:-47.8908},zoom:dc?15:13,mapTypeId:'roadmap',streetViewControl:false,mapTypeControl:true,fullscreenControl:true});
+    const dc=validPoint(draft)?mapPoint(draft):Array.isArray(draft?.pontos)&&validPoint(draft.pontos[0])?mapPoint(draft.pontos[0]):null;const m=new g.Map(el.current,{center:dc||{lat:-22.0175,lng:-47.8908},zoom:dc?15:13,mapTypeId:'hybrid',streetViewControl:false,mapTypeControl:true,fullscreenControl:true});
     mref.current=m;setMap(m);
   }).catch(e=>alive&&setError(e.message));return()=>{alive=false;if(mref.current&&window.google)window.google.maps.event.clearInstanceListeners(mref.current);mref.current=null}},[]);
   useEffect(()=>{if(!map||!onClick)return;const l=map.addListener('click',e=>onClick({lat:e.latLng.lat(),lng:e.latLng.lng()}));return()=>l.remove()},[map,onClick]);
@@ -35,11 +36,12 @@ export function MapPanel({establishments=[],presence=[],draft,onClick,height=440
       const points=Array.isArray(raw)?raw:raw.tipo==='poligono'?raw.pontos:null;
       if(points?.length>=2&&points.every(validPoint))overlays.push(new g.Polygon({map,paths:points.map(mapPoint),strokeColor:color,fillColor:color,fillOpacity:.15,strokeWeight:2}));
       else if(validPoint(raw)&&Number(raw.raio)>0)overlays.push(new g.Circle({map,center:mapPoint(raw),radius:Number(raw.raio),fillColor:color,fillOpacity:.15,strokeColor:color,strokeWeight:2}));
-      const center=points?.[0]||raw;if(validPoint(center)&&name)overlays.push(new g.Marker({map,position:mapPoint(center),title:name}));
+      const center=points?.[0]||raw;if(validPoint(center)&&name)overlays.push(new g.Marker({map,position:mapPoint(center),title:name,zIndex:9,icon:storeMarkerIcon(g)}));
     };
     establishments.forEach(e=>draw(e.cerca,e.nome,'#B38A00'));
     if(draft)draw(draft,'','#2373C8');
-    presence.filter(validPoint).forEach(p=>{overlays.push(new g.Circle({map,center:mapPoint(p),radius:80,fillColor:'#2373C8',fillOpacity:.14,strokeColor:'#2373C8',strokeOpacity:.35,strokeWeight:1}));overlays.push(new g.Marker({map,position:mapPoint(p),title:'Motoboy',zIndex:10,icon:courierMarkerIcon(g,p.heading)}));});
+    presence.filter(validPoint).forEach(p=>{overlays.push(new g.Circle({map,center:mapPoint(p),radius:80,fillColor:'#2373C8',fillOpacity:.14,strokeColor:'#2373C8',strokeOpacity:.35,strokeWeight:1}));overlays.push(new g.Marker({map,position:mapPoint(p),title:p.nome?('Motoboy '+p.nome+(p.proprio?' (próprio da loja)':'')):'Motoboy',zIndex:10,icon:courierMarkerIcon(g,p.heading)}));});
+    if(!onClick&&!fitted.current){const pts=[...establishments.map(e=>Array.isArray(e.cerca)?e.cerca[0]:e.cerca?.pontos?.[0]||e.cerca),...presence].filter(validPoint);if(pts.length===1)map.panTo(mapPoint(pts[0]));else if(pts.length>1){const b=new g.LatLngBounds();pts.forEach(pt=>b.extend(mapPoint(pt)));map.fitBounds(b,64);}if(pts.length)fitted.current=true;}
     return()=>overlays.forEach(x=>x.setMap(null));
   },[map,establishments,presence,draft]);
   return <>{error?<div className="empty" style={{minHeight:120}}>{error}</div>:<div ref={el} className="map" style={{height}} aria-label="Mapa operacional"/>}</>;

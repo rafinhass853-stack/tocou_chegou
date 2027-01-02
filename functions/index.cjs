@@ -688,6 +688,25 @@ exports.rastrearEntregaLoja=op(['adm','estabelecimento'],async(a,d)=>{
     if(pres?.online&&pres.lat!=null&&pres.atualizadoEm?.toMillis()>Date.now()-180000)local={lat:pres.lat,lng:pres.lng,nome:pres.nome||'Motoboy',em:pres.atualizadoEm.toMillis()};}
   return {ok:true,status:r.status,motoboyLocal:local};
 });
+// Mapa operacional: ADM vê todas as lojas e motoboys online; a loja vê a
+// própria loja e a disponibilidade (presença/posição aproximada) dos
+// motoboys online da plataforma + os próprios dela. Nenhum detalhe de
+// entrega/cliente/pedido sai daqui — acompanhamento só da entrega da
+// própria loja, via rastrearEntregaLoja e regras de entregas/pedidos.
+exports.mapaOperacional=op(['adm','estabelecimento'],async(a,d)=>{
+  const adm=a.papel==='adm';
+  const storeId=adm?(d.estabelecimentoId?id(d.estabelecimentoId):null):a.entidadeId;
+  const [storesSnap,presSnap]=await Promise.all([
+    adm&&!storeId?db.collection('estabelecimentos').limit(300).get():db.collection('estabelecimentos').where('__name__','==',storeId).get(),
+    db.collection('presencas').where('online','==',true).limit(300).get(),
+  ]);
+  const lojas=storesSnap.docs.map(x=>{const e=x.data();return {id:x.id,nome:e.nome||'Loja',cerca:e.cerca||null,ativo:e.ativo!==false,producaoAtiva:e.producaoAtiva===true,cidade:e.cidade||''}});
+  const nomeLoja=Object.fromEntries(lojas.map(l=>[l.id,l.nome]));
+  const motoboys=presSnap.docs.map(x=>x.data()).filter(p=>p.online===true&&p.atualizadoEm?.toMillis()>Date.now()-120000)
+    .filter(p=>adm||!p.estabelecimentoId||p.estabelecimentoId===storeId)
+    .map(p=>({nome:adm?(p.nome||'Motoboy'):String(p.nome||'Motoboy').trim().split(/\s+/)[0],proprio:p.proprio===true,...(adm&&p.estabelecimentoId?{estabelecimentoNome:nomeLoja[p.estabelecimentoId]||'Loja'}:{}),...(p.lat!=null?{lat:p.lat,lng:p.lng}:{}),atualizadoEm:p.atualizadoEm.toMillis()}));
+  return {ok:true,lojas,motoboys,em:Date.now()};
+});
 // Push real: FCM web (loja/cliente/motoboy PWA) e Expo (app). Sem token, nada quebra.
 async function pushTo(uids,title,body,url='/'){
   try{

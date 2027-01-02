@@ -29,11 +29,29 @@ function StoreDashboard({access}){const base=access.admViewing?'/admin/estabelec
     <RecargaSaldo access={access}/><section className="panel"><h2>Minhas entregas recentes</h2><State state={r}>{r.items.length?r.items.slice(0,6).map(x=><div className="activity" key={x.id}><strong>#{x.id.slice(-8)}</strong><span className="status amber">{statusLabel[x.status]}</span><span>{date(x.criadoEm)}</span></div>):<Empty/>}</State><Link to={base+'/entregas'}>Abrir entregas</Link></section>
   </Page>
 }
+function useMapaOperacional(storeId){
+  const [data,setData]=useState(null),[error,setError]=useState('');
+  useEffect(()=>{let alive=true;const load=()=>call('mapaOperacional',storeId?{estabelecimentoId:storeId}:{}).then(r=>{if(alive){setData(r);setError('')}}).catch(e=>alive&&setError(e.message||'Falha ao carregar o mapa.'));
+    load();const t=setInterval(load,30000);return()=>{alive=false;clearInterval(t)}},[storeId]);
+  return {data,error};
+}
 export function Monitoring(){
-  const e=useRecords('estabelecimentos','','','',300),p=useRecords('presencas','','','atualizadoEm',300),now=useClock(),fresh=p.items.filter(x=>isFresh(x,now));
-  return <Page title="Mapa operacional" subtitle="Cercas dos estabelecimentos e presença compartilhada durante a disponibilidade."><div className="metrics"><Metric label="Disponíveis" value={p.loading||p.error?'—':fresh.length}/><Metric label="Com posição compartilhada" value={p.loading||p.error?'—':fresh.filter(x=>x.lat!=null).length}/><Metric label="Cercas cadastradas" value={e.loading||e.error?'—':e.items.filter(x=>x.cerca).length}/></div>
-    <section className="panel"><MapPanel establishments={e.items.filter(x=>x.ativo!==false)} presence={fresh}/><p className="muted">Verde: posição aproximada, consentida e recente. Amarelo: área cadastrada. Posições expiram da visualização após 2 minutos; até 300 registros por consulta.</p></section>
-    <section className="panel"><h2>Disponibilidade recente</h2><State state={p}>{fresh.length?fresh.map(x=><div className="activity" key={x.id}><strong>{x.nome}</strong><span className="status green">Disponível</span><small>{x.lat!=null?'Posição compartilhada':'Sem localização compartilhada'} · {date(x.atualizadoEm)}</small></div>):<Empty>Nenhum motoboy disponível no momento.</Empty>}</State></section>
+  const {data,error}=useMapaOperacional(null);
+  const lojas=(data?.lojas||[]).filter(x=>x.ativo!==false),motos=data?.motoboys||[];
+  return <Page title="Mapa operacional" subtitle="Todas as lojas e motoboys online agora. Atualiza a cada 30 segundos."><div className="metrics"><Metric label="Motoboys online" value={data?motos.length:'—'} detail="Presença fresca (até 2 min)"/><Metric label="Com posição compartilhada" value={data?motos.filter(x=>x.lat!=null).length:'—'}/><Metric label="Lojas no mapa" value={data?lojas.filter(x=>x.cerca).length:'—'} detail={'de '+lojas.length+' estabelecimentos'}/></div>
+    {error&&<Notice message={{error:true,text:error}}/>}
+    <section className="panel"><MapPanel establishments={lojas} presence={motos}/><p className="muted">Ícone de loja = estabelecimento. Ícone de moto = motoboy online, posição aproximada e recente; some após 2 minutos sem sinal.</p></section>
+    <section className="panel"><h2>Motoboys online</h2>{motos.length?motos.map((x,i)=><div className="activity" key={i}><strong>{x.nome}{x.proprio?' · próprio'+(x.estabelecimentoNome?' de '+x.estabelecimentoNome:''):''}</strong><span className="status green">Online</span><small>{x.lat!=null?'Posição compartilhada':'Sem localização compartilhada'}</small></div>):<Empty>Nenhum motoboy online no momento.</Empty>}</section>
+  </Page>
+}
+export function StoreMap({access}){
+  const {data,error}=useMapaOperacional(access.admViewing?access.entidadeId:null);
+  const lojas=data?.lojas||[],motos=data?.motoboys||[];
+  return <Page title="Mapa operacional" subtitle="Sua loja e os motoboys online disponíveis. Você monitora só as suas entregas; de outras lojas, nada aparece.">
+    <div className="metrics"><Metric label="Motoboys online" value={data?motos.length:'—'} detail="Plataforma + próprios da sua loja"/><Metric label="Com posição no mapa" value={data?motos.filter(x=>x.lat!=null).length:'—'}/><Metric label="Próprios online" value={data?motos.filter(x=>x.proprio).length:'—'}/></div>
+    {error&&<Notice message={{error:true,text:error}}/>}
+    <section className="panel"><MapPanel establishments={lojas} presence={motos}/><p className="muted">Ícone de loja = o seu estabelecimento. Ícone de moto = motoboy online (posição aproximada, atualiza a cada 30 segundos). Detalhe, rota e cliente só das suas entregas, em Pedidos/Minhas entregas.</p></section>
+    <section className="panel"><h2>Disponíveis agora</h2>{motos.length?motos.map((x,i)=><div className="activity" key={i}><strong>{x.nome}{x.proprio?' · seu motoboy próprio':''}</strong><span className="status green">Online</span><small>{x.lat!=null?'Posição compartilhada':'Sem localização compartilhada'}</small></div>):<Empty>Nenhum motoboy online no momento. Ao chamar, a oferta vai para quem ficar online.</Empty>}</section>
   </Page>
 }
 const types={credito:'Crédito registrado',credito_recarga_mp:'Recarga Mercado Pago',debito_reserva:'Reserva de entrega',estorno:'Estorno',taxa_plataforma:'Taxa da plataforma',repasse_a_pagar:'Repasse a pagar',conciliacao:'Conciliação'};
