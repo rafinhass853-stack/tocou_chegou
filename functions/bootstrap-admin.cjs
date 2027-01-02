@@ -53,6 +53,14 @@ async function ensureMainAdmin(){
   if(marker.exists){
     const current=await accessRef.get();
     if(current.data()?.papel!=='adm'||current.data()?.ativo!==true||user.customClaims?.admin!==true)throw Error('Administrador previamente provisionado não está ativo. Revise manualmente.');
+    // Nome exibido no painel é o da pessoa, não genérico: corrige registros
+    // antigos gravados como "Administrador" (displayName ou nome do e-mail).
+    const nomeAtual=String(current.data()?.nome||'').trim();
+    if(!nomeAtual||['administrador','administradora','adm'].includes(nomeAtual.toLowerCase())){
+      const derivado=String(user.email||'').split('@')[0].replace(/[._-]+/g,' ').trim().split(' ').filter(Boolean).map(w=>w[0].toUpperCase()+w.slice(1)).join(' ');
+      const nome=user.displayName||derivado;
+      if(nome)await accessRef.set({nome,email:user.email,atualizadoEm:FieldValue.serverTimestamp()},{merge:true});
+    }
     console.log('Administrador já provisionado.');return;
   }
   await db.runTransaction(async tx=>{

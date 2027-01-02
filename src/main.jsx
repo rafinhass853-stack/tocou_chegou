@@ -1,6 +1,6 @@
 import React,{Component,Suspense,lazy,useEffect,useState} from 'react';
 import ReactDOM from 'react-dom/client';
-import {BrowserRouter,Routes,Route,Navigate,NavLink,Link,useParams,useLocation} from 'react-router-dom';
+import {BrowserRouter,Routes,Route,Navigate,NavLink,Link,useParams,useLocation,useNavigate} from 'react-router-dom';
 import {loginContextForPath,canUseLoginContext,logoutPathForAccess,personNameForAccess} from './accessRoutes';
 import {useSession,logout,useDoc,setAdmStoreId} from './services';
 import {Login} from './pages/Auth';
@@ -64,7 +64,7 @@ function App(){
   // Sessões distintas por papel: ADM e estabelecimento têm instâncias
   // Firebase próprias; a área aberta decide qual sessão vale aqui, sem
   // derrubar a outra (ex.: logado ADM e abrir login da loja/motoboy).
-  const location=useLocation(),context=loginContextForPath(location.pathname);
+  const location=useLocation(),navigate=useNavigate(),context=loginContextForPath(location.pathname);
   const admSession=useSession('adm'),lojaSession=useSession('estabelecimento');
   const sessionContext=context?context.tipo:location.pathname.startsWith('/admin')?'adm':location.pathname.startsWith('/loja')?'estabelecimento':admSession.user?'adm':'estabelecimento';
   const {user,access,error}=sessionContext==='adm'?admSession:lojaSession;
@@ -74,7 +74,7 @@ function App(){
   // Sair volta para a tela de login do papel (loja pelo slug dela, ADM pelo
   // portal secreto), não para a vitrine. O destino é guardado antes de
   // encerrar a sessão e consumido uma única vez já sem usuário.
-  const sair=async()=>{try{sessionStorage.setItem('tc-pos-logout',logoutPathForAccess(access,store.item?.slug))}catch{}await logout(sessionContext)};
+  const sair=async()=>{const destino=logoutPathForAccess(access,store.item?.slug);try{sessionStorage.setItem('tc-pos-logout',destino)}catch{}await logout(sessionContext);navigate(destino,{replace:true})};
   if(loading||(user&&access?.papel==='estabelecimento'&&access.entidadeId&&store.loading))return <main className="center"><div className="spinner"/><p>Verificando acesso…</p></main>;
   if(!user){
     if(context)return <Login contexto={context.tipo} slug={context.slug}/>;
