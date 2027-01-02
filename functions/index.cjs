@@ -509,7 +509,7 @@ exports.cancelarEntrega=op(['adm','estabelecimento'],async(a,d)=>{
       tx.update(eRef,{saldoCentavos:e.saldoCentavos+estornoCentavos,atualizadoEm:now()});
       tx.create(ref('lancamentos','estorno_'+rRef.id),{tipo:'estorno',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:estornoCentavos,criadoEm:now()});
     }
-    tx.delete(ref('ofertas',rRef.id));if(r.pedidoId)tx.update(ref('pedidos',r.pedidoId),{entregaId:FieldValue.delete(),status:'pronto',statusEm:now(),atualizadoEm:now()});tx.update(rRef,{status:'cancelada',motivoCancelamento:reason,eventos:FieldValue.arrayUnion(evento('cancelada',{motivo:reason,...(refund?{estornoCentavos}:{})})),atualizadoEm:now()});courierView(tx,rRef,r,'cancelada',{});
+    tx.delete(ref('ofertas',rRef.id));if(r.tipo==='propria'&&!r.pedidoId){const cRef=ref('cobrancasPlataforma','entrega_'+rRef.id),c=(await tx.get(cRef)).data();if(c?.status==='aberta')tx.update(cRef,{status:'cancelada',atualizadoEm:now()})}if(r.pedidoId)tx.update(ref('pedidos',r.pedidoId),{entregaId:FieldValue.delete(),status:'pronto',statusEm:now(),atualizadoEm:now()});tx.update(rRef,{status:'cancelada',motivoCancelamento:reason,eventos:FieldValue.arrayUnion(evento('cancelada',{motivo:reason,...(refund?{estornoCentavos}:{})})),atualizadoEm:now()});courierView(tx,rRef,r,'cancelada',{});
     audit(tx,a.uid,'cancelar_entrega',rRef.id);return {ok:true};
   });
 });
@@ -665,7 +665,7 @@ exports.atribuirMotoboyProprio=op(['estabelecimento','adm'],async(a,d)=>{
   const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId;
   const pRef=ref('pedidos',id(d.pedidoId)),mRef=ref('motoboysProprios',id(d.motoboyProprioId));
   const rRef=ref('entregas',pRef.id+'_propria');
-  return db.runTransaction(async tx=>{
+  const result=await db.runTransaction(async tx=>{
     const p=(await tx.get(pRef)).data(),m=(await tx.get(mRef)).data(),store=(await tx.get(ref('estabelecimentos',storeId))).data();
     need(p&&p.estabelecimentoId===storeId&&p.tipoEntrega==='entrega','Pedido não autorizado.','permission-denied');
     need(store?.ativo===true&&store.pausadaCobranca!==true,'Loja inativa ou pausada por cobrança.','permission-denied');
@@ -677,8 +677,53 @@ exports.atribuirMotoboyProprio=op(['estabelecimento','adm'],async(a,d)=>{
     tx.update(mRef,{entregaAtualId:rRef.id,atualizadoEm:now()});
     tx.update(pRef,{entregaId:rRef.id,modoEntregaEscolhido:'propria',eventos:FieldValue.arrayUnion(evento('motoboy_proprio_atribuido')),atualizadoEm:now()});
     audit(tx,a.uid,'atribuir_motoboy_proprio',rRef.id);
-    return {ok:true,id:rRef.id};
+    return {ok:true,id:rRef.id,motoboyUid:m.authUid,estabelecimentoNome:store.nome};
   });
+  // Motoboy próprio também precisa ser avisado: sem oferta/valor, só a
+  // entrega da loja dele para monitorar no PWA.
+  pushTo([result.motoboyUid],'Entrega da sua loja',result.estabelecimentoNome+' atribuiu uma entrega para você acompanhar no app.','/motoboy').catch(()=>{});
+  return {ok:true,id:result.id};
+});
+// Entrega própria avulsa (fora de pedido do cardápio): a loja usa o
+// motoboy dela só p/ monitoramento/status. Sem valor/repasse p/ motoboy;
+// a plataforma cobra só a taxa de monitoramento (taxaEntregaPropriaCentavos,
+// hoje R$ 1) em cobrancasPlataforma. Não exige Mercado Pago conectado.
+exports.criarEntregaPropria=op(['estabelecimento','adm'],async(a,d)=>{
+  const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId;
+  const eRef=ref('estabelecimentos',storeId),e=(await eRef.get()).data();
+  need(e?.ativo===true&&e?.pausadaCobranca!==true,'Estabelecimento inativo ou pausado por cobrança.','permission-denied');
+  const stops=Array.isArray(d.destinos)?d.destinos.map(x=>D.clean(x,350)):[];
+  need(stops.length>=1&&stops.length<=10&&stops.every(x=>x.length>=8),'Informe de 1 a 10 endereços completos.');
+  const rawVolumes=d.volumesPorDestino===undefined?stops.map(()=>({quantidade:1,descricao:''})):d.volumesPorDestino;
+  need(Array.isArray(rawVolumes)&&rawVolumes.length===stops.length,'Informe os volumes de cada destino.');
+  const volumesPorDestino=rawVolumes.map(v=>{need(Number.isInteger(v?.quantidade)&&v.quantidade>=1&&v.quantidade<=50,'Informe entre 1 e 50 volumes por destino.');return {quantidade:v.quantidade,descricao:D.clean(v.descricao,180)}});
+  const rawDetalhes=d.detalhesDestinos===undefined?stops.map(()=>({numero:'',complemento:''})):d.detalhesDestinos;
+  need(Array.isArray(rawDetalhes)&&rawDetalhes.length===stops.length,'Informe número/complemento de cada destino.');
+  const detalhesDestinos=rawDetalhes.map(v=>({numero:D.clean(v?.numero,20),complemento:D.clean(v?.complemento,180),...(v?.lat!=null&&v?.lng!=null&&Number.isFinite(Number(v.lat))&&Number.isFinite(Number(v.lng))?{lat:Number(v.lat),lng:Number(v.lng)}:{})}));
+  const destinosCompletos=stops.map((x,i)=>x+(detalhesDestinos[i].numero?', nº '+detalhesDestinos[i].numero:'')+(detalhesDestinos[i].complemento?' - '+detalhesDestinos[i].complemento:''));
+  const totalVolumes=volumesPorDestino.reduce((n,v)=>n+v.quantidade,0);
+  need(totalVolumes<=100,'Limite de 100 volumes por solicitação.');
+  const rRef=ref('entregas',storeId+'_'+id(d.requestId)),mRef=ref('motoboysProprios',id(d.motoboyProprioId));
+  const result=await db.runTransaction(async tx=>{
+    const existing=await tx.get(rRef);
+    if(existing.exists){need(existing.data().tipo==='propria','Solicitação já registrada.','already-exists');return {ok:true,id:rRef.id,status:existing.data().status,existente:true}}
+    const store=(await tx.get(eRef)).data(),m=(await tx.get(mRef)).data(),rates=await readRates(tx);
+    need(store?.ativo===true&&store.pausadaCobranca!==true,'Loja inativa ou pausada por cobrança.','permission-denied');
+    need(m&&m.estabelecimentoId===storeId&&m.ativo===true&&m.authUid&&!m.entregaAtualId,'Motoboy próprio indisponível.','failed-precondition');
+    const taxaCentavos=rates.taxaEntregaPropriaCentavos??100;
+    need(D.safeMoney(taxaCentavos),'Taxa de monitoramento inválida.','failed-precondition');
+    const r={estabelecimentoId:storeId,estabelecimentoNome:store.nome,coleta:store.endereco,tipo:'propria',cidade:store.cidade||'',destinos:destinosCompletos,detalhesDestinos,volumesPorDestino,totalVolumes,observacoes:D.clean(d.observacoes,500),distanciaMetros:null,totalCentavos:taxaCentavos,status:'aceita',motoboyUid:m.authUid,motoboyId:mRef.id,eventos:[evento('atribuida_propria')],criadoEm:now(),atualizadoEm:now()};
+    tx.create(rRef,r);
+    courierView(tx,rRef,r,'aceita',{motoboyUid:m.authUid});
+    tx.create(ref('entregasFinanceiro',rRef.id),{estabelecimentoId:storeId,totalCentavos:taxaCentavos,taxaCentavos,repasseCentavos:0,criadoEm:now()});
+    const B=require('./billing-domain.cjs');
+    tx.create(ref('cobrancasPlataforma','entrega_'+rRef.id),{estabelecimentoId:storeId,estabelecimentoNome:store.nome||'',entregaId:rRef.id,tipo:'entrega_propria',taxaPedidoCentavos:0,taxaEntregaPlataformaCentavos:taxaCentavos,totalCentavos:taxaCentavos,periodo:B.periodKey(),status:'aberta',criadoEm:now(),atualizadoEm:now()});
+    tx.update(mRef,{entregaAtualId:rRef.id,atualizadoEm:now()});
+    audit(tx,a.uid,'criar_entrega_propria',rRef.id);
+    return {ok:true,id:rRef.id,status:'aceita',motoboyUid:m.authUid,estabelecimentoNome:store.nome,taxaCentavos};
+  });
+  if(!result.existente)pushTo([result.motoboyUid],'Entrega da sua loja',result.estabelecimentoNome+' atribuiu uma entrega para você acompanhar no app.','/motoboy').catch(()=>{});
+  return {ok:true,id:result.id,status:result.status,taxaCentavos:result.taxaCentavos};
 });
 
 

@@ -38,7 +38,7 @@ class ErrorBoundary extends Component{
 }
 
 const adminSections=[['Operação',[['/admin','Visão geral','▦'],['/admin/mapa','Mapa operacional','◎'],['/admin/entregas','Entregas','▤'],['/admin/pedidos','Pedidos','▤']]],['Cadastros',[['/admin/estabelecimentos','Estabelecimentos','▣'],['/admin/motoboys','Motoboys','◇'],['/admin/clientes','Clientes','◇']]],['Gestão',[['/admin/financeiro','Financeiro','◈'],['/admin/cupons','Cupons e avaliações','★'],['/admin/planos-cardapio','Cardápios','▤'],['/admin/configuracoes','Configurações','⚙'],['/admin/legado','Histórico anterior','◷']]]];
-const storeSections=[['Operação',[['/loja','Visão geral','▦'],['/loja/nova-entrega','Chamar motoboy','＋'],['/loja/pedidos','Pedidos','▤'],['/loja/entregas','Minhas entregas','▤'],['/loja/mapa','Mapa operacional','◎']]],['Relacionamento',[['/loja/cardapio','Meu cardápio','▤'],['/loja/clientes','Meus clientes','◇']]],['Conta',[['/loja/financeiro','Financeiro','◈'],['/loja/cupons','Cupons e avaliações','★'],['/loja/perfil','Minha loja','▣']]]];
+const storeSections=[['Operação',[['/loja','Visão geral','▦'],['/loja/nova-entrega','Chamar motoboy','＋'],['/loja/pedidos','Pedidos','▤'],['/loja/entregas','Minhas entregas','▤'],['/loja/pedidos#entrega-propria','Meus motoboys','◇'],['/loja/mapa','Mapa operacional','◎']]],['Relacionamento',[['/loja/cardapio','Meu cardápio','▤'],['/loja/clientes','Meus clientes','◇']]],['Conta',[['/loja/financeiro','Financeiro','◈'],['/loja/cupons','Cupons e avaliações','★'],['/loja/perfil','Minha loja','▣']]]];
 function Shell({access,user,children,onLogout}){
   const [open,setOpen]=useState(false),admin=access.papel==='adm',sections=admin?adminSections:storeSections,nomePessoa=personNameForAccess(access,user);
   return <div className="shell"><aside className={'sidebar '+(open?'open':'')}><Link className="brand" to={admin?'/admin':'/loja'}><Logo sub={admin?'Administração':'Gestão de entregas'}/></Link><div className="nav-label">{admin?'ADMINISTRAÇÃO':'ESTABELECIMENTO'}</div><nav aria-label={admin?'Menu administrativo':'Menu do estabelecimento'}>{sections.map(([label,items])=><section className="nav-section" key={label}><span className="nav-section-label">{label}</span>{items.map(([to,name,icon])=><NavLink key={to} end={to===(admin?'/admin':'/loja')} to={to} onClick={()=>setOpen(false)}><span aria-hidden="true">{icon}</span>{name}</NavLink>)}</section>)}</nav><div className="sidebar-footer"><span className="avatar">{nomePessoa[0]}</span><div><strong>{nomePessoa}</strong><small>{admin?'Administrador':'Estabelecimento'}</small></div></div></aside>
@@ -53,12 +53,12 @@ function AdminStoreView(){
   if(!store.item)return <section className="panel"><h2>Estabelecimento não encontrado</h2><Link className="btn" to="/admin/estabelecimentos">Voltar</Link></section>;
   const access={papel:'estabelecimento',entidadeId:id,nome:store.item.nome,admViewing:true};
   const base='/admin/estabelecimentos/'+id+'/tela';
-  const tabs=[['visao','Visão geral'],['nova-entrega','Chamar motoboy'],['pedidos','Pedidos'],['entregas','Entregas'],['mapa','Mapa'],['cardapio','Cardápio'],['clientes','Clientes'],['financeiro','Financeiro'],['perfil','Minha loja']];
+  const tabs=[['visao','Visão geral'],['nova-entrega','Chamar motoboy'],['pedidos','Pedidos'],['entregas','Entregas'],['meus-motoboys','Meus motoboys'],['mapa','Mapa'],['cardapio','Cardápio'],['clientes','Clientes'],['financeiro','Financeiro'],['perfil','Minha loja']];
   return <><section className="notice success"><strong>Visualizando como ADM:</strong> {store.item.nome} — você está na tela do cliente e pode editar/ajustar em nome dele. <Link to="/admin/estabelecimentos">← Voltar aos estabelecimentos</Link> · <Link to={'/admin/estabelecimentos/'+id}>Editar cadastro</Link></section>
   <nav className="toolbar" aria-label="Tela do estabelecimento">{tabs.map(([k,label])=><NavLink key={k} className="small-link" to={k==='visao'?base:base+'/'+k}>{label}</NavLink>)}</nav>
   {tab==='visao'&&<Dashboard access={access}/>}
   {tab==='nova-entrega'&&<NewDelivery access={access}/>}
-  {tab==='pedidos'&&<Orders access={access}/>}
+  {(tab==='pedidos'||tab==='meus-motoboys')&&<Orders access={access}/>}
   {tab==='entregas'&&<Deliveries access={access}/>}
   {tab==='mapa'&&<StoreMap access={access}/>}
   {tab==='cardapio'&&<MenuManager access={access}/>}

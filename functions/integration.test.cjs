@@ -272,6 +272,25 @@ test('entrega própria: taxa da loja + R$1, motoboy sem valor e cobrança 2,99+1
   await f.avancarEntrega.run(mReq({id:atrib.id,status:'entregue',comprovacao:'Entregue ao cliente',codigoEntrega:out.codigoEntrega}));
   assert.equal((await db.doc('pedidos/'+out.id).get()).data().status,'entregue');
   assert.equal((await db.doc('lancamentos/repasse_'+atrib.id).get()).exists,false);
+  // Entrega própria avulsa: só monitoramento, cobrança de R$1, sem repasse.
+  const avulsa=await f.criarEntregaPropria.run(req(storeUid,{requestId:'prop-avulsa-0001',motoboyProprioId:cad.id,destinos:['Rua C, 30'],detalhesDestinos:[{numero:'30',complemento:'',lat:-22.01,lng:-47.89}],volumesPorDestino:[{quantidade:1,descricao:'Encomenda'}],observacoes:'Monitorar'}));
+  assert.equal(avulsa.taxaCentavos,100);
+  const avulsaView=(await db.doc('entregasMotoboy/'+avulsa.id).get()).data();
+  assert.equal(avulsaView.propria,true);assert.equal(avulsaView.repasseCentavos,null);assert.equal(avulsaView.totalCentavos,undefined);
+  assert.equal((await db.doc('cobrancasPlataforma/entrega_'+avulsa.id).get()).data().totalCentavos,100);
+  assert.equal((await db.doc('entregasFinanceiro/'+avulsa.id).get()).data().repasseCentavos,0);
+  const avulsaRetry=await f.criarEntregaPropria.run(req(storeUid,{requestId:'prop-avulsa-0001',motoboyProprioId:cad.id,destinos:['Rua C, 30']}));
+  assert.equal(avulsaRetry.id,avulsa.id);
+  await f.avancarEntrega.run(mReq({id:avulsa.id,status:'coletada'}));
+  await f.avancarEntrega.run(mReq({id:avulsa.id,status:'em_transporte'}));
+  await f.avancarEntrega.run(mReq({id:avulsa.id,status:'entregue',comprovacao:'Entregue ao cliente'}));
+  assert.equal((await db.doc('lancamentos/repasse_'+avulsa.id).get()).exists,false);
+  assert.equal((await db.doc('repassesMotoboy/'+avulsa.id).get()).exists,false);
+  // Cancelar avulsa antes da coleta cancela a taxa de monitoramento.
+  const cancelada=await f.criarEntregaPropria.run(req(storeUid,{requestId:'prop-avulsa-0002',motoboyProprioId:cad.id,destinos:['Rua D, 40']}));
+  await f.cancelarEntrega.run(req(storeUid,{id:cancelada.id,motivo:'Cliente desistiu'}));
+  assert.equal((await db.doc('cobrancasPlataforma/entrega_'+cancelada.id).get()).data().status,'cancelada');
+  assert.equal((await db.doc('motoboysProprios/'+cad.id).get()).data().entregaAtualId,undefined);
   // Edição espelhada pela loja: troca telefone-login/CPF/placa, mesma conta.
   const edited=await f.alterarMotoboyProprio.run(req(storeUid,{id:cad.id,dados:{nome:'Motoboy da Loja',celular:'(16) 98888-1111',email:'contato@example.com',cpf:'390.533.447-05',placa:'XYZ9A87'}}));
   assert.equal(edited.ok,true);assert.equal(edited.pendente,undefined,edited.mensagem);
