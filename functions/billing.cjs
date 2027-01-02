@@ -3,10 +3,13 @@ const {onCall:rawOnCall,onRequest,HttpsError}=require('firebase-functions/v2/htt
 const onCall=require('./observability.cjs').guardedOnCall(rawOnCall);
 const D=require('./domain.cjs'),B=require('./billing-domain.cjs'),M=require('./menu-domain.cjs'),MP=require('./mp-panel-domain.cjs');
 const {timingSafeEqual,randomBytes,createHash}=require('node:crypto');
-// Mercado Pago (escolhido por Rafael): OAuth por loja, API de Orders
-// (Checkout Pro; Preferences descontinuada) com marketplace_fee =
-// taxa plataforma + taxa gateway repassada (gross-up). Webhook: evento
-// Order configurado no painel MP apontando para webhookMercadoPago.
+// Mercado Pago (escolhido por Rafael): OAuth por loja. Plano B documentado
+// (2027-01-02): Pix via Payments API com application_fee e cartão via
+// Checkout Pro Preferences com marketplace_fee, sempre taxa plataforma +
+// taxa gateway repassada (gross-up). Orders ficou só p/ histórico: webhook
+// e cancelamento de cobrança antiga. Webhook: eventos payment/order/mp-connect
+// no painel MP apontando para webhookMercadoPago; notification_url da
+// cobrança nova carrega pedidoId p/ reler o payment com token da loja dona.
 // Pix/débito/crédito, sem dinheiro/boleto. Asaas (Fase 2): escrita removida;
 // resta só o webhook legado autenticado p/ confirmar cobrança histórica já
 // criada e a leitura rotulada no painel. Nenhuma cobrança Asaas nova nasce.
@@ -22,6 +25,9 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
   // Registro de webhook p/ painel ADM (sem segredo nem payload bruto).
   const logWebhook=async(gateway,tipo,gatewayId,pedidoId,resultado,estabelecimentoId)=>{try{await db.collection('webhookEventos').add({gateway,tipo:String(tipo||'').slice(0,60),gatewayId:String(gatewayId||'').slice(0,120),pedidoId:pedidoId||'',estabelecimentoId:estabelecimentoId||'',resultado,criadoEm:now()})}catch(_){}};
   const readGateway=async()=>{const s=await ref('config','pagamentoOnline').get();return {...B.defaultGateway,...(s.exists?s.data():{})}};
+  const MP_WEBHOOK_URL='https://us-central1-tocouchegou.cloudfunctions.net/webhookMercadoPago';
+  // ISO com fuso -03:00, formato aceito em date_of_expiration/expiration_date_to.
+  const isoMp=ms=>new Date(ms-3*3600000).toISOString().replace('Z','-03:00');
   const salvarPagamentoOnline=admin(async(a,d)=>{
     const g={ativo:d.ativo===true,gateway:'mercadopago',pixBps:d.pixBps??99,debitoBps:d.debitoBps??199,pixFixoCentavos:d.pixFixoCentavos??215,cartaoBps:d.cartaoBps??398,cartaoFixoCentavos:d.cartaoFixoCentavos??0,repassarTaxaGateway:d.repassarTaxaGateway!==false,carteiraPlataforma:D.clean(d.carteiraPlataforma,100)};
     need(B.gatewayValid(g),'Configuração de pagamento inválida.');
@@ -108,23 +114,34 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
         const cred=(await ref('pagamentosCredenciaisLoja',p.estabelecimentoId).get()).data();
         need(cred?.mpAccessToken,'Loja ainda não conectou o Mercado Pago.','failed-precondition');
         const email=D.emailValid(D.clean(d.email,254).toLowerCase())?D.clean(d.email,254).toLowerCase():'cliente'+celular+'@tocouchegou.com';
-        // Cancela cobrança substituída (Pix sem QR/expirada) p/ não cobrar 2x.
-        if(claim.substituir?.gatewayId){try{await mp('/v1/orders/'+encodeURIComponent(claim.substituir.gatewayId)+'/cancel',{},cred.mpAccessToken)}catch(_){/* expirada/sem saldo: segue; webhook antigo não casa com novo gatewayId */}}
+        // Cancela/expira cobrança substituída p/ não cobrar 2x, conforme a
+        // API que a criou (Orders só legado; payments cancela; preference expira).
+        if(claim.substituir?.gatewayId){try{
+          const gid=encodeURIComponent(claim.substituir.gatewayId);
+          if(claim.substituir.api==='payments')await mp('/v1/payments/'+gid,{status:'cancelled'},cred.mpAccessToken,null,'PUT');
+          else if(claim.substituir.api==='checkout_pro')await mp('/checkout/preferences/'+gid,{expires:true,expiration_date_to:isoMp(Date.now()-60000)},cred.mpAccessToken,null,'PUT');
+          else await mp('/v1/orders/'+gid+'/cancel',{},cred.mpAccessToken);
+        }catch(_){/* expirada/já paga: segue; webhook antigo não casa com a tentativa nova */}}
         const idem=payRef.id+'-'+(claim.tentativa||1);
+        const feeCentavos=taxaPlataforma+taxaGatewayCentavos;
+        const notificationUrl=MP_WEBHOOK_URL+'?pedidoId='+encodeURIComponent(pRef.id);
         if(d.metodo==='pix_online'){
-          const order=await mp('/v1/orders',B.mpPixOrderBody({pedidoId:pRef.id,totalCentavos,marketplaceFeeCentavos:taxaPlataforma+taxaGatewayCentavos,email,nome:p.cliente?.nome}),cred.mpAccessToken,idem);
-          const pix=B.mpPixData(order);
-          need(order.id&&(pix.pixCopiaCola||pix.ticketUrl),'Mercado Pago não gerou o QR Code Pix. Tente novamente ou escolha outra forma.','failed-precondition');
-          const expiraEm=Timestamp.fromMillis(Date.now()+30*60000);
-          await payRef.set({pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,estabelecimentoNome:store.nome||'',metodo:d.metodo,gateway:'mercadopago',api:'orders',gatewayId:String(order.id),invoiceUrl:pix.ticketUrl,pixCopiaCola:pix.pixCopiaCola,pixQrBase64:pix.pixQrBase64,totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'pendente',tentativa:claim.tentativa||1,expiraEm,criadoEm:now(),atualizadoEm:now()});
+          // Plano B Pix: Payments API + application_fee (split documentado).
+          const expiraMs=Date.now()+30*60000,expiraEm=Timestamp.fromMillis(expiraMs);
+          const payment=await mp('/v1/payments',B.mpPixPaymentBody({pedidoId:pRef.id,totalCentavos,applicationFeeCentavos:feeCentavos,email,nome:p.cliente?.nome,notificationUrl,expiraEmIso:isoMp(expiraMs),tentativa:claim.tentativa||1}),cred.mpAccessToken,idem);
+          const pix=B.mpPixPaymentData(payment);
+          need(payment.id&&(pix.pixCopiaCola||pix.ticketUrl),'Mercado Pago não gerou o QR Code Pix. Confira se a loja tem chave Pix cadastrada no Mercado Pago e tente novamente.','failed-precondition');
+          await payRef.set({pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,estabelecimentoNome:store.nome||'',metodo:d.metodo,gateway:'mercadopago',api:'payments',gatewayId:String(payment.id),invoiceUrl:pix.ticketUrl,pixCopiaCola:pix.pixCopiaCola,pixQrBase64:pix.pixQrBase64,totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,feeSplitCentavos:feeCentavos,parteLojaCentavos:parteLoja,status:'pendente',tentativa:claim.tentativa||1,expiraEm,criadoEm:now(),atualizadoEm:now()});
           await pRef.update({pagamentoOnline:{metodo:d.metodo,status:'pendente',totalCentavos,taxaGatewayCentavos,expiraEm},atualizadoEm:now()});
           return {ok:true,invoiceUrl:pix.ticketUrl,pixCopiaCola:pix.pixCopiaCola,pixQrBase64:pix.pixQrBase64,statusPagamento:'aguardando',expiraEm:expiraEm.toMillis(),totalCentavos,taxaGatewayCentavos};
         }
-        const order=await mp('/v1/orders',B.mpOrderBody({pedidoId:pRef.id,totalCentavos,marketplaceFeeCentavos:taxaPlataforma+taxaGatewayCentavos,metodo:d.metodo,email}),cred.mpAccessToken,idem);
-        need(order.id&&order.checkout_url,'Mercado Pago não gerou o checkout.','failed-precondition');
-        await payRef.set({pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,estabelecimentoNome:store.nome||'',metodo:d.metodo,gateway:'mercadopago',api:'orders',gatewayId:String(order.id),invoiceUrl:order.checkout_url,totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,parteLojaCentavos:parteLoja,status:'pendente',tentativa:claim.tentativa||1,criadoEm:now(),atualizadoEm:now()});
-        await pRef.update({pagamentoOnline:{metodo:d.metodo,status:'pendente',totalCentavos,taxaGatewayCentavos},atualizadoEm:now()});
-        return {ok:true,invoiceUrl:order.checkout_url,statusPagamento:'aguardando',totalCentavos,taxaGatewayCentavos};
+        // Plano B cartão: Checkout Pro Preferences + marketplace_fee.
+        const expiraMs=Date.now()+24*3600000,expiraEm=Timestamp.fromMillis(expiraMs);
+        const pref=await mp('/checkout/preferences',B.mpPreferenceBody({pedidoId:pRef.id,totalCentavos,marketplaceFeeCentavos:feeCentavos,metodo:d.metodo,email,notificationUrl,tentativa:claim.tentativa||1,expiraEmIso:isoMp(expiraMs)}),cred.mpAccessToken,idem);
+        need(pref.id&&pref.init_point,'Mercado Pago não gerou o checkout.','failed-precondition');
+        await payRef.set({pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,estabelecimentoNome:store.nome||'',metodo:d.metodo,gateway:'mercadopago',api:'checkout_pro',gatewayId:String(pref.id),invoiceUrl:pref.init_point,totalCentavos,taxaGatewayCentavos,taxaPlataformaCentavos:taxaPlataforma,feeSplitCentavos:feeCentavos,parteLojaCentavos:parteLoja,status:'pendente',tentativa:claim.tentativa||1,expiraEm,criadoEm:now(),atualizadoEm:now()});
+        await pRef.update({pagamentoOnline:{metodo:d.metodo,status:'pendente',totalCentavos,taxaGatewayCentavos,expiraEm},atualizadoEm:now()});
+        return {ok:true,invoiceUrl:pref.init_point,statusPagamento:'aguardando',expiraEm:expiraEm.toMillis(),totalCentavos,taxaGatewayCentavos};
       }
       need(false,'Pagamento online é somente pelo Mercado Pago.','failed-precondition');
     }catch(ex){const ambiguo=!(ex instanceof HttpsError)||ex.code==='failed-precondition'&&/recusou|não gerou/.test(ex.message||'');await payRef.set({status:ambiguo?'incerto':'erro',atualizadoEm:now()},{merge:true}).catch(()=>{});throw ex}
@@ -153,9 +170,9 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     }catch(ex){require('./observability.cjs').log('ERROR',{event:'webhook_erro',code:ex?.code||ex?.name||'desconhecido'});return res.status(500).json({erro:'falha'})}
   });
 
-  async function mp(path,body,token,idempotencyKey){
+  async function mp(path,body,token,idempotencyKey,method){
     const key=token||mpAccessToken.value();need(key,'Pagamento online sem credencial Mercado Pago configurada.','failed-precondition');
-    const r=await fetch('https://api.mercadopago.com'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key,...(idempotencyKey?{'X-Idempotency-Key':idempotencyKey}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});
+    const r=await fetch('https://api.mercadopago.com'+path,{method:method||(body?'POST':'GET'),headers:{'Content-Type':'application/json',Authorization:'Bearer '+key,...(idempotencyKey?{'X-Idempotency-Key':idempotencyKey}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});
     const data=await r.json().catch(()=>({}));
     need(r.ok,'Mercado Pago recusou a operação.','failed-precondition');
     return data;
@@ -280,7 +297,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
         return res.json({ok:true});
       }
       if(!dataId||!(tipo==='order'||acao.startsWith('order')||tipo==='payment'||acao.startsWith('payment')))return res.json({ok:true,ignorado:true});
-      let pedidoId,totalEsperado=null,coletorId='';
+      let pedidoId,totalEsperado=null,coletorId='',gatewayPaymentId='',feesReais=null,metodoGateway='';
       if(tipo==='order'||acao.startsWith('order')){
         // Orders: data.id é a order; busca com token da loja dona do pagamento.
         const paysSnap=await db.collection('pagamentosOnline').where('gatewayId','==',dataId).limit(1).get();
@@ -310,39 +327,94 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
         const order=await mp('/v1/orders/'+encodeURIComponent(dataId),null,cred?.mpAccessToken);
         if(order.external_reference!==pedidoId||!B.mpOrderPaid(order,totalEsperado))return res.json({ok:true,ignorado:true});
       }else{
-        const payment=await mp('/v1/payments/'+encodeURIComponent(dataId),null);
+        // Payment (plano B Pix/cartão e legado): relê na API com token da
+        // loja dona (notification_url traz pedidoId; sem ele, localiza pelo
+        // gatewayId; último recurso token da plataforma p/ histórico).
+        const pedidoHint=D.validId(req.query.pedidoId)?String(req.query.pedidoId):'';
+        const recargaHint=D.validId(req.query.recargaId)?String(req.query.recargaId):'';
+        if(recargaHint){
+          const recDoc=await ref('recargasSaldo',recargaHint).get();
+          if(!recDoc.exists)return res.json({ok:true,ignorado:true});
+          const rec=recDoc.data(),payment=await mp('/v1/payments/'+encodeURIComponent(dataId),null);
+          if(payment.status!=='approved'||!B.mpPaymentMatches(payment,{pedidoId:recDoc.id,totalCentavos:rec.totalCentavos}))return res.json({ok:true,ignorado:true});
+          let creditado=false;
+          await db.runTransaction(async tx=>{
+            const cur=(await tx.get(recDoc.ref)).data();if(!cur||cur.status==='pago')return;
+            const eRef=ref('estabelecimentos',cur.estabelecimentoId),e=(await tx.get(eRef)).data();if(!e)return;
+            const saldo=e.financeiroRevisado===true?Number(e.saldoCentavos||0):0;
+            tx.update(eRef,{saldoCentavos:saldo+cur.valorCentavos,financeiroRevisado:true,atualizadoEm:now()});
+            tx.update(recDoc.ref,{status:'pago',pagoEm:Timestamp.now(),webhookStatus:'confirmado',webhookEm:Timestamp.now(),gatewayPaymentId:String(dataId),saldoAposCentavos:saldo+cur.valorCentavos,atualizadoEm:now()});
+            tx.set(ref('lancamentos','recarga_'+recDoc.id),{tipo:'credito_recarga_mp',estabelecimentoId:cur.estabelecimentoId,recargaId:recDoc.id,valorCentavos:cur.valorCentavos,taxaGatewayCentavos:cur.taxaGatewayCentavos,criadoEm:now()});
+            creditado=true;
+          });
+          await logWebhook('mercadopago',tipo||acao,dataId,'recarga:'+recDoc.id,creditado?'confirmado':'ignorado',rec.estabelecimentoId);
+          return res.json({ok:true});
+        }
+        let hintDocs=[];
+        if(pedidoHint)hintDocs=(await db.collection('pagamentosOnline').where('pedidoId','==',pedidoHint).get()).docs;
+        else hintDocs=(await db.collection('pagamentosOnline').where('gatewayId','==',dataId).limit(1).get()).docs;
+        const hintLojaId=hintDocs[0]?.data()?.estabelecimentoId;
+        const credHint=hintLojaId?(await ref('pagamentosCredenciaisLoja',hintLojaId).get()).data():null;
+        const payment=await mp('/v1/payments/'+encodeURIComponent(dataId),null,credHint?.mpAccessToken);
         if(!D.validId(payment.external_reference))return res.json({ok:true,ignorado:true});
+        if(pedidoHint&&payment.external_reference!==pedidoHint)return res.json({ok:true,ignorado:true});
+        const docs=hintDocs.length&&hintDocs[0].data().pedidoId===payment.external_reference?hintDocs:(await db.collection('pagamentosOnline').where('pedidoId','==',payment.external_reference).get()).docs;
+        const totalPayment=Math.round(Number(payment.transaction_amount)*100);
+        const metodoPorTipo={bank_transfer:'pix_online',debit_card:'debito_online',credit_card:'cartao_online'}[payment.payment_type_id]||'';
+        const candidato=docs.find(x=>x.data().gateway==='mercadopago'&&String(x.data().gatewayId||'')===String(dataId))
+          ||docs.find(x=>x.data().gateway==='mercadopago'&&['payments','checkout_pro'].includes(x.data().api)&&x.data().totalCentavos===totalPayment&&(!metodoPorTipo||x.data().metodo===metodoPorTipo))
+          ||docs.find(x=>x.data().gateway==='mercadopago'&&x.data().totalCentavos===totalPayment);
+        if(!candidato)return res.json({ok:true,ignorado:true});
+        const cand=candidato.data();
+        const lojaId=cand.estabelecimentoId;
+        const store=(await ref('estabelecimentos',lojaId).get()).data();
+        const collectorEsperado=String(store?.mpUserId||credHint?.mpUserId||'');
+        const planoB=['payments','checkout_pro'].includes(cand.api);
+        const feeEsperada=cand.feeSplitCentavos??((cand.taxaPlataformaCentavos||0)+(cand.taxaGatewayCentavos||0));
         const outcome=B.mpPaymentOutcome(payment.status);
         if(outcome&&outcome!=='pago'){
-          // Estorno/chargeback/medição relidos na API: estado próprio,
+          // Estorno/chargeback/mediação relidos na API: estado próprio,
           // idempotente, sem declarar reembolso além da confirmação do MP.
+          if(!B.mpPaymentMatches(payment,{pedidoId:payment.external_reference,totalCentavos:cand.totalCentavos,collectorId:collectorEsperado,tentativa:cand.tentativa}))return res.json({ok:true,ignorado:true});
           const pRef2=ref('pedidos',payment.external_reference);let registrado=false;
           await db.runTransaction(async tx=>{
             const p=(await tx.get(pRef2)).data();if(!p)return;
-            const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef2.id));
-            const match=pays.docs.find(x=>x.data().gateway==='mercadopago'&&x.data().totalCentavos===Math.round(Number(payment.transaction_amount)*100));
-            if(!match||match.data().status===outcome)return;
-            tx.update(match.ref,{status:outcome,gatewayStatus:payment.status,webhookStatus:'confirmado',webhookEm:Timestamp.now(),atualizadoEm:now()});
+            const match=await tx.get(candidato.ref);
+            if(!match.exists||match.data().status===outcome)return;
+            tx.update(match.ref,{status:outcome,gatewayStatus:payment.status,gatewayPaymentId:String(dataId),webhookStatus:'confirmado',webhookEm:Timestamp.now(),atualizadoEm:now()});
             tx.update(pRef2,{pagamentoOnline:{...(p.pagamentoOnline||{}),status:outcome},atualizadoEm:now()});
             tx.set(ref('reembolsos',pRef2.id),{pedidoId:pRef2.id,estabelecimentoId:p.estabelecimentoId,status:outcome==='reembolsado'?'confirmado':outcome,gatewayId:String(dataId),atualizadoEm:now()},{merge:true});
             registrado=true;
           });
-          await logWebhook('mercadopago',tipo||acao,dataId,payment.external_reference,registrado?outcome:'ignorado');
+          await logWebhook('mercadopago',tipo||acao,dataId,payment.external_reference,registrado?outcome:'ignorado',lojaId);
           return res.json({ok:true});
         }
         if(payment.status!=='approved')return res.json({ok:true,ignorado:true});
-        pedidoId=payment.external_reference;totalEsperado=Math.round(Number(payment.transaction_amount)*100);coletorId=String(payment.collector_id||'');
+        // Plano B só confirma com split provado: referência, valor, coletor
+        // da loja e fee (application/marketplace) presente e batendo.
+        if(!B.mpPaymentMatches(payment,{pedidoId:payment.external_reference,totalCentavos:cand.totalCentavos,collectorId:collectorEsperado,applicationFeeCentavos:feeEsperada,exigirFee:planoB,tentativa:cand.tentativa})){
+          await logWebhook('mercadopago',tipo||acao,dataId,payment.external_reference,'divergente',lojaId);
+          return res.json({ok:true,ignorado:true});
+        }
+        pedidoId=payment.external_reference;totalEsperado=cand.totalCentavos;coletorId=String(payment.collector_id||'');
+        gatewayPaymentId=String(dataId);feesReais=B.mpPaymentFees(payment);metodoGateway=cand.metodo||metodoPorTipo;
       }
       const pRef=ref('pedidos',pedidoId);let confirmado=null;
       await db.runTransaction(async tx=>{
         const p=(await tx.get(pRef)).data();if(!p)return;
         const pays=await tx.get(db.collection('pagamentosOnline').where('pedidoId','==',pRef.id));
-        const match=pays.docs.find(x=>x.data().gateway==='mercadopago'&&x.data().totalCentavos===totalEsperado);
+        const match=pays.docs.find(x=>x.data().gateway==='mercadopago'&&gatewayPaymentId&&String(x.data().gatewayId||'')===gatewayPaymentId)
+          ||pays.docs.find(x=>x.data().gateway==='mercadopago'&&['payments','checkout_pro'].includes(x.data().api)&&x.data().totalCentavos===totalEsperado&&(!metodoGateway||x.data().metodo===metodoGateway))
+          ||pays.docs.find(x=>x.data().gateway==='mercadopago'&&x.data().totalCentavos===totalEsperado);
         if(!match||match.data().status==='pago')return; // idempotente: replay não reescreve pagoEm nem expira os demais
         if(coletorId){const store=(await tx.get(ref('estabelecimentos',p.estabelecimentoId))).data();if(store?.mpUserId&&String(store.mpUserId)!==coletorId)return;}
         const cRef=ref('cobrancasPlataforma','pedido_'+pRef.id),c=await tx.get(cRef);
         tx.update(pRef,{pagamentoOnline:{...(p.pagamentoOnline||{}),status:'pago',pagoEm:Timestamp.now()},atualizadoEm:now()});
-        pays.docs.forEach(x=>tx.update(x.ref,x.id===match.id?{status:'pago',pagoEm:Timestamp.now(),webhookStatus:'confirmado',webhookEm:Timestamp.now(),atualizadoEm:now()}:{status:x.data().status==='pago'?'pago':'expirado',atualizadoEm:now()}));
+        const feesUpdate={};if(gatewayPaymentId)feesUpdate.gatewayPaymentId=gatewayPaymentId;
+        if(feesReais?.applicationFeeCentavos!=null)feesUpdate.feeSplitRealCentavos=feesReais.applicationFeeCentavos;
+        if(feesReais?.mercadopagoFeeCentavos!=null)feesUpdate.taxaGatewayRealCentavos=feesReais.mercadopagoFeeCentavos;
+        if(feesReais?.netReceivedCentavos!=null)feesUpdate.liquidoLojaRealCentavos=feesReais.netReceivedCentavos;
+        pays.docs.forEach(x=>tx.update(x.ref,x.id===match.id?{status:'pago',pagoEm:Timestamp.now(),webhookStatus:'confirmado',webhookEm:Timestamp.now(),...feesUpdate,atualizadoEm:now()}:{status:x.data().status==='pago'?'pago':'expirado',atualizadoEm:now()}));
         if(c.exists&&c.data().status==='aberta')tx.update(cRef,{status:'paga_gateway',atualizadoEm:now()});
         confirmado={estabelecimentoId:p.estabelecimentoId};
       });
@@ -356,8 +428,9 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     return {ok:true};
   });
 
-  // Recarga de saldo da loja via Mercado Pago (conta da plataforma).
-  // Loja paga valor + taxa gateway; webhook credita o valor cheio no saldo.
+  // Recarga de saldo legada via Mercado Pago (conta da plataforma, sem
+  // split): Checkout Pro Preferences; webhook payment credita idempotente.
+  // Orders de recarga antiga continua só no webhook histórico.
   const criarRecargaSaldo=op(['estabelecimento','adm'],async(a,d)=>{
     const storeId=a.papel==='adm'?id(d.estabelecimentoId):a.entidadeId;
     need(B.recargaValida(d.valorCentavos,d.metodo),'Informe valor entre R$ 10 e R$ 5.000 e método Pix, débito ou crédito.');
@@ -381,11 +454,11 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
     if(claim.existing)return {ok:true,invoiceUrl:claim.existing.invoiceUrl,totalCentavos:claim.existing.totalCentavos,taxaGatewayCentavos:claim.existing.taxaGatewayCentavos,valorCentavos:claim.existing.valorCentavos};
     try{
       const email=D.emailValid(store.email||'')?store.email:'loja'+storeId.slice(-8)+'@tocouchegou.com';
-      const order=await mp('/v1/orders',B.mpOrderBody({pedidoId:recRef.id,totalCentavos,metodo:d.metodo,email,titulo:'Recarga de saldo Tocou, Chegou',descricao:'Recarga de saldo Tocou, Chegou'}),null,recRef.id);
-      need(order.id&&order.checkout_url,'Mercado Pago não gerou o checkout.','failed-precondition');
-      await recRef.update({gatewayId:String(order.id),invoiceUrl:order.checkout_url,status:'pendente',atualizadoEm:now()});
+      const pref=await mp('/checkout/preferences',B.mpPreferenceBody({pedidoId:recRef.id,totalCentavos,metodo:d.metodo,email,titulo:'Recarga de saldo Tocou, Chegou',descricao:'Recarga de saldo Tocou, Chegou',notificationUrl:MP_WEBHOOK_URL+'?recargaId='+encodeURIComponent(recRef.id),expiraEmIso:isoMp(Date.now()+24*3600000)}),null,recRef.id);
+      need(pref.id&&pref.init_point,'Mercado Pago não gerou o checkout.','failed-precondition');
+      await recRef.update({api:'checkout_pro',gatewayId:String(pref.id),invoiceUrl:pref.init_point,status:'pendente',atualizadoEm:now()});
       audit2(a.uid,'criar_recarga_saldo',recRef.id);
-      return {ok:true,invoiceUrl:order.checkout_url,totalCentavos,taxaGatewayCentavos,valorCentavos:d.valorCentavos};
+      return {ok:true,invoiceUrl:pref.init_point,totalCentavos,taxaGatewayCentavos,valorCentavos:d.valorCentavos};
     }catch(ex){await recRef.set({status:'erro',atualizadoEm:now()},{merge:true}).catch(()=>{});throw ex}
   });
   const audit2=(uid,action,target)=>db.collection('auditoria').add({uid,acao:action,alvo:target,criadoEm:now()}).catch(()=>{});

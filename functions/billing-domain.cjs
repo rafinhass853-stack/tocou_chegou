@@ -1,5 +1,7 @@
 // Cobrança da plataforma e gross-up: líquido do Rafael protegido.
-// Provedor escolhido: Mercado Pago (split marketplace_fee, OAuth por loja).
+// Provedor escolhido: Mercado Pago, OAuth por loja. Plano B documentado:
+// Pix Payments API (application_fee) + cartão Checkout Pro Preferences
+// (marketplace_fee). Orders ficou só p/ histórico/webhook/cancelamento legado.
 // Asaas: somente leitura histórica rotulada; nenhuma escrita nova (Fase 2).
 // Taxas editáveis no ADM (bps = % x100).
 const defaultGateway={ativo:false,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398,pixFixoCentavos:215,cartaoFixoCentavos:0,repassarTaxaGateway:true,carteiraPlataforma:''};
@@ -18,16 +20,15 @@ function grossUp(baseCentavos,metodo,g=defaultGateway){
 }
 function periodKey(ms=Date.now()){const d=new Date(ms-3*3600000);return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')}
 const money=c=>(c/100).toFixed(2);
-// API de Orders (Checkout Pro): Preferences descontinuada. Split via
-// marketplace_fee com token OAuth da loja; retorno em config.online.
+// LEGADO Orders: mantido só p/ ler/cancelar cobranças históricas.
+// MP não documenta marketplace_fee/application_fee equivalente em Orders;
+// nenhuma cobrança nova nasce por aqui (plano B abaixo).
 function mpOrderBody({pedidoId,totalCentavos,marketplaceFeeCentavos=0,metodo,email,baseUrl='https://tocouchegou.web.app',titulo,descricao}){
   const excl={pix_online:['credit_card','debit_card','ticket','atm','prepaid_card','account_money','wallet'],debito_online:['credit_card','bank_transfer','ticket','atm','prepaid_card','account_money','wallet'],cartao_online:['debit_card','bank_transfer','ticket','atm','prepaid_card','account_money','wallet']}[metodo];
   if(!excl)throw Error('Método online inválido.');
   return {type:'online',processing_mode:'manual',capture_mode:'automatic_async',total_amount:money(totalCentavos),external_reference:pedidoId,...(marketplaceFeeCentavos>0?{marketplace_fee:money(marketplaceFeeCentavos)}:{}),expiration_time:'P1D',description:descricao||'Pedido Tocou, Chegou',payer:{email},items:[{title:titulo||('Pedido Tocou, Chegou #'+String(pedidoId).slice(-8)),quantity:1,unit_price:money(totalCentavos)}],config:{online:{success_url:baseUrl+'/',failure_url:baseUrl+'/',pending_url:baseUrl+'/',auto_return:'approved'},payment_method:{not_allowed_types:excl,max_installments:1}}};
 }
-// Pix online: order automática (Checkout Transparente via Orders) gera
-// QR Code + copia-e-cola na resposta, sem sair da nossa tela. Split igual:
-// marketplace_fee com token OAuth da loja.
+// LEGADO Pix via Orders: só histórico; cobrança nova usa mpPixPaymentBody.
 function mpPixOrderBody({pedidoId,totalCentavos,marketplaceFeeCentavos=0,email,nome}){
   const partes=String(nome||'Cliente').trim().split(/\s+/).filter(Boolean);
   return {type:'online',processing_mode:'automatic',capture_mode:'automatic',total_amount:money(totalCentavos),external_reference:pedidoId,...(marketplaceFeeCentavos>0?{marketplace_fee:money(marketplaceFeeCentavos)}:{}),expiration_time:'PT30M',description:'Pedido Tocou, Chegou',payer:{email,first_name:partes[0]||'Cliente',...(partes.length>1?{last_name:partes.slice(1).join(' ')}:{})},items:[{title:'Pedido Tocou, Chegou #'+String(pedidoId).slice(-8),quantity:1,unit_price:money(totalCentavos)}],transactions:{payments:[{amount:money(totalCentavos),payment_method:{id:'pix',type:'bank_transfer'}}]}};
@@ -36,6 +37,53 @@ function mpPixData(order){
   const pay=order?.transactions?.payments?.[0],pm=pay?.payment_method||{};
   const td=pay?.point_of_interaction?.transaction_data||pm.point_of_interaction?.transaction_data||{};
   return {pixCopiaCola:String(pm.qr_code||td.qr_code||''),pixQrBase64:String(pm.qr_code_base64||td.qr_code_base64||''),ticketUrl:String(pm.ticket_url||td.ticket_url||order?.checkout_url||''),status:String(order?.status||''),statusDetail:String(order?.status_detail||pay?.status_detail||'')};
+}
+// Plano B Pix (documentado): POST /v1/payments com token OAuth da loja e
+// application_fee = taxa plataforma + gross-up do gateway. A resposta traz
+// QR/copia-e-cola em point_of_interaction.transaction_data (mesma tela).
+// Pré-requisito externo: loja com chave Pix cadastrada no Mercado Pago.
+function mpPixPaymentBody({pedidoId,totalCentavos,applicationFeeCentavos=0,email,nome,notificationUrl,expiraEmIso,tentativa}){
+  const partes=String(nome||'Cliente').trim().split(/\s+/).filter(Boolean);
+  return {transaction_amount:Number(money(totalCentavos)),description:'Pedido Tocou, Chegou',payment_method_id:'pix',external_reference:pedidoId,...(applicationFeeCentavos>0?{application_fee:Number(money(applicationFeeCentavos))}:{}),...(notificationUrl?{notification_url:notificationUrl}:{}),...(expiraEmIso?{date_of_expiration:expiraEmIso}:{}),payer:{email,first_name:partes[0]||'Cliente',...(partes.length>1?{last_name:partes.slice(1).join(' ')}:{})},metadata:{pedido_id:pedidoId,...(tentativa?{tentativa}:{})}};
+}
+// Plano B cartão (documentado): Checkout Pro Preferences com token OAuth
+// da loja e marketplace_fee = taxa plataforma + gross-up do gateway.
+// init_point é o redirect; só crédito OU só débito, 1x, sem boleto/saldo.
+// Risco externo: disponibilidade de Preferences na aplicação/conta MP
+// precisa ser confirmada em teste real (painel já direcionou p/ Orders).
+function mpPreferenceBody({pedidoId,totalCentavos,marketplaceFeeCentavos=0,metodo,email,baseUrl='https://tocouchegou.web.app',notificationUrl,titulo,descricao,tentativa,expiraEmIso}){
+  const excl={pix_online:['credit_card','debit_card','ticket','atm','prepaid_card'],debito_online:['credit_card','bank_transfer','ticket','atm','prepaid_card'],cartao_online:['debit_card','bank_transfer','ticket','atm','prepaid_card']}[metodo];
+  if(!excl)throw Error('Método online inválido.');
+  return {items:[{title:titulo||('Pedido Tocou, Chegou #'+String(pedidoId).slice(-8)),...(descricao?{description:descricao}:{}),quantity:1,currency_id:'BRL',unit_price:Number(money(totalCentavos))}],payer:{email},external_reference:pedidoId,...(marketplaceFeeCentavos>0?{marketplace_fee:Number(money(marketplaceFeeCentavos))}:{}),payment_methods:{excluded_payment_types:excl.map(id=>({id})),excluded_payment_methods:[{id:'account_money'}],installments:1,default_installments:1},back_urls:{success:baseUrl+'/',failure:baseUrl+'/',pending:baseUrl+'/'},auto_return:'approved',...(notificationUrl?{notification_url:notificationUrl}:{}),...(expiraEmIso?{expires:true,expiration_date_to:expiraEmIso}:{}),metadata:{pedido_id:pedidoId,...(tentativa?{tentativa}:{})}};
+}
+// QR Pix da Payments API (e compatível com o formato legado de Orders).
+function mpPixPaymentData(payment){
+  const td=payment?.point_of_interaction?.transaction_data||{};
+  const legado=mpPixData(payment);
+  return {pixCopiaCola:String(td.qr_code||legado.pixCopiaCola||''),pixQrBase64:String(td.qr_code_base64||legado.pixQrBase64||''),ticketUrl:String(td.ticket_url||legado.ticketUrl||''),status:String(payment?.status||''),statusDetail:String(payment?.status_detail||'')};
+}
+const centsOf=v=>v==null||v===''||!Number.isFinite(Number(v))?null:Math.round(Number(v)*100);
+// Fees reais relidas do payment: application_fee (plataforma+gross-up),
+// mercadopago_fee (gateway) e líquido do vendedor. Sem inventar: ausente=null.
+function mpPaymentFees(payment){
+  const fees=Array.isArray(payment?.fee_details)?payment.fee_details:[];
+  const porTipo=t=>{const f=fees.find(x=>x?.type===t);return f?centsOf(f.amount):null};
+  return {applicationFeeCentavos:porTipo('application_fee')??centsOf(payment?.application_fee),mercadopagoFeeCentavos:porTipo('mercadopago_fee'),netReceivedCentavos:centsOf(payment?.transaction_details?.net_received_amount),totalPaidCentavos:centsOf(payment?.transaction_details?.total_paid_amount)};
+}
+// Validação do payment relido no webhook antes de confirmar: referência,
+// valor exato, coletor (loja OAuth) e, quando exigido (plano B), a fee de
+// split presente e batendo com o esperado (tolerância de 1 centavo).
+function mpPaymentMatches(payment,{pedidoId,totalCentavos,collectorId,applicationFeeCentavos,exigirFee=false,tentativa}={}){
+  if(!payment||String(payment.external_reference||'')!==String(pedidoId||''))return false;
+  if(centsOf(payment.transaction_amount)!==totalCentavos)return false;
+  if(collectorId&&String(payment.collector_id||'')!==String(collectorId))return false;
+  const tentMeta=payment.metadata?.tentativa;
+  if(tentativa&&tentMeta!=null&&Number(tentMeta)!==Number(tentativa))return false;
+  if(exigirFee&&applicationFeeCentavos>0){
+    const fee=mpPaymentFees(payment).applicationFeeCentavos;
+    if(fee==null||Math.abs(fee-applicationFeeCentavos)>1)return false;
+  }
+  return true;
 }
 function mpOrderPaid(order,totalCentavos){
   if(!order)return false;
@@ -110,4 +158,4 @@ function payoutOutcome(data,esperado){
 }
 // Fan-out push em lotes dos provedores (FCM multicast <=500, Expo <=100).
 function chunk(list,size){const out=[];for(let i=0;i<list.length;i+=size)out.push(list.slice(i,i+size));return out}
-module.exports={PAYMENT_METHODS,paymentClaimDecision,mpPaymentOutcome,payoutOutcome,chunk,defaultGateway,gatewayValid,platformFeeCents,grossUp,periodKey,mpOrderBody,mpPixOrderBody,mpPixData,mpOrderPaid,recargaValida,pixKeyType,mpPayoutBody,mpWebhookSignatureValid};
+module.exports={PAYMENT_METHODS,paymentClaimDecision,mpPaymentOutcome,payoutOutcome,chunk,defaultGateway,gatewayValid,platformFeeCents,grossUp,periodKey,mpOrderBody,mpPixOrderBody,mpPixData,mpPixPaymentBody,mpPreferenceBody,mpPixPaymentData,mpPaymentFees,mpPaymentMatches,mpOrderPaid,recargaValida,pixKeyType,mpPayoutBody,mpWebhookSignatureValid};

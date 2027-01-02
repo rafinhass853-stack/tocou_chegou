@@ -370,3 +370,35 @@ Correções com teste de regressão (unitário e/ou integração emulador):
 13. Dependências: audits registrados no relatório da rodada; sem
     `audit fix --force`, sem majors em massa. Única adição: expo-crypto
     ~15.0.8 (SDK 54) p/ hash do login por telefone no Expo.
+
+## Plano B split Mercado Pago (2027-01-02, LOCAL, sem deploy/pagamento real)
+
+Motivo: suporte MP não confirmou `marketplace_fee` em Orders com OAuth da
+loja e a doc de migração não traz equivalente a `application_fee` em
+Orders. Cobrança nova de pedido saiu de Orders:
+- Pix: `POST /v1/payments` token OAuth da loja, `application_fee` =
+  R$ 2,99 + R$ 1 + gross-up gateway; QR/copia-e-cola de
+  `point_of_interaction.transaction_data` nos mesmos campos da tela
+  (`api:'payments'`, expira 30 min). Pré-requisito: chave Pix da loja
+  cadastrada no MP — sem ela o MP recusa e a tela mostra o motivo.
+- Cartão: Checkout Pro `POST /checkout/preferences` token OAuth da loja,
+  `marketplace_fee` mesma conta, `init_point` redirect, só crédito OU só
+  débito online, 1x, sem boleto/saldo (`api:'checkout_pro'`, expira 24h).
+  Risco externo: disponibilidade de Preferences na aplicação/conta MP
+  precisa de teste real (painel já direcionou p/ Orders uma vez).
+- Orders: só histórico — webhook order, cancelamento de cobrança antiga e
+  corpos legados de domínio. Recarga legada migrou p/ Preferences da
+  plataforma (sem split) com webhook payment idempotente.
+- Preservados: reserva transacional por pedido, idempotência por
+  tentativa, `incerto` em timeout ambíguo, HMAC anti-replay, taxas/split/
+  OAuth/painel/conciliação. Substituição cancela payment (PUT cancelled),
+  expira preference e cancela order legada.
+- Webhook payment: `notification_url` carrega `pedidoId` p/ reler com
+  token da loja dona; confirma plano B só com external_reference, valor
+  exato, collector_id da loja, tentativa e fee de split presente/batendo
+  (fee_details); grava `gatewayPaymentId`, `feeSplitRealCentavos`,
+  `taxaGatewayRealCentavos` e `liquidoLojaRealCentavos` p/ conciliação.
+  Divergência não marca pago e fica registrada como `divergente`.
+- Validação pendente: teste real pequeno Pix e cartão conferindo
+  fee_details/net_received e saldo dos dois lados antes de declarar
+  produção; Payouts/split 1:N seguem dependendo de liberação comercial.
