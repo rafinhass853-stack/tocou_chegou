@@ -33,6 +33,7 @@ jobs:
       - run: npm run build
         env:
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+          VITE_FIREBASE_VAPID_KEY: ${{ secrets.VITE_FIREBASE_VAPID_KEY }}
       - run: npx expo export --platform android --output-dir /tmp/tocou-mobile-export
         working-directory: mobile
         env:
