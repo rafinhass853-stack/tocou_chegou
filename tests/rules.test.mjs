@@ -130,3 +130,27 @@ test('adversário: vitrine não vaza loja inativa/pausada e dados alheios ficam 
   await assertFails(getDoc(doc(other,'acessos/loja-1')));
   await assertFails(updateDoc(doc(other,'acessos/loja-2'),{papel:'adm'}));
 });
+
+test('garçom lê só mesas/comandas/cardápio da própria loja e não escreve direto',async()=>{
+  await env.withSecurityRulesDisabled(async c=>{
+    const d=c.firestore();
+    await setDoc(doc(d,'acessos/garcom-1'),{papel:'garcom',ativo:true,entidadeId:'garcom-0001',estabelecimentoId:'store-0001'});
+    await setDoc(doc(d,'garcons/garcom-0001'),{estabelecimentoId:'store-0001',nome:'Ana',ativo:true});
+    await setDoc(doc(d,'mesas/mesa-1'),{estabelecimentoId:'store-0001',numero:1,status:'livre'});
+    await setDoc(doc(d,'mesas/mesa-2'),{estabelecimentoId:'store-0002',numero:1,status:'livre'});
+    await setDoc(doc(d,'comandasMesa/comanda-1'),{estabelecimentoId:'store-0001',mesaNumero:1,status:'aberta'});
+    await setDoc(doc(d,'pedidosMesa/pedido-mesa-1'),{estabelecimentoId:'store-0001',mesaNumero:1,status:'novo'});
+    await setDoc(doc(d,'cardapios/store-0001'),{dados:{produtos:[]}});
+    await setDoc(doc(d,'cardapios/store-0002'),{dados:{produtos:[]}});
+  });
+  const garcom=db('garcom-1');
+  await assertSucceeds(getDocs(query(collection(garcom,'mesas'),where('estabelecimentoId','==','store-0001'))));
+  await assertFails(getDoc(doc(garcom,'mesas/mesa-2')));
+  await assertSucceeds(getDoc(doc(garcom,'comandasMesa/comanda-1')));
+  await assertSucceeds(getDoc(doc(garcom,'pedidosMesa/pedido-mesa-1')));
+  await assertSucceeds(getDoc(doc(garcom,'cardapios/store-0001')));
+  await assertFails(getDoc(doc(garcom,'cardapios/store-0002')));
+  await assertFails(getDoc(doc(garcom,'pagamentosOnline/pag-0001')));
+  await assertFails(setDoc(doc(garcom,'mesas/mesa-9'),{estabelecimentoId:'store-0001',numero:9}));
+  await assertFails(updateDoc(doc(garcom,'comandasMesa/comanda-1'),{status:'fechada'}));
+});

@@ -139,6 +139,62 @@
           "order": "DESCENDING"
         }
       ]
+    },
+    {
+      "collectionGroup": "mesas",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "estabelecimentoId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "criadoEm",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "comandasMesa",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "estabelecimentoId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "criadoEm",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "pedidosMesa",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "estabelecimentoId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "criadoEm",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "garcons",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "estabelecimentoId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "criadoEm",
+          "order": "DESCENDING"
+        }
+      ]
     }
   ],
   "fieldOverrides": [

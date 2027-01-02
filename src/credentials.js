@@ -107,3 +107,12 @@ export function maskCustomerIdentifier(value){
   if(raw.includes('(')||raw.trim().startsWith('+'))return maskPhone(raw);
   return raw.replace(/[^\d -]/g,'').slice(0,14);
 }
+
+// Login do garçom: telefone + senha, credencial derivada própria (não
+// mistura com motoboy/cliente mesmo se o telefone for o mesmo).
+export async function waiterLoginIdentifier(value){
+  const phone=normalizePhoneBR(value);
+  if(!phone)throw Error('Informe seu telefone com DDD, ex.: (16) 99999-9999.');
+  const hex=await sha256Hex('garcom:'+phone);
+  return 'garcom.'+hex.slice(0,48)+'@telefone.tocouchegou.invalid';
+}

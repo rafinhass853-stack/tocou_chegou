@@ -21,6 +21,7 @@ export function sessionContextForPath(pathname){
   if(path===ADMIN_LOGIN_PATH||path==='/admin'||path.startsWith('/admin/'))return 'adm';
   if(path==='/loja'||path.startsWith('/loja/')||/^\/entrar\/[^/]+$/.test(path))return 'estabelecimento';
   if(path==='/motoboy'||path.startsWith('/motoboy/'))return 'motoboy';
+  if(path==='/garcom'||path.startsWith('/garcom/'))return 'garcom';
   if(path==='/cliente'||path.startsWith('/cliente/')||path.startsWith('/cardapio/'))return 'cliente';
   return 'publico';
 }
@@ -30,6 +31,7 @@ export function logoutPathForAccess(access,storeSlug){
   if(access?.papel==='adm')return ADMIN_LOGIN_PATH;
   if(access?.papel==='estabelecimento'&&SLUG.test(storeSlug||''))return storeLoginPath(storeSlug);
   if(access?.papel==='motoboy'||access?.papel==='motoboy_proprio')return '/motoboy';
+  if(access?.papel==='garcom')return '/garcom';
   if(access?.papel==='cliente')return '/cliente';
   return '/';
 }

@@ -13,7 +13,7 @@ const err=(message,code='invalid-argument')=>{throw new HttpsError(code,message)
 const need=(condition,message,code)=>{if(!condition)err(message,code)};
 const id=v=>{need(D.validId(v),'Identificador inválido.');return v};
 const type=v=>{need(['estabelecimento','motoboy'].includes(v),'Tipo inválido.');return v};
-const coll=t=>t==='estabelecimento'?'estabelecimentos':t==='motoboy_proprio'?'motoboysProprios':'motoboys';
+const coll=t=>t==='estabelecimento'?'estabelecimentos':t==='motoboy_proprio'?'motoboysProprios':t==='garcom'?'garcons':'motoboys';
 const publicKey=(t,n)=>createHash('sha256').update(t+':'+n).digest('hex');
 const audit=(tx,uid,action,target)=>tx.set(db.collection('auditoria').doc(),{uid,acao:action,alvo:target,criadoEm:now()});
 // Visão do motoboy: somente o valor líquido dele; nunca total/taxa da plataforma.
@@ -813,6 +813,7 @@ Object.assign(exports,require("./menu.cjs")({db,ref,now,need,id,op,admin,audit})
 Object.assign(exports,require("./orders.cjs")({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo}));
 Object.assign(exports,require("./customer.cjs")({db,ref,now,need,id,op,audit,auth}));
 Object.assign(exports,require("./billing.cjs")({db,ref,now,need,id,op,admin,audit}));
+Object.assign(exports,require("./tables.cjs")({db,ref,now,need,id,op,audit,auth}));
 // Saúde pública sem dados: prova que as Functions respondem (monitoramento).
 exports.saude=onRequest({region:'us-central1',invoker:'public',maxInstances:2},(req,res)=>{res.set('Cache-Control','no-store');res.status(200).json({ok:true,servico:'tocou-chegou',em:new Date().toISOString()})});
 // Porta temporária encerrada: responde 404 (excluir a função exige --force no deploy).

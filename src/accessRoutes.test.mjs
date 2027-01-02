@@ -22,6 +22,7 @@ test('logout volta para a tela de login de cada papel',()=>{
  assert.equal(logoutPathForAccess({papel:'motoboy'}),'/motoboy');
  assert.equal(logoutPathForAccess({papel:'motoboy_proprio'}),'/motoboy');
  assert.equal(logoutPathForAccess({papel:'cliente'}),'/cliente');
+ assert.equal(logoutPathForAccess({papel:'garcom'}),'/garcom');
  assert.equal(logoutPathForAccess(null),'/');
 });
 test('painel ADM mostra o nome de quem está logado',()=>{
@@ -40,6 +41,7 @@ test('cada papel tem contexto de sessão distinto',()=>{
  assert.equal(sessionContextForPath('/loja/pedidos'),'estabelecimento');
  assert.equal(sessionContextForPath('/motoboy'),'motoboy');
  assert.equal(sessionContextForPath('/cliente'),'cliente');
+ assert.equal(sessionContextForPath('/garcom'),'garcom');
  assert.equal(sessionContextForPath('/cardapio/confeitaria-da-bi'),'cliente');
  assert.equal(sessionContextForPath('/'),'publico');
  assert.equal(sessionContextForPath('/administrativo'),'publico');

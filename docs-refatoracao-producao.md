@@ -439,3 +439,40 @@ US$ 0,18/100 mil gravações): mesmo 1 milhão de leituras/dia ≈ US$ 0,60/dia;
 o que pesava era abertura de painel e heartbeat, não a vitrine. Próximo
 degrau se escalar: contadores agregados p/ dashboard (hoje janela rotulada)
 e projeção da vitrine em documento agregado por cidade.
+
+## Gestão de mesas do salão (2027-01-02, local — aguardando publicação)
+
+Pedido do Rafael: estabelecimento com gestão de mesa, garçom em tablet/celular
+acessando o cardápio e lançando pedidos pelo número da mesa, com painel
+gerencial do estabelecimento. MVP implementado localmente, sem publicar:
+
+- **Loja** (`/loja/mesas`, também na visão ADM da loja): abas Salão e
+  comandas, Cozinha, Painel gerencial, Garçons e Mesas e configuração.
+  Mesas com número único por loja, nome/área, capacidade e status
+  livre/ocupada/conta pedida; configuração com taxa de serviço percentual
+  (padrão 10%, 0–30%) aplicada por padrão e removível ao fechar.
+- **Garçom** (`/garcom`): papel/sessão próprios, login só telefone + senha
+  definidos pela loja, vinculado a uma loja. Vê as mesas, abre comanda pelo
+  número, lança itens do cardápio (produtos/combos, adicionais, quantidade,
+  observação), pede a conta e marca pedido pronto como entregue. Não fecha
+  conta, não cancela e não vê financeiro.
+- **Comanda/cozinha**: cada lançamento vira `pedidosMesa` (novo → preparando
+  → pronto → entregue; cancelamento só loja/ADM com motivo, antes de pronto)
+  e entra na comanda com preço recalculado no servidor pelo cardápio
+  (promoções/adicionais). Abertura e lançamento são idempotentes por
+  `requestId`; mesa ocupada não abre segunda comanda.
+- **Fechamento**: só loja/ADM, com item pendente barrado. Pagamento é
+  **presencial e apenas registrado** (dinheiro, maquininha, Pix direto na
+  loja, vale, outro) — não cria cobrança Mercado Pago, taxa da plataforma
+  nem `pagamentosOnline`. Delivery continua só Mercado Pago online.
+- **Painel gerencial**: ocupação agora, comandas abertas/valor em aberto,
+  vendas de mesa hoje, ticket médio, ranking de garçons e histórico de
+  comandas (janela das últimas 200 carregadas, rotulada na tela).
+- Coleções novas: `mesas`, `comandasMesa`, `pedidosMesa`, `garcons`
+  (leitura loja/garçom da própria loja, escrita só servidor) + índices
+  `estabelecimentoId+criadoEm`.
+
+Decisões pendentes do Rafael antes de escalar: cobrar taxa da plataforma por
+comanda de mesa ou não (hoje R$ 0); divisão de conta por pessoa; impressão
+cozinha/conta; QR na mesa para o cliente pedir; transferência/junção de
+mesas; gorjeta do garçom além da taxa de serviço.

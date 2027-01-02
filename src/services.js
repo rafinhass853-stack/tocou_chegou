@@ -8,7 +8,7 @@ import {sessionContextForPath} from './accessRoutes';
 // token de ADM nunca vai em chamada de motoboy/loja/cliente e vice-versa.
 const routeContext=()=>sessionContextForPath(typeof location!=='undefined'?location.pathname:'/');
 const ctx=name=>firebaseContext(name||routeContext());
-import {loginIdentifier,courierLoginIdentifier,normalizePhoneBR} from './credentials';
+import {loginIdentifier,courierLoginIdentifier,waiterLoginIdentifier,normalizePhoneBR} from './credentials';
 const firebaseMessages={'permission-denied':'Você não tem permissão para realizar esta operação.','unauthenticated':'Sua sessão expirou. Entre novamente para continuar.','failed-precondition':'A operação não pode ser concluída neste momento. Revise os dados e tente novamente.','already-exists':'Este registro já existe. Confira os dados informados.','not-found':'Registro não encontrado ou já removido.','deadline-exceeded':'A operação demorou mais que o esperado. Tente novamente.','unavailable':'Serviço temporariamente indisponível. Verifique sua conexão e tente novamente.','internal':'Falha de comunicação com o servidor. Atualize a página (Ctrl+F5) e tente novamente; se persistir, avise a administração.'};
 export function friendlyError(error,fallback='Não foi possível concluir a operação.'){
   if(!error)return fallback;
@@ -23,9 +23,15 @@ export function friendlyError(error,fallback='Não foi possível concluir a oper
 }
 // When ADM opens a store screen, store-scoped calls carry that store id; backend only honors it for ADM.
 let admStoreId=null;export const setAdmStoreId=id=>{admStoreId=id||null};
-const storeOps=new Set(['solicitarEntrega','confirmarEntrega','salvarCardapio','despublicarCardapio','enviarFotoCardapio','excluirFotoCardapio','salvarClienteCardapio','excluirClienteCardapio','atualizarPedido','salvarEntregaPropria','salvarMinhaLoja','cadastrarMotoboyProprio','alterarMotoboyProprio','atribuirMotoboyProprio','iniciarConexaoMercadoPago','verificarConexaoMercadoPago','desconectarMercadoPago','rastrearEntregaLoja','salvarCupom','excluirCupom']);
+const storeOps=new Set(['solicitarEntrega','confirmarEntrega','salvarCardapio','despublicarCardapio','enviarFotoCardapio','excluirFotoCardapio','salvarClienteCardapio','excluirClienteCardapio','atualizarPedido','salvarEntregaPropria','salvarMinhaLoja','cadastrarMotoboyProprio','alterarMotoboyProprio','atribuirMotoboyProprio','iniciarConexaoMercadoPago','verificarConexaoMercadoPago','desconectarMercadoPago','rastrearEntregaLoja','salvarCupom','excluirCupom','salvarConfigMesas','salvarMesa','cadastrarGarcom','alterarGarcom','abrirComandaMesa','lancarItensMesa','atualizarPedidoMesa','cancelarLancamentoMesa','pedirContaMesa','fecharComandaMesa','cancelarComandaMesa']);
 export const call=async(name,data={})=>{try{const payload=routeContext()==='adm'&&admStoreId&&storeOps.has(name)?{...data,estabelecimentoId:admStoreId}:data;return (await httpsCallable(ctx().functions,name)(payload)).data}catch(error){throw Error(friendlyError(error))}};
 export const login=async(identifier,password,contexto)=>{
+  if(contexto==='garcom'){
+    const phone=normalizePhoneBR(identifier);
+    if(!phone)throw Error('Informe seu telefone com DDD, ex.: (16) 99999-9999.');
+    try{return await signInWithEmailAndPassword(ctx(contexto).auth,await waiterLoginIdentifier(phone),password)}
+    catch(e){if(e.code==='auth/network-request-failed'||e.code==='auth/too-many-requests')throw Error(friendlyError(e));throw Error('Telefone ou senha inválidos. Confira os dados ou procure sua loja.')}
+  }
   if(contexto==='motoboy'){
     // Só telefone + senha. Conta antiga por e-mail é migrada no servidor
     // (mesmo UID/senha) e a tentativa se repete uma vez; o erro é sempre

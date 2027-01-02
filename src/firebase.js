@@ -32,7 +32,7 @@ function createContext(name){
 
 const contexts={};
 export function firebaseContext(name){
-  const key=['adm','estabelecimento','motoboy','cliente','publico'].includes(name)?name:'publico';
+  const key=['adm','estabelecimento','motoboy','cliente','garcom','publico'].includes(name)?name:'publico';
   if(!contexts[key])contexts[key]=createContext(key);
   return contexts[key];
 }

@@ -1,0 +1,15 @@
+/* Gestão de mesas do salão + tela do garçom (tablet/celular). */
+.mesa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.mesa-card{display:grid;gap:7px;justify-items:start;text-align:left;background:#fff;border:2px solid var(--line);border-radius:14px;padding:16px;cursor:pointer;font:inherit;color:inherit;min-height:112px}
+.mesa-card strong{font-size:20px}
+.mesa-card.selected{border-color:#e4572e;box-shadow:0 4px 16px #e4572e26}
+.mesa-menu-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.mesa-menu-item{display:grid;gap:8px;background:#f9fafc;border:1px solid var(--line);border-radius:12px;padding:14px;align-content:start}
+.mesa-menu-item small{color:#627188}
+.mesa-menu-item .qty-controls{display:flex;align-items:center;gap:12px}
+.mesa-menu-item .qty-controls button{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:#fff;font-size:20px;cursor:pointer}
+.garcom-shell{min-height:100vh;background:#f6f7f9}
+.garcom-head{display:flex;align-items:center;gap:14px;padding:14px 18px;background:#101d33;color:#fff;position:sticky;top:0;z-index:10}
+.garcom-head small{display:block;color:#a7b5c9}
+.garcom-content{max-width:1100px}
+@media(max-width:640px){.mesa-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.mesa-menu-grid{grid-template-columns:1fr}}

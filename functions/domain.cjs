@@ -36,6 +36,7 @@ const courierLoginEmail = phone => {const n=normalizePhone(phone);return n?'moto
 // Login do cliente: celular ou CPF + senha. A credencial no Firebase Auth é
 // sempre derivada do celular (hash, sem expor número/e-mail real); o CPF é
 // só um alias que o servidor resolve para a mesma conta.
+const waiterLoginEmail = phone => {const n=normalizePhone(phone);return n?'garcom.'+require('node:crypto').createHash('sha256').update('garcom:'+n).digest('hex').slice(0,48)+'@telefone.tocouchegou.invalid':null};
 const customerLoginEmail = phone => {const n=normalizePhone(phone);return n?'cliente.'+require('node:crypto').createHash('sha256').update('cliente:'+n).digest('hex').slice(0,48)+'@telefone.tocouchegou.invalid':null};
 // Identificador digitado pelo cliente: celular (10/11 dígitos, ou com 55) ou
 // CPF (11 dígitos). 11 dígitos puros podem ser os dois: devolve os candidatos
@@ -85,4 +86,4 @@ function validId(s){return typeof s==='string'&&/^[A-Za-z0-9_-]{8,128}$/.test(s)
 function safeMoney(v){return Number.isSafeInteger(v)&&v>=0&&v<=1000000000}
 function available(balance,charge){return safeMoney(balance)&&safeMoney(charge)&&balance>=charge}
 function presenceFresh(row,now=Date.now()){return row?.online===true&&row.atualizadoEm?.toMillis?.()>now-120000}
-module.exports={digits,clean,validDocument,emailValid,loginEmail,normalizePhone,phoneVariants,courierLoginEmail,customerLoginEmail,parseCustomerIdentifier,normalizePlate,validPlate,validPassword,slug,defaultRates,ratesValid,quote,ownDeliveryConfig,ownDeliveryFee,canTransition,validId,safeMoney,available,presenceFresh};
+module.exports={digits,clean,validDocument,emailValid,loginEmail,normalizePhone,phoneVariants,courierLoginEmail,waiterLoginEmail,customerLoginEmail,parseCustomerIdentifier,normalizePlate,validPlate,validPassword,slug,defaultRates,ratesValid,quote,ownDeliveryConfig,ownDeliveryFee,canTransition,validId,safeMoney,available,presenceFresh};

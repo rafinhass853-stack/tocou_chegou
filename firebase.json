@@ -158,6 +158,15 @@
             "value": "no-cache"
           }
         ]
+      },
+      {
+        "source": "/garcom",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
       }
     ]
   },
