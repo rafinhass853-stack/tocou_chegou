@@ -2,7 +2,7 @@ const {test}=require('node:test'),a=require('node:assert/strict'),M=require('./m
 const product={id:'produto-01',nome:'Almoço',descricao:'Arroz e feijão',categoria:'Pratos',precoCentavos:2200,imagem:'foto-0001',ativo:true};
 const combo={id:'combo-0001',nome:'Almoço duplo',precoCentavos:4000,ativo:true,componentes:[{produtoId:product.id,quantidade:2}]};
 const promo={id:'promo-0001',nome:'Oferta',tipo:'combo',alvoId:combo.id,precoCentavos:3400,inicio:'2026-12-01',fim:'2027-01-31',horaInicio:'10:00',horaFim:'14:00',dias:[1,2],ativo:true};
-const base={nome:'Restaurante teste',slug:'restaurante-teste',cor:'#AABBCC',cadastroClientes:true,contato:'(16) 99999-9999',pagamentos:['pix','dinheiro'],produtos:[product],combos:[combo],promocoes:[promo]};
+const base={nome:'Restaurante teste',slug:'restaurante-teste',cor:'#AABBCC',cadastroClientes:true,contato:'(16) 99999-9999',pagamentos:['pix_online','debito_online','cartao_online'],produtos:[product],combos:[combo],promocoes:[promo]};
 test('cardápio valida preços, composição, datas, referências e conteúdo público',()=>{
  const m=M.menu(base);const p=M.projection(m,new Map([['foto-0001','https://example.com/foto.jpg']]));
  a.equal(p.produtos[0].imagemUrl,'https://example.com/foto.jpg');a.equal(p.combos[0].componentes[0].nome,'Almoço');a.equal(p.promocoes[0].precoCentavos,3400);
@@ -40,7 +40,7 @@ test('pedido usa preço do servidor e promoção ativa',()=>{
  a.equal(r.subtotalCentavos,3000);a.throws(()=>M.orderItems(menu,[{tipo:'produto',id:'x',quantidade:1}]));
 });
 
-test('esgotado, adicionais e horário',()=>{const m=M.menu({nome:'Loja',slug:'loja-teste',cor:'#123456',pagamentos:['pix'],produtos:[{id:'prod1234',nome:'Pizza',categoria:'Pizzas',precoCentavos:5000,ativo:true,esgotado:false,adicionais:[{id:'adic1234',nome:'Queijo',precoCentavos:800,ativo:true}]}],combos:[],promocoes:[],horario:{pausado:true,mensagemPausa:'Volto já',dias:[]}});a.equal(M.openNow(m.horario).aberto,false);const pub=M.projection(m,new Map());const o=M.orderItems(pub,[{tipo:'produto',id:'prod1234',quantidade:2,adicionais:['adic1234']}]);a.equal(o.subtotalCentavos,11600);pub.produtos[0].esgotado=true;a.throws(()=>M.orderItems(pub,[{tipo:'produto',id:'prod1234',quantidade:1}]),/esgotado/i)});
+test('esgotado, adicionais e horário',()=>{const m=M.menu({nome:'Loja',slug:'loja-teste',cor:'#123456',pagamentos:['pix_online'],produtos:[{id:'prod1234',nome:'Pizza',categoria:'Pizzas',precoCentavos:5000,ativo:true,esgotado:false,adicionais:[{id:'adic1234',nome:'Queijo',precoCentavos:800,ativo:true}]}],combos:[],promocoes:[],horario:{pausado:true,mensagemPausa:'Volto já',dias:[]}});a.equal(M.openNow(m.horario).aberto,false);const pub=M.projection(m,new Map());const o=M.orderItems(pub,[{tipo:'produto',id:'prod1234',quantidade:2,adicionais:['adic1234']}]);a.equal(o.subtotalCentavos,11600);pub.produtos[0].esgotado=true;a.throws(()=>M.orderItems(pub,[{tipo:'produto',id:'prod1234',quantidade:1}]),/esgotado/i)});
 
 test('cupom valida escopo, validade, mínimo, limite e desconto no servidor',()=>{
  const c=M.coupon({codigo:' bem10 ',escopo:'loja',tipo:'percentual',valor:10,minimoCentavos:3000,limiteUso:5});

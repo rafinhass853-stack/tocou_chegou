@@ -11,7 +11,8 @@ const uid=v=>{check(typeof v==='string'&&/^[a-zA-Z0-9_-]{8,80}$/.test(v),'Identi
 const img=v=>v?uid(v):'';
 const cents=v=>{check(Number.isSafeInteger(v)&&v>0&&v<=10000000,'Informe um preço positivo de até R$ 100.000,00.');return v};
 const flag=v=>v===true;
-const paymentMethods=['pix','dinheiro','credito','debito','vale_refeicao','vale_alimentacao'];
+const paymentMethods=['pix_online','debito_online','cartao_online'];
+const legacyPaymentMethods=['pix','dinheiro','credito','debito','vale_refeicao','vale_alimentacao'];
 const planoCentavos=12990;
 function nextMonth(ms){
   const d=new Date(ms),day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+1);
@@ -86,13 +87,13 @@ function address(a){
 function customer(raw,maxAddresses=5){
   check(raw&&typeof raw==='object','Cadastro inválido.');
   const enderecos=list(raw.enderecos||[],maxAddresses,'endereços').map(address);
-  const formaPagamento=raw.formaPagamento||'';check(!formaPagamento||paymentMethods.includes(formaPagamento),'Forma de pagamento inválida.');
+  const formaPagamento=raw.formaPagamento||'';check(!formaPagamento||paymentMethods.includes(formaPagamento)||legacyPaymentMethods.includes(formaPagamento),'Forma de pagamento inválida.');
   return {nome:str(raw.nome,100,'Nome',true),tipoContato:raw.tipoContato,contato:normalizeContact(raw.tipoContato,raw.contato),enderecos,formaPagamento};
 }
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const customerId=(store,c)=>hash(store+':'+c.tipoContato+':'+c.contato);
 function customerCounts(c){
-  return {total:c?1:0,pendentes:c?.status==='pendente'?1:0,confirmados:c?.status==='confirmado'?1:0,inativos:c?.status==='inativo'?1:0,publicos:c?.origem==='cardapio'?1:0,manuais:c?.origem==='manual'?1:0,marketing:c?.status==='confirmado'&&c?.marketingAutorizado===true?1:0,comEndereco:c?.enderecos?.length>0?1:0,...Object.fromEntries(paymentMethods.map(k=>['pagamento_'+k,c?.formaPagamento===k?1:0]))};
+  return {total:c?1:0,pendentes:c?.status==='pendente'?1:0,confirmados:c?.status==='confirmado'?1:0,inativos:c?.status==='inativo'?1:0,publicos:c?.origem==='cardapio'?1:0,manuais:c?.origem==='manual'?1:0,marketing:c?.status==='confirmado'&&c?.marketingAutorizado===true?1:0,comEndereco:c?.enderecos?.length>0?1:0,...Object.fromEntries([...paymentMethods,...legacyPaymentMethods].map(k=>['pagamento_'+k,c?.formaPagamento===k?1:0]))};
 }
 function imageData(base64,mime){
   check(typeof base64==='string'&&base64.length>0&&base64.length<=1050000&&/^[A-Za-z0-9+/]+={0,2}$/.test(base64),'Imagem inválida ou muito grande.');
