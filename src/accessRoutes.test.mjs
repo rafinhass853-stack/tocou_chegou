@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {loginContextForPath,canUseLoginContext,logoutPathForAccess,personNameForAccess,sessionContextForPath} from './accessRoutes.js';
+import {shouldShowCustomerRegistration,deliveryAddressReady,deliveryQuoteSignature} from './checkoutQuote.js';
 test('login só slug ADM e slug loja',()=>{
  assert.deepEqual(loginContextForPath('/portalsecretoadm'),{tipo:'adm'});
  assert.deepEqual(loginContextForPath('/entrar/confeitaria-da-bi'),{tipo:'estabelecimento',slug:'confeitaria-da-bi'});
@@ -43,4 +44,18 @@ test('cada papel tem contexto de sessão distinto',()=>{
  assert.equal(sessionContextForPath('/'),'publico');
  assert.equal(sessionContextForPath('/administrativo'),'publico');
  assert.equal(sessionContextForPath('/motoboyx'),'publico');
+});
+
+test('cardápio não pede cadastro de novo para cliente logado',()=>{
+ const base={producaoAtiva:true,preview:false,cadastroClientes:true};
+ assert.equal(shouldShowCustomerRegistration({...base,access:{papel:'cliente',ativo:true}}),false);
+ assert.equal(shouldShowCustomerRegistration({...base,access:null}),true);
+ assert.equal(shouldShowCustomerRegistration({...base,access:{papel:'adm',ativo:true}}),true);
+});
+test('cotação de entrega exige endereço com número e não repete assinatura',()=>{
+ assert.equal(deliveryAddressReady({texto:'Rua A',numero:''}),false);
+ assert.equal(deliveryAddressReady({texto:'Rua das Flores',numero:'10'}),true);
+ const a={texto:'Rua das Flores',numero:'10',lat:-22,lng:-47.9};
+ assert.equal(deliveryQuoteSignature('loja','entrega',a),deliveryQuoteSignature('loja','entrega',{...a}));
+ assert.notEqual(deliveryQuoteSignature('loja','entrega',a),deliveryQuoteSignature('loja','entrega',{...a,numero:'11'}));
 });

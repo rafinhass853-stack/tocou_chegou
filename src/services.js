@@ -15,6 +15,10 @@ export function friendlyError(error,fallback='Não foi possível concluir a oper
   if(error.code==='auth/network-request-failed')return 'Sem conexão. Verifique sua internet e tente novamente.';
   if(error.code==='auth/too-many-requests')return 'Muitas tentativas. Aguarde alguns minutos e tente novamente.';
   const code=String(error.code||'').replace(/^functions\//,'');
+  // Mensagem específica do servidor (loja fechada, endereço, limite) não
+  // pode virar erro genérico: é ela que diz ao cliente o que corrigir.
+  const serverMessage=String(error.message||'').trim();
+  if(['failed-precondition','invalid-argument','resource-exhausted','not-found','already-exists'].includes(code)&&serverMessage&&serverMessage!==code)return serverMessage;
   return firebaseMessages[code]||error.message||fallback;
 }
 // When ADM opens a store screen, store-scoped calls carry that store id; backend only honors it for ADM.

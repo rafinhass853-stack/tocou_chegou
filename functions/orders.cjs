@@ -9,17 +9,22 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
   const evento=(tipo,extra={})=>({tipo,em:Timestamp.now(),...extra});
   const haversine=(a,b)=>{const R=6371000,d=x=>x*Math.PI/180,dLat=d(b.lat-a.lat),dLng=d(b.lng-a.lng),h=Math.sin(dLat/2)**2+Math.cos(d(a.lat))*Math.cos(d(b.lat))*Math.sin(dLng/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
   const point=v=>{const lat=Number(v?.lat),lng=Number(v?.lng);return v?.lat!=null&&v?.lng!=null&&Number.isFinite(lat)&&Math.abs(lat)<=90&&Number.isFinite(lng)&&Math.abs(lng)<=180?{lat,lng}:null};
+  // Cerca da loja pode ser círculo ou polígono desenhado pelo ADM: no
+  // polígono usa o centro dos pontos como origem aproximada da cotação.
+  const storePoint=store=>{const direct=point(store?.cerca);if(direct)return direct;const pts=(Array.isArray(store?.cerca?.pontos)?store.cerca.pontos:[]).map(point).filter(Boolean);return pts.length?{lat:pts.reduce((n,x)=>n+x.lat,0)/pts.length,lng:pts.reduce((n,x)=>n+x.lng,0)/pts.length}:null};
   async function deliveryQuote(store,endereco,rates){
     const texto=D.clean(endereco?.texto,350),numero=D.clean(endereco?.numero,20),complemento=D.clean(endereco?.complemento,180);
     need(texto.length>=8&&numero,'Informe o endereço completo com número para entrega.');
-    const destino=texto+', nº '+numero+(complemento?' - '+complemento:'');
+    const bairro=D.clean(endereco?.bairro,80),cidade=D.clean(endereco?.cidade,80),uf=D.clean(endereco?.uf,2).toUpperCase(),cep=D.clean(endereco?.cep,12);
+    const textoNorm=texto.toLocaleLowerCase('pt-BR');
+    const destino=[texto,numero&&!textoNorm.includes(numero.toLocaleLowerCase('pt-BR'))?'nº '+numero:'',complemento,bairro&&!textoNorm.includes(bairro.toLocaleLowerCase('pt-BR'))?bairro:'',cidade&&!textoNorm.includes(cidade.toLocaleLowerCase('pt-BR'))?cidade+(uf?'/'+uf:''):'',cep&&!texto.includes(cep)?cep:''].filter(Boolean).join(', ');
     let meters=null,origem='google_routes';
-    try{meters=await routeMeters(store.endereco,[destino])}catch(_){meters=null}
+    try{meters=await routeMeters({address:store.endereco,...(storePoint(store)||{})},[{address:destino,...(point(endereco)||{})}])}catch(_){meters=null}
     if(meters===null){
-      const a=point(store.cerca),b=point(endereco);
+      const a=storePoint(store),b=point(endereco);
       if(a&&b){meters=Math.max(300,Math.round(haversine(a,b)*1.3));origem='distancia_aproximada'}
     }
-    const enderecoFinal={texto,numero,complemento,bairro:D.clean(endereco?.bairro,80),cidade:D.clean(endereco?.cidade,80),uf:D.clean(endereco?.uf,2).toUpperCase(),cep:D.clean(endereco?.cep,12),completo:destino,...(point(endereco)||{})};
+    const enderecoFinal={texto,numero,complemento,bairro,cidade,uf,cep,completo:destino,...(point(endereco)||{})};
     // Entrega própria: cliente vê total único (taxa da loja + R$1 da plataforma, editável ADM).
     if(store.entregaPropria?.ativa===true&&D.safeMoney(store.entregaPropria.taxaCentavos)){
       const extra=rates.taxaEntregaPropriaCentavos??100;
@@ -50,7 +55,7 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
     const d=request.data||{},{menu,store,storeId}=await publicMenu(d.slug),rates=await readRates();
     await rateLimit(storeId,String(request.rawRequest?.ip||'desconhecido').slice(0,100),[300,30]);
     const q=d.tipoEntrega==='retirada'?{taxaEntregaCentavos:0,distanciaMetros:0,modoEntrega:'retirada'}:await deliveryQuote(store,d.endereco,rates);
-    const gw=(await ref('config','pagamentoOnline').get()).data()||{};const onlineAtivo=gw.ativo===true&&gw.gateway!=='asaas'&&store.mpConectado===true;return {taxaEntregaCentavos:q.taxaEntregaCentavos,distanciaMetros:q.distanciaMetros,modoEntrega:q.modoEntrega,taxaPedidoCentavos:rates.taxaPedidoCentavos??299,pagamentos:['pix_online','debito_online','cartao_online'],pagamentoOnlineAtivo:onlineAtivo,pagamentoOnlineMotivo:onlineAtivo?'':(gw.ativo!==true||gw.gateway==='asaas'?'desligado':'loja_nao_conectada'),gateway:'mercadopago',taxaGatewayPixBps:gw.pixBps??99};
+    const gw=(await ref('config','pagamentoOnline').get()).data()||{};const onlineAtivo=gw.ativo===true&&gw.gateway!=='asaas'&&store.mpConectado===true;return {taxaEntregaCentavos:q.taxaEntregaCentavos,distanciaMetros:q.distanciaMetros,modoEntrega:q.modoEntrega,origemCotacao:q.origemCotacao||null,taxaPedidoCentavos:rates.taxaPedidoCentavos??299,pagamentos:['pix_online','debito_online','cartao_online'],pagamentoOnlineAtivo:onlineAtivo,pagamentoOnlineMotivo:onlineAtivo?'':(gw.ativo!==true||gw.gateway==='asaas'?'desligado':'loja_nao_conectada'),gateway:'mercadopago',taxaGatewayPixBps:gw.pixBps??99};
   });
   const criarPedidoPublico=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
     const d=request.data||{};

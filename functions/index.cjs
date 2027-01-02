@@ -392,9 +392,12 @@ exports.conciliarZero=admin(async(a,d)=>{
 async function routeMeters(origin,stops){
   const key=process.env.ROUTES_API_KEY;
   if(!key)return null; // Human quote remains possible when server key is not configured.
+  // Origem/destino aceitam texto ou coordenadas salvas (Places/cerca):
+  // coordenada evita geocodificar endereço formatado/duplicado de novo.
+  const waypoint=v=>v&&typeof v==='object'&&Number.isFinite(Number(v.lat))&&Number.isFinite(Number(v.lng))?{location:{latLng:{latitude:Number(v.lat),longitude:Number(v.lng)}}}:{address:typeof v==='object'?v.address:v};
   const response=await fetch('https://routes.googleapis.com/directions/v2:computeRoutes',{
     method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':key,'X-Goog-FieldMask':'routes.distanceMeters'},
-    body:JSON.stringify({origin:{address:origin},destination:{address:stops.at(-1)},intermediates:stops.slice(0,-1).map(address=>({address})),travelMode:'DRIVE',routingPreference:'TRAFFIC_UNAWARE',languageCode:'pt-BR',regionCode:'BR'}),
+    body:JSON.stringify({origin:waypoint(origin),destination:waypoint(stops.at(-1)),intermediates:stops.slice(0,-1).map(waypoint),travelMode:'DRIVE',routingPreference:'TRAFFIC_UNAWARE',languageCode:'pt-BR',regionCode:'BR'}),
     signal:AbortSignal.timeout(10000)
   });
   if(!response.ok)return null;

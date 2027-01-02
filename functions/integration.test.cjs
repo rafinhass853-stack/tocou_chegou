@@ -191,6 +191,11 @@ test('pedido público: carrinho, cliente salvo, taxa 2,99 e aceite da loja',asyn
   await db.doc('estabelecimentos/'+storeId).set({nome:'Loja pedido',ativo:true,producaoAtiva:true,endereco:'Rua A, 1',cidade:'São Carlos/SP',saldoCentavos:5000,financeiroRevisado:true,mpConectado:true});
   await db.doc('cardapiosPublicos/'+key).set({nome:'Loja pedido',slug:key,estabelecimentoId:storeId,publicado:true,pagamentos:['pix_online','debito_online','cartao_online'],produtos:[{id:'produto-001',nome:'Prato',categoria:'Comida',precoCentavos:2000,imagemUrl:''}],combos:[],promocoes:[]});
   await db.doc('config/pagamentoOnline').set({ativo:true,gateway:'mercadopago',pixBps:99,debitoBps:199,cartaoBps:398});
+  // Cerca em polígono (sem lat/lng direto) + endereço salvo com coordenadas:
+  // cotação usa o centro do polígono quando Routes está indisponível.
+  await db.doc('estabelecimentos/'+storeId).update({cerca:{tipo:'poligono',pontos:[{lat:-22.0175,lng:-47.8908},{lat:-22.0175,lng:-47.8808},{lat:-22.0075,lng:-47.8908}]}});
+  const quote=await f.cotarPedidoPublico.run({data:{slug:key,tipoEntrega:'entrega',endereco:{texto:'Rua das Flores, São Carlos - SP',numero:'100',bairro:'Centro',cidade:'São Carlos',uf:'SP',lat:-22.0125,lng:-47.8875}},rawRequest:{ip:'127.0.0.11'}});
+  assert.ok(quote.taxaEntregaCentavos>0);assert.ok(quote.distanciaMetros>0);assert.equal(quote.origemCotacao,'distancia_aproximada');
   const data={slug:key,requestId:'pedido-req-001',itens:[{tipo:'produto',id:'produto-001',quantidade:2}],tipoEntrega:'retirada',cliente:{nome:'Cliente Completo',celular:'(16) 98888-7777'},formaPagamento:'pix_online',aceite:true};
   const out=await f.criarPedidoPublico.run({data,rawRequest:{ip:'127.0.0.10'}});
   assert.equal(out.totalCentavos,4000+299);
