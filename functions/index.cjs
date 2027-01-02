@@ -500,16 +500,19 @@ exports.cancelarEntrega=op(['adm','estabelecimento'],async(a,d)=>{
     if(r.status==='cancelada')return {ok:true};
     need(['cotacao_pendente','cotada','aguardando_motoboy','aceita'].includes(r.status)&&(a.papel==='adm'||r.status!=='aceita'||r.tipo==='propria'),'Não é possível cancelar nesta etapa.','failed-precondition');
     const refund=r.tipo!=='propria'&&['aguardando_motoboy','aceita'].includes(r.status)&&D.safeMoney(r.saldoReservadoCentavos)&&r.saldoReservadoCentavos>0;const estornoCentavos=refund?r.saldoReservadoCentavos:0;
+    // Todas as leituras antes de qualquer escrita (exigência da transação).
+    const mRef2=r.motoboyId?ref(r.tipo==='propria'?'motoboysProprios':'motoboys',r.motoboyId):null,m2=mRef2?(await tx.get(mRef2)).data():null;
+    const eRef=refund?ref('estabelecimentos',r.estabelecimentoId):null,e=eRef?(await tx.get(eRef)).data():null;
+    if(refund)need(D.safeMoney(e?.saldoCentavos)&&D.safeMoney(e.saldoCentavos+estornoCentavos),'Saldo inválido.','failed-precondition');
+    const cRef=r.tipo==='propria'&&!r.pedidoId?ref('cobrancasPlataforma','entrega_'+rRef.id):null,c=cRef?(await tx.get(cRef)).data():null;
     // Libera o entregador atribuído na MESMA transação, com ou sem saldo
     // reservado p/ estornar (plataforma e própria).
-    if(r.motoboyId){const mRef2=ref(r.tipo==='propria'?'motoboysProprios':'motoboys',r.motoboyId),m2=(await tx.get(mRef2)).data();if(m2?.entregaAtualId===rRef.id)tx.update(mRef2,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()})}
+    if(mRef2&&m2?.entregaAtualId===rRef.id)tx.update(mRef2,{entregaAtualId:FieldValue.delete(),atualizadoEm:now()});
     if(refund){
-      const eRef=ref('estabelecimentos',r.estabelecimentoId),e=(await tx.get(eRef)).data();
-      need(D.safeMoney(e?.saldoCentavos)&&D.safeMoney(e.saldoCentavos+estornoCentavos),'Saldo inválido.','failed-precondition');
       tx.update(eRef,{saldoCentavos:e.saldoCentavos+estornoCentavos,atualizadoEm:now()});
       tx.create(ref('lancamentos','estorno_'+rRef.id),{tipo:'estorno',estabelecimentoId:r.estabelecimentoId,entregaId:rRef.id,valorCentavos:estornoCentavos,criadoEm:now()});
     }
-    tx.delete(ref('ofertas',rRef.id));if(r.tipo==='propria'&&!r.pedidoId){const cRef=ref('cobrancasPlataforma','entrega_'+rRef.id),c=(await tx.get(cRef)).data();if(c?.status==='aberta')tx.update(cRef,{status:'cancelada',atualizadoEm:now()})}if(r.pedidoId)tx.update(ref('pedidos',r.pedidoId),{entregaId:FieldValue.delete(),status:'pronto',statusEm:now(),atualizadoEm:now()});tx.update(rRef,{status:'cancelada',motivoCancelamento:reason,eventos:FieldValue.arrayUnion(evento('cancelada',{motivo:reason,...(refund?{estornoCentavos}:{})})),atualizadoEm:now()});courierView(tx,rRef,r,'cancelada',{});
+    tx.delete(ref('ofertas',rRef.id));if(cRef&&c?.status==='aberta')tx.update(cRef,{status:'cancelada',atualizadoEm:now()});if(r.pedidoId)tx.update(ref('pedidos',r.pedidoId),{entregaId:FieldValue.delete(),status:'pronto',statusEm:now(),atualizadoEm:now()});tx.update(rRef,{status:'cancelada',motivoCancelamento:reason,eventos:FieldValue.arrayUnion(evento('cancelada',{motivo:reason,...(refund?{estornoCentavos}:{})})),atualizadoEm:now()});courierView(tx,rRef,r,'cancelada',{});
     audit(tx,a.uid,'cancelar_entrega',rRef.id);return {ok:true};
   });
 });
