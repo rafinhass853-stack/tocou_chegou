@@ -269,3 +269,56 @@ nenhum dado fictício em tela real.
   novo na projeção + backfill), paginação histórica além da janela,
   App Check e redução do chunk Firebase (troca de SDK/majors na Fase 8+).
   Nenhuma mudança em taxas/split/OAuth/webhook/repasse/permissões.
+
+## Fase 8 — testes e homologação
+
+Matriz honesta do que foi executado nesta refatoração:
+- Unitários (`npm test`): 76/76 verdes em 2027-01-02, cobrindo domínios de
+  pedido/pagamento/cardápio, máquina de estados, conciliação, painéis,
+  descoberta da vitrine, presença, ícones, rotas de acesso e credenciais.
+- Build de produção (`npm run build`): verde; chunk inicial 41,9 kB.
+- Integração emulador (Firestore/Auth/Storage) + regras: roda no CI a cada
+  push (job validate) — verde nos runs das Fases 1 a 7
+  (Fase 7: run #163 success). Localmente o emulador não concluiu neste
+  ambiente (sem Java/erro interno), por isso nenhuma fase declarou
+  integração verde antes do CI.
+- NÃO executado (não declarar pronto): ponta a ponta com dinheiro real,
+  sandbox MP completo (Pix/débito/crédito aprovados e recusados, replay de
+  webhook, split centavo a centavo), reembolso/chargeback, Payouts,
+  push web (VAPID pendente), teste em aparelho real dos quatro perfis
+  após as Fases 5-7 e carga/escala.
+- Roteiro de homologação antes de abrir para lojas: loja de teste
+  (Confeitaria da Bi) conecta MP da conta correta → cliente paga Pix com
+  QR → loja só aceita após pago → chama motoboy sem saldo prévio →
+  entrega com PIN/foto → repasse pendente com fonte MP da loja →
+  conciliação zerada no ADM → conferir split nos dois painéis.
+
+## Fase 9 — documentação e candidata à produção
+
+Estado por fase: 1 auditoria/CI, 2 segurança/Asaas só histórico,
+3 conciliação, 4 máquina de estados, 5 quatro painéis, 6 diferenciais,
+7 performance — publicadas em lotes confirmados, cada uma com run verde
+conferido (Fase 7: run #163 success). Este documento é o relatório
+vivo: arquivos por lote nos commits, vulnerabilidades corrigidas na
+Fase 2, testes na Fase 8.
+
+Checklist de produção (pendências reais, sem maquiagem):
+1. Teste real ponta a ponta com dinheiro (roteiro da Fase 8) e validação
+   do split/taxa do gateway no extrato MP dos dois lados.
+2. Reembolso via API MP + ingestão de estorno/chargeback (não existe).
+3. Payouts Pix/split 1:N: só com liberação comercial escrita do MP;
+   até lá repasse pendente e pagamento manual auditado.
+4. VAPID de push web (chave Firebase + secret/variável no workflow).
+5. Renovação automática de token OAuth MP e alerta de loja desconectada.
+6. App Check, OTP de celular, cartão salvo na plataforma (Public Key),
+   relatório de vendas histórico paginado, projeção enxuta da vitrine.
+7. Termos de uso/política de privacidade como minutas p/ revisão
+   profissional, domínio próprio e backup/restauração testados.
+8. Ativar lojas uma a uma no ADM após contato; lojas em massa seguem
+   inativas, sem acesso, até liberação.
+
+Rollback: cada lote é um commit snapshot na main; reverter = publicar o
+conteúdo anterior dos arquivos do lote (ou revert no GitHub) e aguardar
+deploy verde. Dados históricos nunca foram apagados/migrados nas fases;
+regras/Functions voltam junto com o código do lote. Financeiro em
+produção não muda sem autorização expressa do Rafael.
