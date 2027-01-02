@@ -25,3 +25,17 @@ test('mesas: painel gerencial resume ocupação, vendas do dia e garçons',()=>{
   assert.equal(ins.valorAbertoCentavos,3000);
   assert.deepEqual(ins.rankingGarcons,[{nome:'Ana',comandas:2,totalCentavos:16500}]);
 });
+
+test('mesas: plano fixo R$ 99,90, trial, vencimento e renovação',()=>{
+  const now=Date.UTC(2027,0,2,15);
+  assert.equal(T.TABLES_PLAN_PRICE_CENTS,9990);
+  assert.deepEqual(T.tablesPlanState({},now),{status:'inativo',ativo:false,valorCentavos:9990,vencimentoMs:null});
+  const trial=T.tablesPlanInput({acao:'trial'},now,{});
+  assert.equal(trial.status,'trial');assert.equal(trial.cobrar,false);assert.equal(trial.vencimentoMs,now+30*86400000);
+  assert.equal(T.tablesPlanState({status:'trial',vencimentoEm:trial.vencimentoMs},now).ativo,true);
+  assert.equal(T.tablesPlanState({status:'ativo',vencimentoEm:now-1},now).status,'vencido');
+  const renovacao=T.tablesPlanInput({acao:'ativar',dias:30},now,{status:'ativo',vencimentoEm:now+10*86400000});
+  assert.equal(renovacao.cobrar,true);assert.equal(renovacao.vencimentoMs,now+40*86400000);
+  assert.equal(T.tablesPlanInput({acao:'desativar'},now,{status:'ativo',vencimentoEm:now+86400000}).status,'inativo');
+  assert.throws(()=>T.tablesPlanInput({acao:'ativar',dias:0},now,{}),/1 e 366/);
+});

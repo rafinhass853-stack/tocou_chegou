@@ -421,7 +421,18 @@ test('mesas: garçom abre comanda, lança pelo cardápio, cozinha entrega e loja
   await set('estabelecimentos',store,{nome:'Loja Mesas',ativo:true,producaoAtiva:true,endereco:'Rua A, 1',cidade:'São Carlos/SP'});
   await set('estabelecimentos',outra,{nome:'Outra',ativo:true,endereco:'Rua B, 2',cidade:'São Carlos/SP'});
   await set('cardapios',store,{dados:{nome:'Loja Mesas',slug:prefix,produtos:[{id:'prato-001',nome:'Prato',descricao:'',categoria:'Comida',precoCentavos:5000,ativo:true,esgotado:false,adicionais:[{id:'extra-001',nome:'Extra',precoCentavos:500,ativo:true}]}],combos:[],promocoes:[]}});
-  const sr=d=>req(shopUid,d);
+  const sr=d=>req(shopUid,d),adminUid=prefix+'-admin';
+  await set('acessos',adminUid,{papel:'adm',ativo:true});
+  // Sem plano: servidor barra mesas/garçom, sem bloquear delivery/cardápio.
+  await assert.rejects(f.salvarConfigMesas.run(sr({ativa:true,taxaServicoPercentual:10,taxaServicoPadrao:true})),/R\$ 99,90\/mês/);
+  await assert.rejects(f.alterarPlanoMesas.run(sr({estabelecimentoId:store,acao:'ativar',dias:30})),/não autorizado/);
+  const plano=await f.alterarPlanoMesas.run(req(adminUid,{estabelecimentoId:store,acao:'ativar',dias:30},true));
+  assert.equal(plano.status,'ativo');assert.equal(plano.valorCentavos,9990);assert.ok(plano.cobrancaId);
+  const mensalidade=(await db.doc('cobrancasPlataforma/'+plano.cobrancaId).get()).data();
+  assert.equal(mensalidade.tipo,'plano_mesas');assert.equal(mensalidade.totalCentavos,9990);assert.equal(mensalidade.status,'aberta');
+  const renovacao=await f.alterarPlanoMesas.run(req(adminUid,{estabelecimentoId:store,acao:'ativar',dias:30},true));
+  assert.equal(renovacao.cobrancaId,null); // mesmo período não duplica mensalidade
+  assert.equal((await db.collection('cobrancasPlataforma').where('estabelecimentoId','==',store).where('tipo','==','plano_mesas').get()).size,1);
   await f.salvarConfigMesas.run(sr({ativa:true,taxaServicoPercentual:10,taxaServicoPadrao:true}));
   const mesa=await f.salvarMesa.run(sr({numero:7,nome:'Varanda',capacidade:4}));
   const garcom=await f.cadastrarGarcom.run(sr({nome:'Ana Garçom',celular:'(16) 97777-1234',senha:'senha-garcom-123'}));
@@ -451,4 +462,12 @@ test('mesas: garçom abre comanda, lança pelo cardápio, cozinha entrega e loja
   assert.equal(c.status,'fechada');assert.equal(c.pagamentoPresencial.forma,'pix_presencial');assert.equal(c.pagamentoPresencial.canal,'presencial_sem_cobranca_plataforma');
   const m=(await db.doc('mesas/'+mesa.id).get()).data();assert.equal(m.status,'livre');assert.equal(m.comandaAtualId,null);
   assert.equal((await db.collection('pagamentosOnline').where('comandaId','==',comanda.id).get()).empty,true);
+  // Desativar barra uso novo; trial reativa sem nova cobrança.
+  await f.alterarPlanoMesas.run(req(adminUid,{estabelecimentoId:store,acao:'desativar'},true));
+  await assert.rejects(f.abrirComandaMesa.run(gr({mesaId:mesa.id,requestId:'abrir-sem-plano-01'})),/R\$ 99,90\/mês/);
+  const trial=await f.alterarPlanoMesas.run(req(adminUid,{estabelecimentoId:store,acao:'trial',dias:30},true));
+  assert.equal(trial.status,'trial');assert.equal(trial.cobrancaId,null);
+  const reaberta=await f.abrirComandaMesa.run(gr({mesaId:mesa.id,requestId:'abrir-trial-01'}));
+  assert.equal(reaberta.status,'aberta');
+  await f.cancelarComandaMesa.run(sr({comandaId:reaberta.id,motivo:'fim do teste'}));
 });

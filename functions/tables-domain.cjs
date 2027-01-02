@@ -1,6 +1,7 @@
 // Domínio puro da gestão de mesas (salão presencial).
 // Separado do delivery: comanda de mesa não gera cobrança Mercado Pago nem
-// taxa da plataforma; o pagamento presencial é só registrado pela loja.
+// taxa da plataforma por comanda; o pagamento presencial é só registrado
+// pela loja. O módulo em si é plano fixo da loja: R$ 99,90/mês.
 const fail=m=>{throw new Error(m)};
 const check=(ok,m)=>{if(!ok)fail(m)};
 const clean=(v,max=180)=>String(v??'').trim().slice(0,max);
@@ -13,6 +14,24 @@ function tableConfig(raw={}){
     taxaServicoPercentual:Math.round(taxaServicoPercentual*100)/100,
     taxaServicoPadrao:raw.taxaServicoPadrao!==false,
   };
+}
+const TABLES_PLAN_PRICE_CENTS=9990;
+const timestampMs=v=>v?.toMillis?v.toMillis():v?.toDate?v.toDate().getTime():Number.isFinite(Number(v))&&Number(v)>0?Number(v):Date.parse(v||'')||null;
+function tablesPlanState(raw={},nowMs=Date.now()){
+  const vencimentoMs=timestampMs(raw?.vencimentoEm);
+  let status=['trial','ativo','inativo'].includes(raw?.status)?raw.status:'inativo';
+  if(['trial','ativo'].includes(status)&&vencimentoMs!=null&&vencimentoMs<=nowMs)status='vencido';
+  return {status,ativo:['trial','ativo'].includes(status),valorCentavos:TABLES_PLAN_PRICE_CENTS,vencimentoMs};
+}
+function tablesPlanInput(raw={},nowMs=Date.now(),current={}){
+  const acao=String(raw.acao||'');
+  check(['ativar','trial','desativar'].includes(acao),'Ação do plano de mesas inválida.');
+  if(acao==='desativar')return {acao,status:'inativo',dias:0,vencimentoMs:timestampMs(current?.vencimentoEm),cobrar:false};
+  const dias=raw.dias==null?30:Number(raw.dias);
+  check(Number.isSafeInteger(dias)&&dias>=1&&dias<=366,'Período do plano deve ficar entre 1 e 366 dias.');
+  const atual=tablesPlanState(current,nowMs);
+  const base=atual.ativo&&atual.vencimentoMs>nowMs?atual.vencimentoMs:nowMs;
+  return {acao,status:acao==='trial'?'trial':'ativo',dias,vencimentoMs:base+dias*86400000,cobrar:acao==='ativar'};
 }
 function tableData(raw={}){
   const numero=Number(raw.numero);
@@ -63,4 +82,4 @@ function tableInsights(comandas=[],mesas=[],ms=Date.now()){
     rankingGarcons:[...porGarcom.values()].sort((a,b)=>b.totalCentavos-a.totalCentavos).slice(0,10),
   };
 }
-module.exports={tableConfig,tableData,canKitchenTransition,paymentForms,billTotals,closeData,tableInsights};
+module.exports={TABLES_PLAN_PRICE_CENTS,tablesPlanState,tablesPlanInput,tableConfig,tableData,canKitchenTransition,paymentForms,billTotals,closeData,tableInsights};

@@ -6,28 +6,58 @@ const M=require('./menu-domain.cjs');
 const T=require('./tables-domain.cjs');
 
 // Gestão de mesas do salão presencial. Não mistura com delivery: nenhum
-// lançamento aqui cria pedido online, cobrança Mercado Pago ou taxa da
-// plataforma. O pagamento da mesa é presencial e só fica registrado.
+// lançamento aqui cria pedido online nem cobrança Mercado Pago. O módulo é
+// plano fixo de R$ 99,90/mês por loja (cobrança da plataforma registrada e
+// baixa manual do ADM, sem pagamento automático); o pagamento da conta da
+// mesa continua presencial e só fica registrado.
 module.exports=({db,ref,now,need,id,op,audit,auth})=>{
   const checked=fn=>{try{return fn()}catch(e){throw new HttpsError('invalid-argument',e instanceof TypeError?'Dados inválidos.':e.message)}};
   const storeOps=fn=>op(['estabelecimento','adm'],fn);
   const floorOps=fn=>op(['estabelecimento','adm','garcom'],fn);
+  const adminOps=fn=>op(['adm'],fn);
   const storeIdOf=(a,d)=>a.papel==='adm'?id(d?.estabelecimentoId):a.papel==='garcom'?id(a.estabelecimentoId):a.entidadeId;
   const actorName=a=>a.nome||(a.papel==='adm'?'Administrador':a.papel==='garcom'?'Garçom':'Loja');
   const event=(tipo,a,extra={})=>({tipo,em:Timestamp.now(),autorUid:a.uid,autorNome:actorName(a),autorPapel:a.papel,...extra});
-  async function storeInTx(tx,storeId,{requireTables=false}={}){
+  async function storeInTx(tx,storeId,{requireTables=false,requirePlan=false}={}){
     const store=(await tx.get(ref('estabelecimentos',storeId))).data();
     need(store?.ativo===true,'Estabelecimento indisponível.','permission-denied');
-    const config=T.tableConfig(store.mesasConfig||{});
+    const config=T.tableConfig(store.mesasConfig||{}),plano=T.tablesPlanState(store.planoMesas||{});
+    if(requirePlan)need(plano.ativo,'Gestão de mesas é plano de R$ 99,90/mês e não está ativo para esta loja. Fale com a administração para ativar. Delivery e cardápio seguem normais.','failed-precondition');
     if(requireTables)need(config.ativa,'Gestão de mesas desativada para esta loja. Ative em Mesas → Configuração.','failed-precondition');
-    return {store,config};
+    return {store,config,plano};
   }
+  const periodKey=(ms=Date.now())=>{const d=new Date(ms-3*3600000);return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')};
+  // Só o ADM ativa/desativa o plano. Ativar registra a mensalidade de
+  // R$ 99,90 em cobrancasPlataforma (mesmo fechamento/baixa manual das
+  // taxas de delivery, sem inventar pagamento automático); trial não cobra.
+  // ID determinístico por loja+período: reativar/renovar no mesmo mês não
+  // duplica a mensalidade daquele período.
+  const alterarPlanoMesas=adminOps(async(a,d)=>{
+    const storeId=id(d.estabelecimentoId);
+    return db.runTransaction(async tx=>{
+      const store=(await tx.get(ref('estabelecimentos',storeId))).data();
+      need(store,'Estabelecimento não encontrado.','not-found');
+      const input=checked(()=>T.tablesPlanInput(d,Date.now(),store.planoMesas||{}));
+      const periodo=periodKey();
+      const cRef=ref('cobrancasPlataforma','plano_mesas_'+storeId+'_'+periodo);
+      const charge=input.cobrar?await tx.get(cRef):null;
+      const plano={status:input.status,valorCentavos:T.TABLES_PLAN_PRICE_CENTS,vencimentoEm:input.vencimentoMs?Timestamp.fromMillis(input.vencimentoMs):null,atualizadoEm:now(),atualizadoPorUid:a.uid,...(input.acao==='desativar'?{desativadoEm:now()}:{ativadoEm:now()})};
+      tx.update(ref('estabelecimentos',storeId),{planoMesas:plano,atualizadoEm:now()});
+      let cobrancaId=null;
+      if(input.cobrar&&!charge.exists){
+        cobrancaId=cRef.id;
+        tx.create(cRef,{estabelecimentoId:storeId,estabelecimentoNome:store.nome||'',tipo:'plano_mesas',descricao:'Gestão de mesas — mensalidade fixa',taxaPedidoCentavos:0,taxaEntregaPlataformaCentavos:0,totalCentavos:T.TABLES_PLAN_PRICE_CENTS,periodo,status:'aberta',criadoEm:now(),atualizadoEm:now()});
+      }
+      audit(tx,a.uid,'plano_mesas_'+input.acao,storeId);
+      return {ok:true,status:input.status,valorCentavos:T.TABLES_PLAN_PRICE_CENTS,vencimentoMs:input.vencimentoMs,cobrancaId};
+    });
+  });
   const totals=(itens,config,aplicar)=>T.billTotals(itens,config.taxaServicoPercentual,aplicar);
 
   const salvarConfigMesas=storeOps(async(a,d)=>{
     const storeId=storeIdOf(a,d),config=checked(()=>T.tableConfig(d));
     await db.runTransaction(async tx=>{
-      await storeInTx(tx,storeId);
+      await storeInTx(tx,storeId,{requirePlan:true});
       tx.update(ref('estabelecimentos',storeId),{mesasConfig:config,atualizadoEm:now()});
       audit(tx,a.uid,'salvar_config_mesas',storeId);
     });
@@ -40,7 +70,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     // coexistem nem em corrida; reativar reaproveita o cadastro.
     const mesaId=storeId+'_mesa_'+data.numero,mRef=ref('mesas',mesaId);
     await db.runTransaction(async tx=>{
-      const {store}=await storeInTx(tx,storeId);
+      const {store}=await storeInTx(tx,storeId,{requirePlan:true});
       const old=(await tx.get(mRef)).data();
       need(!old||old.estabelecimentoId===storeId,'Mesa não autorizada.','permission-denied');
       need(data.ativa||!old?.comandaAtualId,'Feche a comanda antes de desativar a mesa.','failed-precondition');
@@ -66,6 +96,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     need(D.validPassword(d.senha)&&d.senha!==data.celular&&d.senha!==data.celular.slice(2),'Defina uma senha de 10 a 128 caracteres para o garçom, diferente do telefone.');
     const store=(await ref('estabelecimentos',storeId).get()).data();
     need(store?.ativo===true,'Estabelecimento indisponível.','permission-denied');
+    need(T.tablesPlanState(store.planoMesas||{}).ativo,'Gestão de mesas é plano de R$ 99,90/mês e não está ativo para esta loja. Fale com a administração para ativar.','failed-precondition');
     const gRef=db.collection('garcons').doc(),uid='tc_garcom_'+gRef.id;
     try{await auth.createUser({uid,email:login,password:d.senha,displayName:data.nome})}
     catch(ex){if(ex.code==='auth/email-already-exists')throw new HttpsError('already-exists','Este telefone já tem acesso de garçom. Use outro número ou revise o cadastro existente.');throw ex}
@@ -85,6 +116,8 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     const storeId=storeIdOf(a,d),gRef=ref('garcons',id(d.id));
     const g=(await gRef.get()).data();
     need(g&&g.estabelecimentoId===storeId,'Garçom não autorizado.','permission-denied');
+    const storePlan=(await ref('estabelecimentos',storeId).get()).data();
+    need(T.tablesPlanState(storePlan?.planoMesas||{}).ativo,'Gestão de mesas é plano de R$ 99,90/mês e não está ativo para esta loja. Fale com a administração para ativar.','failed-precondition');
     if(d.dados){
       const data=waiterForm(d.dados);
       if(d.senha)need(D.validPassword(d.senha)&&d.senha!==data.celular&&d.senha!==data.celular.slice(2),'Defina uma senha de 10 a 128 caracteres, diferente do telefone.');
@@ -137,7 +170,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     return db.runTransaction(async tx=>{
       const existing=await tx.get(cRef);
       if(existing.exists){need(existing.data().estabelecimentoId===storeId,'Comanda não autorizada.','permission-denied');return {ok:true,id:cRef.id,status:existing.data().status,existente:true}}
-      const {store,config}=await storeInTx(tx,storeId,{requireTables:true});
+      const {store,config}=await storeInTx(tx,storeId,{requireTables:true,requirePlan:true});
       const mesa=(await tx.get(mRef)).data();
       need(mesa&&mesa.estabelecimentoId===storeId,'Mesa não encontrada.','not-found');
       need(mesa.ativa!==false,'Mesa desativada.','failed-precondition');
@@ -158,7 +191,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     return db.runTransaction(async tx=>{
       const existing=await tx.get(lRef);
       if(existing.exists){need(existing.data().estabelecimentoId===storeId,'Lançamento não autorizado.','permission-denied');return {ok:true,id:lRef.id,status:existing.data().status,existente:true}}
-      const {store,config}=await storeInTx(tx,storeId,{requireTables:true});
+      const {store,config}=await storeInTx(tx,storeId,{requireTables:true,requirePlan:true});
       const comanda=(await tx.get(cRef)).data();
       need(comanda&&comanda.estabelecimentoId===storeId,'Comanda não encontrada.','not-found');
       need(comanda.status==='aberta','Comanda não está aberta para novos itens.','failed-precondition');
@@ -191,6 +224,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     need(['preparando','pronto','entregue'].includes(status),'Status inválido.');
     need(a.papel!=='garcom'||status==='entregue','Garçom marca a entrega; preparo/pronto é do painel da loja/cozinha.','permission-denied');
     await db.runTransaction(async tx=>{
+      await storeInTx(tx,storeId,{requirePlan:status!=='entregue'});
       const launch=(await tx.get(lRef)).data();
       need(launch&&launch.estabelecimentoId===storeId,'Pedido de mesa não encontrado.','not-found');
       if(launch.status===status)return;
@@ -203,11 +237,13 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     return {ok:true,status};
   });
 
+  // Encerrar o que já está aberto continua possível se o plano vencer no
+  // meio do salão (não prender mesa/comanda); abrir/lançar/configurar, não.
   const cancelarLancamentoMesa=storeOps(async(a,d)=>{
     const storeId=storeIdOf(a,d),lRef=ref('pedidosMesa',id(d.id)),motivo=D.clean(d.motivo,300);
     need(motivo.length>=3,'Informe o motivo do cancelamento.');
     await db.runTransaction(async tx=>{
-      const {config}=await storeInTx(tx,storeId,{requireTables:true});
+      const {config}=await storeInTx(tx,storeId);
       const launch=(await tx.get(lRef)).data();
       need(launch&&launch.estabelecimentoId===storeId,'Pedido de mesa não encontrado.','not-found');
       need(['novo','preparando'].includes(launch.status),'Só cancela lançamento ainda não pronto/entregue.','failed-precondition');
@@ -224,7 +260,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
   const pedirContaMesa=floorOps(async(a,d)=>{
     const storeId=storeIdOf(a,d),cRef=ref('comandasMesa',id(d.comandaId));
     await db.runTransaction(async tx=>{
-      await storeInTx(tx,storeId,{requireTables:true});
+      await storeInTx(tx,storeId);
       const comanda=(await tx.get(cRef)).data();
       need(comanda&&comanda.estabelecimentoId===storeId,'Comanda não encontrada.','not-found');
       need(comanda.status==='aberta','Comanda não está aberta.','failed-precondition');
@@ -238,7 +274,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
   const fecharComandaMesa=storeOps(async(a,d)=>{
     const storeId=storeIdOf(a,d),cRef=ref('comandasMesa',id(d.comandaId));
     return db.runTransaction(async tx=>{
-      const {config}=await storeInTx(tx,storeId,{requireTables:true});
+      const {config}=await storeInTx(tx,storeId);
       const comanda=(await tx.get(cRef)).data();
       need(comanda&&comanda.estabelecimentoId===storeId,'Comanda não encontrada.','not-found');
       if(comanda.status==='fechada')return {ok:true,status:'fechada',totalCentavos:comanda.totalCentavos,existente:true};
@@ -259,7 +295,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     const storeId=storeIdOf(a,d),cRef=ref('comandasMesa',id(d.comandaId)),motivo=D.clean(d.motivo,300);
     need(motivo.length>=3,'Informe o motivo do cancelamento.');
     await db.runTransaction(async tx=>{
-      await storeInTx(tx,storeId,{requireTables:true});
+      await storeInTx(tx,storeId);
       const comanda=(await tx.get(cRef)).data();
       need(comanda&&comanda.estabelecimentoId===storeId,'Comanda não encontrada.','not-found');
       need(['aberta','conta'].includes(comanda.status),'Comanda já encerrada.','failed-precondition');
@@ -272,5 +308,5 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
     return {ok:true,status:'cancelada'};
   });
 
-  return {salvarConfigMesas,salvarMesa,cadastrarGarcom,alterarGarcom,abrirComandaMesa,lancarItensMesa,atualizarPedidoMesa,cancelarLancamentoMesa,pedirContaMesa,fecharComandaMesa,cancelarComandaMesa};
+  return {alterarPlanoMesas,salvarConfigMesas,salvarMesa,cadastrarGarcom,alterarGarcom,abrirComandaMesa,lancarItensMesa,atualizarPedidoMesa,cancelarLancamentoMesa,pedirContaMesa,fecharComandaMesa,cancelarComandaMesa};
 };

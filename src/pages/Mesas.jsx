@@ -2,6 +2,7 @@ import React,{useMemo,useState} from 'react';
 import {call,brl,date,useAction,useRecords,useDoc} from '../services';
 import {Page,Button,Notice,State,Empty,Metric,Field} from '../components/UI';
 import {maskPhone} from '../credentials';
+import {tablesPlanState,tablesPlanLabels} from '../tablesPlan';
 
 export const mesaStatus={livre:'Livre',ocupada:'Ocupada',conta:'Conta pedida'};
 export const kitchenStatus={novo:'Novo',preparando:'Preparando',pronto:'Pronto',entregue:'Entregue',cancelado:'Cancelado'};
@@ -95,6 +96,8 @@ function ComandaPanel({comanda,menu,pedidos,action,canManage,config}){
 
 export function FloorTables({storeId,canManage=false}){
   const data=useTableData(storeId),action=useAction();
+  const plano=tablesPlanState(data.store.item?.planoMesas||{});
+  if(data.store.item&&!plano.ativo)return <section className="panel" role="alert"><h2>Gestão de mesas — plano de {brl(9990)}/mês</h2><p>Este módulo não está ativo para a loja ({tablesPlanLabels[plano.status].toLowerCase()}{plano.vencimentoMs?' · venceu em '+date({toDate:()=>new Date(plano.vencimentoMs)}):''}). Mesas e garçom ficam bloqueados até a administração ativar; delivery e cardápio seguem normais.</p></section>;
   const [selected,setSelected]=useState(null),[pessoas,setPessoas]=useState(''),[clienteNome,setClienteNome]=useState('');
   const mesas=data.mesas.items.filter(m=>m.ativa!==false);
   const mesa=mesas.find(m=>m.id===selected)||null;
@@ -186,9 +189,16 @@ function TablesConfig({storeId}){
 }
 
 export function Mesas({access}){
-  const storeId=access.entidadeId,[tab,setTab]=useState('salao');
+  const storeId=access.entidadeId,[tab,setTab]=useState('salao'),store=useDoc('estabelecimentos',storeId),action=useAction();
+  const plano=tablesPlanState(store.item?.planoMesas||{});
   const tabs=[['salao','Salão e comandas'],['cozinha','Cozinha'],['gerencial','Painel gerencial'],['garcons','Garçons'],['config','Mesas e configuração']];
+  const planoPanel=<section className="panel" aria-label="Plano da gestão de mesas"><div className="toolbar"><div><h2>Plano gestão de mesas — {brl(9990)}/mês fixo</h2><p className="muted">Mesas e garçons ilimitados, sem taxa por comanda. Status: <strong>{tablesPlanLabels[plano.status]}</strong>{plano.vencimentoMs?' · '+(plano.ativo?'vence em ':'venceu em ')+date({toDate:()=>new Date(plano.vencimentoMs)}):''}. Cobrança mensal registrada na cobrança da plataforma, baixa manual da administração — sem pagamento automático.</p></div>
+    {access.admViewing&&<span className="row-actions"><Button disabled={action.busy} onClick={()=>action.run(()=>call('alterarPlanoMesas',{estabelecimentoId:storeId,acao:'ativar',dias:30}),'Plano de mesas ativado por 30 dias e mensalidade de '+brl(9990)+' registrada.')}>Ativar 30 dias</Button><Button secondary disabled={action.busy} onClick={()=>action.run(()=>call('alterarPlanoMesas',{estabelecimentoId:storeId,acao:'trial',dias:30}),'Trial de mesas ativado por 30 dias, sem cobrança.')}>Trial 30 dias</Button>{plano.ativo&&<Button secondary disabled={action.busy} onClick={()=>{if(window.confirm('Desativar o plano de mesas desta loja?'))action.run(()=>call('alterarPlanoMesas',{estabelecimentoId:storeId,acao:'desativar'}),'Plano de mesas desativado.')}}>Desativar</Button>}</span>}</div>
+    <Notice message={action.message}/></section>;
+  if(store.loading)return <Page title="Gestão de mesas"><p>Carregando…</p></Page>;
+  if(!plano.ativo)return <Page title="Gestão de mesas" subtitle="Salão presencial com garçom pelo tablet/celular, cozinha e painel gerencial.">{planoPanel}<section className="panel"><h2>Como funciona</h2><p>Por <strong>{brl(9990)}/mês fixo</strong> a loja libera mesas, comandas pelo número da mesa, garçom no tablet/celular, cozinha e painel gerencial. Sem taxa por comanda e sem bloquear delivery/cardápio. {access.admViewing?'Ative acima para liberar esta loja.':'Fale com a administração para ativar.'}</p></section></Page>;
   return <Page title="Gestão de mesas" subtitle="Salão presencial: garçom lança pelo número da mesa, cozinha acompanha e a loja fecha a conta. Pagamento da mesa é presencial e só registrado — delivery continua só Mercado Pago online.">
+    {planoPanel}
     <nav className="toolbar" aria-label="Gestão de mesas">{tabs.map(([k,label])=><Button key={k} secondary={tab!==k} aria-pressed={tab===k} onClick={()=>setTab(k)}>{label}</Button>)}</nav>
     {tab==='salao'&&<FloorTables storeId={storeId} canManage/>}
     {tab==='cozinha'&&<Kitchen storeId={storeId}/>}

@@ -472,7 +472,15 @@ gerencial do estabelecimento. MVP implementado localmente, sem publicar:
   (leitura loja/garçom da própria loja, escrita só servidor) + índices
   `estabelecimentoId+criadoEm`.
 
-Decisões pendentes do Rafael antes de escalar: cobrar taxa da plataforma por
-comanda de mesa ou não (hoje R$ 0); divisão de conta por pessoa; impressão
+Plano do módulo (decisão do Rafael em 2027-01-02): **R$ 99,90/mês fixo por
+loja**, sem taxa por comanda. ADM ativa/desativa por loja (trial opcional sem
+cobrança) com vencimento; loja sem plano ativo vê a oferta e o servidor barra
+configurar mesas/garçons, abrir comanda e lançar itens — delivery e cardápio
+não são bloqueados, e comanda já aberta consegue encerrar se o plano vencer no
+meio do salão. Ativar registra a mensalidade em `cobrancasPlataforma`
+(`tipo:'plano_mesas'`, uma por loja+período) para o mesmo fechamento mensal e
+baixa manual do ADM; nenhum pagamento automático é inventado.
+
+Decisões pendentes do Rafael antes de escalar: divisão de conta por pessoa; impressão
 cozinha/conta; QR na mesa para o cliente pedir; transferência/junção de
 mesas; gorjeta do garçom além da taxa de serviço.
