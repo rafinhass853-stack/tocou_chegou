@@ -34,13 +34,19 @@ function normalizeContact(tipo,value){
 function menu(raw){
   check(raw&&typeof raw==='object','Cardápio inválido.');
   const nome=str(raw.nome,100,'Nome do cardápio',true),link=slug(raw.slug);
-  const cor=String(raw.cor||'#B64324').toUpperCase();
-  check(/^#[0-9A-F]{6}$/.test(cor),'Cor inválida.');
-  const publicContact=raw.contato?normalizeContact('telefone',raw.contato):'';
-  const cadastroClientes=flag(raw.cadastroClientes);
-  const pagamentos=list(raw.pagamentos,6,'formas de pagamento');
-  check(pagamentos.every(x=>paymentMethods.includes(x))&&new Set(pagamentos).size===pagamentos.length,'Forma de pagamento inválida.');
-  check(!cadastroClientes||publicContact,'Informe um telefone público de contato para habilitar o cadastro de clientes.');
+  const corRaw=String(raw.cor||'#B64324').toUpperCase();
+  const cor=/^#[0-9A-F]{6}$/.test(corRaw)?corRaw:'#B64324';
+  // Cardápios importados/legados podem trazer contato fora do padrão ou
+  // cadastro de clientes ligado sem telefone: isso não pode travar a
+  // edição de produtos/promoções. Normaliza em vez de rejeitar o salvamento.
+  let publicContact='';try{publicContact=raw.contato?normalizeContact('telefone',raw.contato):''}catch{publicContact=''}
+  const cadastroClientes=flag(raw.cadastroClientes)&&!!publicContact;
+  // Só Mercado Pago online: formas legadas (pix direto, dinheiro, cartão na
+  // entrega, vale) são convertidas/descartadas ao salvar, sem bloquear a loja.
+  const legacyMap={pix:'pix_online',debito:'debito_online',credito:'cartao_online',dinheiro:'',vale_refeicao:'',vale_alimentacao:''};
+  const pagamentosRaw=list(raw.pagamentos||[],12,'formas de pagamento');
+  const pagamentos=[...new Set(pagamentosRaw.map(x=>legacyMap[x]??x).filter(x=>paymentMethods.includes(x)))];
+  if(!pagamentos.length)pagamentos.push(...paymentMethods);
   const produtos=distinct(list(raw.produtos,400,'produtos').map(p=>({
     id:uid(p.id),nome:str(p.nome,90,'Nome do produto',true),descricao:str(p.descricao,300,'Descrição do produto'),categoria:str(p.categoria,40,'Categoria',true),
     precoCentavos:cents(p.precoCentavos),imagem:img(p.imagem),ativo:flag(p.ativo),destaque:flag(p.destaque),esgotado:flag(p.esgotado),adicionais:distinct(list(p.adicionais||[],20,'adicionais').map(a=>({id:uid(a.id),nome:str(a.nome,60,'Nome do adicional',true),precoCentavos:cents(a.precoCentavos),ativo:a.ativo!==false})),'adicionais')

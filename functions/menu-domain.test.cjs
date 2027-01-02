@@ -11,8 +11,8 @@ test('cardápio valida preços, composição, datas, referências e conteúdo p�
  a.throws(()=>M.menu({...base,combos:[{...combo,componentes:[{produtoId:'outro-000',quantidade:1}]}]}));
  a.throws(()=>M.menu({...base,promocoes:[{...promo,precoCentavos:4500}]}));
  a.throws(()=>M.menu({...base,promocoes:[{...promo,inicio:'2026-02-30'}]}));
- a.throws(()=>M.menu({...base,cadastroClientes:true,contato:''}));
- a.throws(()=>M.menu({...base,pagamentos:['numero-cartao']}));
+ a.equal(M.menu({...base,cadastroClientes:true,contato:''}).cadastroClientes,false);
+ a.deepEqual(M.menu({...base,pagamentos:['numero-cartao']}).pagamentos,['pix_online','debito_online','cartao_online']);
 });
 test('mensalidade fixa e validade de mês civil com ajuste de fim do mês',()=>{
  a.equal(M.planoCentavos,12990);a.equal(new Date(M.nextMonth(Date.parse('2027-01-31T15:00:00Z'))).toISOString(),'2027-02-28T15:00:00.000Z');
@@ -56,4 +56,10 @@ test('vitrine enxuta não carrega produtos/combos e mantém busca/promoção',()
  a.equal(v.completo,true);a.equal(v.produtos,undefined);a.equal(v.combos,undefined);
  a.equal(v.resumoVitrine.buscaProdutos,'Pizza Pizzas');a.equal(v.promocoes[0].precoCentavos,undefined);
  a.ok(JSON.stringify(v).length<JSON.stringify(pub).length);
+});
+
+test('cardápio legado salva: pagamentos antigos normalizam p/ só MP online',()=>{
+ const m=M.menu({...base,pagamentos:['pix','dinheiro','credito','vale_refeicao'],cadastroClientes:true,contato:'',cor:'vermelho'});
+ a.deepEqual(m.pagamentos,['pix_online','cartao_online']);a.equal(m.cadastroClientes,false);a.equal(m.cor,'#B64324');
+ const m2=M.menu({...base,pagamentos:[]});a.deepEqual(m2.pagamentos,['pix_online','debito_online','cartao_online']);
 });
