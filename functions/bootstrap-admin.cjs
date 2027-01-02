@@ -3,6 +3,7 @@ const {initializeApp}=require('firebase-admin/app');
 const {getAuth}=require('firebase-admin/auth');
 const {getFirestore,FieldValue}=require('firebase-admin/firestore');
 const D=require('./domain.cjs');
+const M=require('./menu-domain.cjs');
 const {provisionAdmin}=require('./provision-admin.cjs');
 // Provisionamento único autorizado pelo Rafael em 2027-01-01: sócio Valter como ADM,
 // com acesso semelhante ao dele. O marcador interno garante que roda uma só vez:
@@ -28,6 +29,12 @@ async function backfillVitrine(){
     const producaoAtiva=store?.producaoAtiva===true;
     const vitrine=store?.ativo===true&&producaoAtiva&&store?.pausadaCobranca!==true;
     if(doc.data().vitrine!==vitrine||doc.data().producaoAtiva!==producaoAtiva){batch.set(doc.ref,{vitrine,producaoAtiva},{merge:true});if(++pending===400){await batch.commit();batch=db.batch();pending=0}}
+    // Migração segura da vitrine enxuta: cria/atualiza o resumo sem apagar
+    // o cardápio completo legado; só grava quando difere (deploy repetido
+    // não regrava tudo).
+    const slim=M.vitrineProjection({...doc.data(),slug:doc.id,vitrine,producaoAtiva});
+    const slimRef=db.doc('vitrinePublica/'+doc.id),atual=(await slimRef.get()).data();
+    if(JSON.stringify(atual)!==JSON.stringify(slim)){batch.set(slimRef,slim);if(++pending===400){await batch.commit();batch=db.batch();pending=0}}
   }
   if(pending)await batch.commit();
 }

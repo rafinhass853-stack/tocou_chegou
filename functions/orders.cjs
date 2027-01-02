@@ -101,10 +101,14 @@ module.exports=({db,ref,now,need,id,op,audit,readRates,routeMeters,pushTo})=>{
     const criado=(await pRef.get()).data();if(pushTo&&store.authUid)pushTo([store.authUid],'Novo pedido Tocou, Chegou',nome+' · '+store.nome,'/loja/pedidos');return {ok:true,id:pRef.id,status:'novo',totalCentavos,descontoCentavos,taxaEntregaCentavos:q.taxaEntregaCentavos,taxaPedidoCentavos,subtotalCentavos,codigoEntrega:criado?.codigoEntrega||'',tempoPreparoMinutos:menu.tempoPreparoMinutos||30};
   });
   const consultarPedidoPublico=onCall({region:'us-central1',timeoutSeconds:30,maxInstances:10},async request=>{
-    const d=request.data||{},celular=checked(()=>M.normalizeContact('telefone',d.celular));
-    await rateLimit('consulta:'+checked(()=>M.slug(d.slug)),String(request.rawRequest?.ip||'desconhecido').slice(0,100),[600,180]); // polling legítimo (Pix/tracking c/ backoff no cliente) cabe; exige id+celular, enumeração segue limitada
+    const d=request.data||{},celular=checked(()=>M.normalizeContact('telefone',d.celular)),slugConsulta=checked(()=>M.slug(d.slug));
     const p=(await ref('pedidos',id(d.id)).get()).data();
-    need(p&&p.slug===checked(()=>M.slug(d.slug))&&p.cliente?.celular===celular,'Pedido não encontrado para este celular.','not-found');
+    if(!(p&&p.slug===slugConsulta&&p.cliente?.celular===celular)){
+      // Só tentativa inválida grava contador (anti-enumeração); polling
+      // legítimo de Pix/acompanhamento não escreve a cada consulta.
+      await rateLimit('consulta:'+slugConsulta,String(request.rawRequest?.ip||'desconhecido').slice(0,100),[600,180]);
+      need(false,'Pedido não encontrado para este celular.','not-found');
+    }
     const etapas=['novo','aceito','preparando','pronto','saiu_para_entrega','entregue'];
     let motoboyLocal=null,entregaId=p.entregaId||null,temFotoEntrega=false;
     if(entregaId){const ent=(await ref('entregas',entregaId).get()).data();temFotoEntrega=!!ent?.fotoEntrega?.path;

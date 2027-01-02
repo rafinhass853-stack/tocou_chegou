@@ -67,7 +67,7 @@ module.exports=({db,ref,now,need,id,op,audit,auth})=>{
       tx.create(aRef,{pedidoId:pRef.id,estabelecimentoId:p.estabelecimentoId,slug:p.slug,nota,notaEntrega,comentario:D.clean(d.comentario,300),clienteNome:p.cliente.nome,criadoEm:now()});
       tx.update(pRef,{avaliadoEm:now()});
       const total=(menu.avaliacaoTotal||0)+1,soma=(menu.avaliacaoSoma||0)+nota;
-      if(menu.publicado!==undefined)tx.update(menuRef,{avaliacaoTotal:total,avaliacaoSoma:soma,avaliacaoMedia:Math.round(soma/total*10)/10});
+      if(menu.publicado!==undefined){const media=Math.round(soma/total*10)/10;tx.update(menuRef,{avaliacaoTotal:total,avaliacaoSoma:soma,avaliacaoMedia:media});tx.set(ref('vitrinePublica',p.slug),{avaliacaoTotal:total,avaliacaoMedia:media},{merge:true})}
     });
     return {ok:true};
   });

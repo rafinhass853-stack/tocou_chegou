@@ -106,7 +106,14 @@ function imageData(base64,mime){
   check(jpeg||webp,'Envie uma imagem JPG ou WebP válida.');
   return {buffer:b,ext:jpeg?'jpg':'webp',mime};
 }
-module.exports={paymentMethods,planoCentavos,nextMonth,planActive,menu,slug,uid,mediaIds,projection,customer,customerId,customerCounts,hash,imageData,normalizeContact};
+// Projeção enxuta da vitrine (coleção vitrinePublica): só o que a página
+// inicial mostra/busca. O cardápio completo continua em cardapiosPublicos;
+// a vitrine não baixa produtos/combos de cada loja a cada visita.
+function vitrineProjection(pub){
+  const promocoes=(pub.promocoes||[]).map(x=>({ativo:x.ativo!==false,inicio:x.inicio||'',fim:x.fim||'',horaInicio:x.horaInicio||'',horaFim:x.horaFim||'',dias:x.dias||[]}));
+  return {completo:true,slug:pub.slug,nome:pub.nome,descricao:pub.descricao||'',categoriaLoja:pub.categoriaLoja||'',cidade:pub.cidade||'',logoUrl:pub.logoUrl||'',capaUrl:pub.capaUrl||'',avaliacaoTotal:pub.avaliacaoTotal||0,avaliacaoMedia:pub.avaliacaoMedia||0,resumoVitrine:pub.resumoVitrine||{totalProdutos:(pub.produtos||[]).length,categoriasProdutos:[],buscaProdutos:''},promocoes,publicado:pub.publicado===true,producaoAtiva:pub.producaoAtiva===true,vitrine:pub.vitrine===true};
+}
+module.exports={paymentMethods,planoCentavos,nextMonth,planActive,menu,slug,uid,mediaIds,projection,vitrineProjection,customer,customerId,customerCounts,hash,imageData,normalizeContact};
 
 function localNow(time=Date.now()){
   const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',weekday:'short'}).formatToParts(new Date(time));

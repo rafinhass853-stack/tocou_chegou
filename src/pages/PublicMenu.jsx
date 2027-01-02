@@ -71,7 +71,7 @@ function Checkout({menu,cartItems,setQty,clearCart,promos,ms}){
       try{sessionStorage.removeItem('tc-request-id')}catch{}clearCart()}
   };
   const [track,setTrack]=useState(null);const checkStatus=async h=>{const r=await action.run(()=>call('consultarPedidoPublico',{slug:menu.slug,id:h.id,celular}),'Status atualizado.');if(r){setTrack(r);action.setMessage({text:'Pedido #'+h.id.slice(-8)+' atualizado.'})}};
-  useEffect(()=>{if(!track?.id||!celular||['entregue','recusado','cancelado'].includes(track.status))return;const i=setInterval(()=>{if(document.hidden)return;call('consultarPedidoPublico',{slug:menu.slug,id:track.id,celular}).then(r=>r&&setTrack(r)).catch(()=>{})},15000);return()=>clearInterval(i)},[track?.id,track?.status,celular]);
+  useEffect(()=>{if(!track?.id||!celular||['entregue','recusado','cancelado'].includes(track.status))return;const i=setInterval(()=>{if(document.hidden)return;call('consultarPedidoPublico',{slug:menu.slug,id:track.id,celular}).then(r=>r&&setTrack(r)).catch(()=>{})},30000);return()=>clearInterval(i)},[track?.id,track?.status,celular]);
   if(done){const pay=done.pagamento,expirado=pay?.expiraEm&&pay.expiraEm<=Date.now()&&payStatus!=='pago';
     return <section className="catalog-registration" id="pedido" aria-live="polite"><h2>{payStatus==='pago'?'Pagamento confirmado!':'Pedido criado — falta pagar'}</h2><p>Pedido <strong>#{done.id.slice(-8)}</strong> · Total {brl(pay?.totalCentavos||done.totalCentavos)}.</p>
     {done.codigoEntrega&&<p><strong>PIN de entrega: {done.codigoEntrega}</strong> — informe só ao receber. Preparo estimado: {done.tempoPreparoMinutos||30} min.</p>}

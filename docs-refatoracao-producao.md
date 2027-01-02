@@ -402,3 +402,40 @@ Orders. Cobrança nova de pedido saiu de Orders:
 - Validação pendente: teste real pequeno Pix e cartão conferindo
   fee_details/net_received e saldo dos dois lados antes de declarar
   produção; Payouts/split 1:N seguem dependendo de liberação comercial.
+
+## Economia Firestore (2027-01-02, local — aguardando publicação)
+
+Print do Rafael: 9,3 mil leituras / 284 gravações em 24h (pico na manhã de
+deploys/painéis). Em valor é centavos; o risco é escala (71 lojas, painéis
+abertos o dia todo, motoboys online). Mapa dos vilões e correções:
+
+- **Financeiro ADM** montava todas as seções ao mesmo tempo (conciliação
+  500+500+500+200+50+300, gestão MP 550, repasses 400, pagamentos 850,
+  cobrança 300, histórico 200, extrato 100 ≈ **4.650 leituras por abertura**,
+  mais cada alteração ouvida pelos listeners). Agora é **uma seção por vez**
+  (abas); abertura = extrato de 100. Loja idem (antes ≈1.000, agora 100).
+- **Vitrine** ouvia `cardapiosPublicos` (documento completo com produtos/
+  combos de cada loja) via listener. Agora lê uma vez a projeção enxuta
+  `vitrinePublica/{slug}` (nome/foto/categoria/cidade/avaliação/resumo de
+  busca/promoções, sem produtos) com cache de 5 min na sessão e fallback
+  p/ a coleção antiga enquanto a migração não preenche. Bytes por visita
+  caem >90%; retorno em 5 min = 0 leituras. Backfill no bootstrap do
+  deploy (só grava quando difere, sem apagar o legado); publicar/
+  despublicar/ativar/pausar/avaliar sincronizam o resumo.
+- **Dashboard ADM**: 600 → 450 documentos iniciais (pedidos 200→100,
+  entregas 100→50, presenças só `online=true`).
+- **Heartbeat motoboy**: 20s → 45s (expiração continua 120s); GPS só
+  publica se moveu ~50 m; wake/focus com throttle de 30s; servidor não
+  regrava presença sem mudança e fresca (<40s). Por motoboy/hora:
+  gravações 180 → 80 (−56%); 20 motoboys × 8h: 28,8 mil → 12,8 mil/dia.
+- **Acompanhamento do cliente**: polling 15s → 30s e o rate-limit só grava
+  contador em tentativa inválida (anti-enumeração preservada); consulta
+  legítima id+celular não escreve mais 2 documentos por poll.
+- **Mapa operacional**: 30s → 60s (cada chamada lê lojas + presenças).
+- Pedidos/entregas em tempo real (listeners de operação) preservados.
+
+Estimativa de custo (preço público aprox. US$ 0,06/100 mil leituras e
+US$ 0,18/100 mil gravações): mesmo 1 milhão de leituras/dia ≈ US$ 0,60/dia;
+o que pesava era abertura de painel e heartbeat, não a vitrine. Próximo
+degrau se escalar: contadores agregados p/ dashboard (hoje janela rotulada)
+e projeção da vitrine em documento agregado por cidade.

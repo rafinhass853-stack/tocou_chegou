@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {Link} from 'react-router-dom';
-import {collection,limit,onSnapshot,query,where} from 'firebase/firestore';
+import {collection,getDocs,limit,query,where} from 'firebase/firestore';
 import {db} from '../firebase';
 import {Logo} from '../components/Logo';
 import {sortStores,sortOptions} from '../discovery';
@@ -39,13 +39,25 @@ export function storeCity(menu){
   return 'São Carlos/SP';
 }
 
+// Vitrine: leitura única da projeção enxuta (vitrinePublica) com cache de
+// 5 min na sessão — sem listener baixando o cardápio completo de cada loja
+// e sem reler tudo a cada volta à página inicial. Fallback p/ a coleção
+// antiga enquanto a migração não preencheu os resumos.
+const VITRINE_CACHE='tc-vitrine-v1',VITRINE_TTL=5*60000;
 function usePublishedMenus(){
   const [state,set]=useState({items:[],loading:true,error:''});
-  useEffect(()=>onSnapshot(
-    query(collection(db,'cardapiosPublicos'),where('publicado','==',true),where('vitrine','==',true),where('producaoAtiva','==',true),limit(500)),
-    s=>set({items:s.docs.map(d=>({...d.data(),slug:d.id})),loading:false,error:''}),
-    e=>set({items:[],loading:false,error:e.message})
-  ),[]);
+  useEffect(()=>{let alive=true;
+    try{const c=JSON.parse(sessionStorage.getItem(VITRINE_CACHE)||'null');if(c&&Date.now()-c.em<VITRINE_TTL&&Array.isArray(c.items)){set({items:c.items,loading:false,error:''});return}}catch{}
+    (async()=>{
+      const flags=[where('publicado','==',true),where('vitrine','==',true),where('producaoAtiva','==',true),limit(500)];
+      let snap=await getDocs(query(collection(db,'vitrinePublica'),where('completo','==',true),...flags));
+      if(snap.empty)snap=await getDocs(query(collection(db,'cardapiosPublicos'),...flags));
+      const items=snap.docs.map(d=>({...d.data(),slug:d.id}));
+      try{sessionStorage.setItem(VITRINE_CACHE,JSON.stringify({em:Date.now(),items}))}catch{}
+      if(alive)set({items,loading:false,error:''});
+    })().catch(e=>alive&&set({items:[],loading:false,error:e.message}));
+    return()=>{alive=false};
+  },[]);
   return state;
 }
 

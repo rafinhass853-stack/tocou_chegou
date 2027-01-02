@@ -283,7 +283,7 @@ exports.salvarCadastro=admin(async (a,d)=>{
       delete fixed.senhaPainel;
       tx.create(eRef,{...fixed,ativo:true,acessoStatus:'pendente',criadoEm:now(),...(t==='estabelecimento'?{saldoCentavos:0,financeiroRevisado:true,producaoAtiva:fixed.producaoAtiva===true}:{} )});
     }
-    if(t==='estabelecimento'&&old&&typeof data.producaoAtiva==='boolean'&&draft?.slugReservado){tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:data.producaoAtiva,vitrine:data.producaoAtiva&&old.ativo===true&&old.pausadaCobranca!==true},{merge:true})}
+    if(t==='estabelecimento'&&old&&typeof data.producaoAtiva==='boolean'&&draft?.slugReservado){tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:data.producaoAtiva,vitrine:data.producaoAtiva&&old.ativo===true&&old.pausadaCobranca!==true},{merge:true});tx.set(ref('vitrinePublica',draft.slugReservado),{producaoAtiva:data.producaoAtiva,vitrine:data.producaoAtiva&&old.ativo===true&&old.pausadaCobranca!==true},{merge:true})}
     if(old?.authUid)tx.update(ref('acessos',old.authUid),{nome:data.nome,email:data.email,atualizadoEm:now()});
     audit(tx,a.uid,old?'editar_cadastro':'criar_cadastro',eRef.id);
   });
@@ -341,7 +341,7 @@ exports.alterarAtivo=admin(async(a,d)=>{
     const ar=e.authUid?ref('acessos',e.authUid):null,as=ar?await tx.get(ar):null;
     const draft=t==='estabelecimento'?(await tx.get(ref('cardapios',entityId))).data():null;
     tx.update(eRef,{ativo:d.ativo,atualizadoEm:now()});
-    if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:e.producaoAtiva===true,vitrine:d.ativo===true&&e.producaoAtiva===true&&e.pausadaCobranca!==true},{merge:true});
+    if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:e.producaoAtiva===true,vitrine:d.ativo===true&&e.producaoAtiva===true&&e.pausadaCobranca!==true},{merge:true});tx.set(ref('vitrinePublica',draft.slugReservado),{producaoAtiva:e.producaoAtiva===true,vitrine:d.ativo===true&&e.producaoAtiva===true&&e.pausadaCobranca!==true},{merge:true});
     if(as?.exists)tx.update(ar,{ativo:d.ativo,atualizadoEm:now()});
     if(t==='motoboy'&&e.authUid&&!d.ativo)tx.delete(ref('presencas',e.authUid));
     audit(tx,a.uid,d.ativo?'reativar':'suspender',entityId);
@@ -356,7 +356,7 @@ exports.alterarProducaoLoja=admin(async(a,d)=>{
     const e=(await tx.get(eRef)).data();need(e,'Estabelecimento não encontrado.','not-found');
     const draft=(await tx.get(ref('cardapios',entityId))).data();
     tx.update(eRef,{producaoAtiva:d.ativo,atualizadoEm:now()});
-    if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:d.ativo,vitrine:d.ativo&&e.ativo===true&&e.pausadaCobranca!==true},{merge:true});
+    if(draft?.slugReservado)tx.set(ref('cardapiosPublicos',draft.slugReservado),{producaoAtiva:d.ativo,vitrine:d.ativo&&e.ativo===true&&e.pausadaCobranca!==true},{merge:true});tx.set(ref('vitrinePublica',draft.slugReservado),{producaoAtiva:d.ativo,vitrine:d.ativo&&e.ativo===true&&e.pausadaCobranca!==true},{merge:true});
     audit(tx,a.uid,d.ativo?'ativar_producao_loja':'inativar_producao_loja',entityId);
   });return {ok:true,producaoAtiva:d.ativo};
 });
@@ -538,6 +538,12 @@ exports.atualizarPresenca=op(['motoboy','motoboy_proprio'],async(a,d)=>{
     need(a.papel==='motoboy_proprio'||(m.cnhValidade&&new Date(m.cnhValidade+'T23:59:59-03:00')>new Date()),'CNH precisa ser revisada.','failed-precondition');
     const old=(await tx.get(pRef)).data();
     if(old?.atualizadoEm?.toMillis()>Date.now()-10000)return {ok:true};
+    // Heartbeat sem mudança (mesma posição arredondada/compartilhamento) e
+    // presença ainda fresca: não regrava; o cliente renova em 45s e a
+    // expiração é 120s, então a frescura operacional se mantém.
+    const latR=d.compartilhar===true&&Number.isFinite(Number(d.lat))?Math.round(Number(d.lat)*1000)/1000:null;
+    const lngR=d.compartilhar===true&&Number.isFinite(Number(d.lng))?Math.round(Number(d.lng)*1000)/1000:null;
+    if(old?.online===true&&old.atualizadoEm?.toMillis()>Date.now()-40000&&(old.lat??null)===latR&&(old.lng??null)===lngR)return {ok:true};
     const p={online:true,nome:m.nome,atualizadoEm:now(),expiraEm:Timestamp.fromMillis(Date.now()+120000),...(a.papel==='motoboy_proprio'?{estabelecimentoId:m.estabelecimentoId,proprio:true}:{})};
     if(d.compartilhar===true){
       const lat=Number(d.lat),lng=Number(d.lng);

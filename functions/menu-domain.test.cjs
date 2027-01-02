@@ -49,3 +49,11 @@ test('cupom valida escopo, validade, mínimo, limite e desconto no servidor',()=
  a.equal(M.couponDiscount(M.coupon({codigo:'FIXO5',escopo:'plataforma',tipo:'fixo',valorCentavos:500}),300),300);
  a.throws(()=>M.coupon({codigo:'X',escopo:'loja',tipo:'percentual',valor:10}));
 });
+
+test('vitrine enxuta não carrega produtos/combos e mantém busca/promoção',()=>{
+ const pub={slug:'loja-teste',nome:'Loja',descricao:'x',categoriaLoja:'Pizzas',cidade:'São Carlos/SP',logoUrl:'l',capaUrl:'c',avaliacaoTotal:3,avaliacaoMedia:4.7,publicado:true,producaoAtiva:true,vitrine:true,produtos:[{id:'p1',nome:'Pizza'}],combos:[{id:'c1'}],resumoVitrine:{totalProdutos:1,categoriasProdutos:['Pizzas'],buscaProdutos:'Pizza Pizzas'},promocoes:[{ativo:true,inicio:'2027-01-01',fim:'',horaInicio:'',horaFim:'',dias:[],precoCentavos:100}]};
+ const v=M.vitrineProjection(pub);
+ a.equal(v.completo,true);a.equal(v.produtos,undefined);a.equal(v.combos,undefined);
+ a.equal(v.resumoVitrine.buscaProdutos,'Pizza Pizzas');a.equal(v.promocoes[0].precoCentavos,undefined);
+ a.ok(JSON.stringify(v).length<JSON.stringify(pub).length);
+});

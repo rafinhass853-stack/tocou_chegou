@@ -9,7 +9,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
   // ADM viewing a store acts on its behalf only with explicit estabelecimentoId; store users always use their own entity.
   const storeIdOf=(a,d)=>a.papel==='adm'?id(d?.estabelecimentoId):a.entidadeId;
   const checked=fn=>{try{return fn()}catch(e){throw new HttpsError('invalid-argument',e instanceof TypeError?'Dados do formulário inválidos.':e.message)}};
-  const planRef=s=>ref('planosCardapio',s),draftRef=s=>ref('cardapios',s),publicRef=s=>ref('cardapiosPublicos',s),mediaRef=(s,i)=>db.doc('cardapiosMidias/'+s+'/arquivos/'+i);
+  const planRef=s=>ref('planosCardapio',s),draftRef=s=>ref('cardapios',s),publicRef=s=>ref('cardapiosPublicos',s),vitrineRef=s=>ref('vitrinePublica',s),mediaRef=(s,i)=>db.doc('cardapiosMidias/'+s+'/arquivos/'+i);
   const metricRef=s=>ref('cardapioMetricas',s),countRef=s=>ref('cardapioMidiaContagem',s);
   // Cardápio gratuito para todos os restaurantes: sem trava de plano.
   const activeStore=s=>need(s?.ativo===true,'Estabelecimento indisponível.','permission-denied');
@@ -52,7 +52,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       need(ids.every(i=>urls.get(i)),'Uma imagem não pertence a este cardápio ou não está disponível.');
       const versao=(old?.versao||0)+1;
       tx.set(dr,{estabelecimentoId:storeId,nomeEstabelecimento:s.nome,dados:m,versao,publicado:pub||!!old?.publicado,slugReservado:pub?m.slug:old?.slugReservado||'',midiasPublicadas:pub?ids:old?.midiasPublicadas||[],atualizadoEm:now(),...(pub?{publicadoEm:now()}:{}),...(old?{}:{criadoEm:now()})},{merge:true});
-      if(pub)tx.set(pr,{...M.projection(m,urls),...(existing?.avaliacaoTotal?{avaliacaoTotal:existing.avaliacaoTotal,avaliacaoSoma:existing.avaliacaoSoma,avaliacaoMedia:existing.avaliacaoMedia}:{}),estabelecimentoId:storeId,categoriaLoja:String(s.categoriaLoja||'').slice(0,60),cidade:String(s.cidade||'').slice(0,80),publicado:true,producaoAtiva:s.producaoAtiva===true,vitrine:s.producaoAtiva===true&&s.pausadaCobranca!==true,planoAtivo:true,gratuito:true,publicadoEm:now()});
+      if(pub){const publicDoc={...M.projection(m,urls),...(existing?.avaliacaoTotal?{avaliacaoTotal:existing.avaliacaoTotal,avaliacaoSoma:existing.avaliacaoSoma,avaliacaoMedia:existing.avaliacaoMedia}:{}),estabelecimentoId:storeId,categoriaLoja:String(s.categoriaLoja||'').slice(0,60),cidade:String(s.cidade||'').slice(0,80),publicado:true,producaoAtiva:s.producaoAtiva===true,vitrine:s.producaoAtiva===true&&s.pausadaCobranca!==true,planoAtivo:true,gratuito:true,publicadoEm:now()};tx.set(pr,publicDoc);tx.set(vitrineRef(m.slug),M.vitrineProjection(publicDoc))}
       audit(tx,a.uid,pub?'publicar_cardapio':'salvar_cardapio',storeId);
       return {ok:true,versao,slug:m.slug,publicado:pub||!!old?.publicado};
     });
@@ -63,7 +63,7 @@ module.exports=({db,ref,now,need,id,op,admin,audit})=>{
       const draft=(await tx.get(dr)).data();need(draft?.slugReservado,'Nenhum cardápio publicado.','failed-precondition');
       const pr=publicRef(draft.slugReservado),pub=(await tx.get(pr)).data();
       need(pub?.estabelecimentoId===storeId,'Link indisponível.','failed-precondition');
-      tx.set(pr,{publicado:false,vitrine:false},{merge:true});tx.update(dr,{publicado:false,versao:(draft.versao||0)+1,atualizadoEm:now()});
+      tx.set(pr,{publicado:false,vitrine:false},{merge:true});tx.set(vitrineRef(draft.slugReservado),{publicado:false,vitrine:false},{merge:true});tx.update(dr,{publicado:false,versao:(draft.versao||0)+1,atualizadoEm:now()});
       audit(tx,a.uid,'despublicar_cardapio',storeId);return {ok:true};
     });
   });

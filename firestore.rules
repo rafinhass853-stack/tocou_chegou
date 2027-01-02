@@ -54,6 +54,11 @@ service cloud.firestore {
       allow list: if (resource.data.publicado == true && resource.data.vitrine == true && resource.data.producaoAtiva == true) || admin();
       allow write: if false;
     }
+    // Vitrine enxuta: só o resumo público da loja (sem produtos/combos).
+    match /vitrinePublica/{slug} {
+      allow get, list: if (resource.data.completo == true && resource.data.publicado == true && resource.data.vitrine == true && resource.data.producaoAtiva == true) || admin();
+      allow write: if false;
+    }
     match /cardapios/{storeId} { allow read: if admin() || ownStore(storeId); allow write: if false; }
     match /planosCardapio/{storeId} { allow read: if admin() || ownStore(storeId); allow write: if false; }
     match /cardapiosMidias/{storeId}/arquivos/{imageId} { allow read: if admin() || ownStore(storeId); allow write: if false; }

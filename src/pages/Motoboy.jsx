@@ -13,7 +13,7 @@ import {saveOnlineIntent,clearOnlineIntent,readOnlineIntent} from '../presence';
 export function Motoboy(){
   const {loading,user,access}=useSession('motoboy');
   const [tab,setTab]=useState('inicio'),[online,setOnline]=useState(false),[sharing,setSharing]=useState(false),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[rejected,setRejected]=useState([]),[proof,setProof]=useState(''),[foto,setFoto]=useState(null),[install,setInstall]=useState(null),[position,setPosition]=useState(null),[geoMsg,setGeoMsg]=useState('');
-  const pos=useRef(null),watch=useRef(null),beat=useRef(null),sharingRef=useRef(false),lastPub=useRef(0),resumed=useRef(false),onlineRef=useRef(false);
+  const pos=useRef(null),watch=useRef(null),beat=useRef(null),sharingRef=useRef(false),lastPub=useRef(0),lastSentPos=useRef(null),resumed=useRef(false),onlineRef=useRef(false);
   const proprio=access?.papel==='motoboy_proprio';
   const perfil=useDoc(proprio?'motoboysProprios':'motoboys',access?.entidadeId||null);
   const offers=useRecords('ofertas','','','criadoEm',50,online&&!proprio&&!!user);
@@ -30,7 +30,7 @@ export function Motoboy(){
     watch.current=navigator.geolocation.watchPosition(p=>{
       const pt={lat:p.coords.latitude,lng:p.coords.longitude};
       pos.current=pt;setPosition({...pt,heading:p.coords.heading,accuracy:p.coords.accuracy});setGeoMsg('');
-      if(sharingRef.current&&Date.now()-lastPub.current>15000)publish().catch(()=>{});
+      if(sharingRef.current){const moved=!lastSentPos.current||Math.abs(pt.lat-lastSentPos.current.lat)+Math.abs(pt.lng-lastSentPos.current.lng)>0.00045;if(moved&&Date.now()-lastPub.current>20000)publish().catch(()=>{})}
     },e=>{
       setGeoMsg(e.code===1?'Permissão de localização negada. Ative a localização deste site no navegador para ver você no mapa e compartilhar sua posição; sem isso, use os botões de navegação dos endereços.':'Não consegui obter sua localização agora (sinal de GPS). O mapa continua disponível e os botões de navegação também.');
       if(e.code===1){sharingRef.current=false;setSharing(false);}
@@ -39,9 +39,9 @@ export function Motoboy(){
   },[access?.papel]);
   useEffect(()=>()=>{clearInterval(beat.current)},[]);
   async function run(fn){if(busy)return;setBusy(true);setMsg('');try{return await fn()}catch(e){setMsg(e.message)}finally{setBusy(false)}}
-  async function publish(){lastPub.current=Date.now();await call('atualizarPresenca',{online:true,compartilhar:sharingRef.current&&!!pos.current,...(sharingRef.current&&pos.current?pos.current:{})});if(user?.uid)saveOnlineIntent(localStorage,user.uid,sharingRef.current)}
-  function startBeat(){clearInterval(beat.current);beat.current=setInterval(()=>publish().catch(()=>{}),20000)}
-  async function goOnline(retomarSharing=false){await run(async()=>{await call('atualizarPresenca',{online:true,compartilhar:false});onlineRef.current=true;setOnline(true);startBeat();if(user?.uid)saveOnlineIntent(localStorage,user.uid,retomarSharing);if(retomarSharing){sharingRef.current=true;setSharing(true);if(user?.uid)saveOnlineIntent(localStorage,user.uid,true);if(pos.current)publish().catch(()=>{})}enablePush().then(r=>{if(!r.ok)setMsg(r.mensagem)}).catch(()=>{})})}
+  async function publish(force=false){if(!force&&Date.now()-lastPub.current<30000)return;lastPub.current=Date.now();lastSentPos.current=pos.current;await call('atualizarPresenca',{online:true,compartilhar:sharingRef.current&&!!pos.current,...(sharingRef.current&&pos.current?pos.current:{})});if(user?.uid)saveOnlineIntent(localStorage,user.uid,sharingRef.current)}
+  function startBeat(){clearInterval(beat.current);beat.current=setInterval(()=>publish(true).catch(()=>{}),45000)}
+  async function goOnline(retomarSharing=false){await run(async()=>{await call('atualizarPresenca',{online:true,compartilhar:false});onlineRef.current=true;setOnline(true);startBeat();if(user?.uid)saveOnlineIntent(localStorage,user.uid,retomarSharing);if(retomarSharing){sharingRef.current=true;setSharing(true);if(user?.uid)saveOnlineIntent(localStorage,user.uid,true);if(pos.current)publish(true).catch(()=>{})}enablePush().then(r=>{if(!r.ok)setMsg(r.mensagem)}).catch(()=>{})})}
   async function goOffline(){clearInterval(beat.current);sharingRef.current=false;setSharing(false);onlineRef.current=false;setOnline(false);if(user?.uid)clearOnlineIntent(localStorage,user.uid);try{await call('atualizarPresenca',{online:false})}catch{}}
   // Refresh/reabrir o PWA: se ficou online, continua online (até 12h);
   // sem heartbeat a presença no servidor expira em 2 min para ofertas.
@@ -60,8 +60,8 @@ export function Motoboy(){
     if(sharing){sharingRef.current=false;setSharing(false);if(user?.uid)saveOnlineIntent(localStorage,user.uid,false);run(()=>call('atualizarPresenca',{online:true,compartilhar:false}));return}
     if(!navigator.geolocation){setMsg('GPS não disponível neste aparelho.');return}
     sharingRef.current=true;setSharing(true);if(user?.uid)saveOnlineIntent(localStorage,user.uid,true);
-    if(pos.current)publish().catch(()=>{});
-    else navigator.geolocation.getCurrentPosition(p=>{const pt={lat:p.coords.latitude,lng:p.coords.longitude};pos.current=pt;setPosition({...pt,heading:p.coords.heading,accuracy:p.coords.accuracy});setGeoMsg('');publish().catch(()=>{})},e=>{sharingRef.current=false;setSharing(false);setMsg(e.code===1?'Permissão de localização negada. Ative a localização deste site no navegador para compartilhar sua posição.':'Não consegui obter sua localização agora (sinal de GPS).');},{enableHighAccuracy:true,timeout:20000});
+    if(pos.current)publish(true).catch(()=>{});
+    else navigator.geolocation.getCurrentPosition(p=>{const pt={lat:p.coords.latitude,lng:p.coords.longitude};pos.current=pt;setPosition({...pt,heading:p.coords.heading,accuracy:p.coords.accuracy});setGeoMsg('');publish(true).catch(()=>{})},e=>{sharingRef.current=false;setSharing(false);setMsg(e.code===1?'Permissão de localização negada. Ative a localização deste site no navegador para compartilhar sua posição.':'Não consegui obter sua localização agora (sinal de GPS).');},{enableHighAccuracy:true,timeout:20000});
   }
   const route=courierRoute(current),stageLabel=current?courierStageLabel(current.status):'';
   const mapa=<><Suspense fallback={<div className="moto-map" style={{height:tab==='inicio'?340:300}} aria-label="Carregando mapa"/>}><CourierMap position={position} route={route} stageLabel={stageLabel} height={tab==='inicio'?340:300}/></Suspense>{geoMsg&&<p className="moto-msg" role="alert">{geoMsg}</p>}{!position&&!geoMsg&&<p className="muted">Buscando sua localização…</p>}</>;
